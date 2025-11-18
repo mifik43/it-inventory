@@ -34,6 +34,12 @@ def init_default_admin(db:sqlite3.Connection):
             ('admin', admin_password, 'admin')
         )
         
+        # Добавляем тестового пользователя
+        user_password = generate_password_hash('REDACTED_FROM_HISTORY')
+        db.execute(
+            'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
+            ('user', user_password, 'user')
+        )
 
         super_admin_role = find_role_by_name("SuperAdmin", db)
         if super_admin_role is None:
