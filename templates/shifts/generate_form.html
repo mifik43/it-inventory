@@ -1,0 +1,78 @@
+{% extends "base/base.html" %}
+
+{% block title %}Генерация смен{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="row justify-content-center">
+        <div class="col-md-7">
+            <h2 class="mb-4">
+                <i class="bi bi-magic me-2"></i>
+                Генерация смен по шаблону «{{ pattern.name }}»
+            </h2>
+
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Параметры шаблона</h6></div>
+                <div class="card-body">
+                    <ul class="list-unstyled mb-0">
+                        <li><strong>Цикл:</strong> {{ pattern.work_days }} раб. / {{ pattern.rest_days }} вых.</li>
+                        <li><strong>Смена:</strong> {{ pattern.shift_type }}
+                            {{ pattern.start_time.strftime('%H:%M') if pattern.start_time else '—' }} –
+                            {{ pattern.end_time.strftime('%H:%M') if pattern.end_time else '—' }}
+                        </li>
+                        <li><strong>Сотрудник:</strong>
+                            {% if pattern.user_id and pattern.user %}{{ pattern.user.username }}
+                            {% elif pattern.employee_name %}{{ pattern.employee_name }}
+                            {% else %}—{% endif %}
+                        </li>
+                        <li><strong>Старт цикла:</strong> {{ pattern.start_date.strftime('%d.%m.%Y') }}</li>
+                    </ul>
+                </div>
+            </div>
+
+            <form method="POST">
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">За какой период создать смены</h6></div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">С даты *</label>
+                                <input type="date" class="form-control" name="date_from"
+                                       value="{{ pattern.start_date.strftime('%Y-%m-%d') }}" required>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">По дату *</label>
+                                <input type="date" class="form-control" name="date_to" required>
+                            </div>
+                        </div>
+
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="overwrite"
+                                   id="overwrite" value="1">
+                            <label class="form-check-label" for="overwrite">
+                                Перезаписать существующие смены (того же сотрудника в те же дни)
+                            </label>
+                        </div>
+                        <small class="text-muted">
+                            Если галочка не стоит — дни, где уже есть смена, будут пропущены.
+                        </small>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-success">
+                    <i class="bi bi-magic"></i> Сгенерировать
+                </button>
+                <a href="{{ url_for('shifts.patterns_list') }}" class="btn btn-secondary">Отмена</a>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+// По умолчанию — конец текущего месяца
+const today = new Date();
+const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+document.querySelector('input[name="date_to"]').value =
+    lastDay.toISOString().slice(0, 10);
+</script>
+{% endblock %}

@@ -11,7 +11,9 @@ bluprint_cubes_routes = Blueprint("cubes", __name__)
 
 def get_cubes():
     logger.debug('Запрос списка кубиков')
-    return SoftwareCube.query.order_by(SoftwareCube.created_at.desc()).all()
+    cbs = SoftwareCube.query.order_by(SoftwareCube.created_at.desc()).all()
+    logger.debug('Запрос списка кубиков done')
+    return cbs
 
 @bluprint_cubes_routes.route('/cubes')
 @permissions_required([Permissions.cubes_read])

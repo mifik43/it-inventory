@@ -1,8 +1,7 @@
-# models.py
 from datetime import datetime
 from templates.base.database_helper import db
 from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, Float, ForeignKey, DECIMAL, Date, Time, Numeric
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, backref
 
 # ============================================================
 # ОСНОВНЫЕ МОДЕЛИ
@@ -19,7 +18,7 @@ class User(db.Model):
     phone = Column(String(20))
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     # Relationships (уже есть)
     organization = relationship('Organization', backref='users')
@@ -52,7 +51,7 @@ class Device(db.Model):
     assigned_to = Column(String(200))
     specifications = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     organization = relationship('Organization', backref='devices')
 
@@ -89,7 +88,7 @@ class Provider(db.Model):
     lk_password_encrypted = Column(Text, nullable=True)               # ЛК Пароль (зашифрованный)
     lk_email = Column(String(100), nullable=True)                     # E-Mail ЛК
     
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     organization = relationship('Organization', backref='providers')
 
 class SoftwareCube(db.Model):
@@ -113,7 +112,7 @@ class SoftwareCube(db.Model):
     renewal_date = Column(Date)
     notes = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     organization = relationship('Organization', backref='software_cubes')
 
@@ -122,25 +121,62 @@ class Organization(db.Model):
     __tablename__ = 'organizations'
     
     id = Column(Integer, primary_key=True)
-    name = Column(String(200), nullable=False)
+    name = Column(String(200), nullable=False)                # краткое название
+    full_name = Column(String(500))                           # полное наименование
     type = Column(String(50), default='ООО')
+    
+    # Реквизиты
     inn = Column(String(20))
+    ogrn = Column(String(20))                                 # ОГРН
+    kpp = Column(String(20))                                  # КПП
+    okpo = Column(String(20))                                 # ОКПО
+    okved = Column(String(100))                               # ОКВЭД
+    
+    # Контакты
     contact_person = Column(String(200))
     phone = Column(String(20))
     email = Column(String(100))
-    address = Column(String(300))
+    website = Column(String(200))
+    
+    # Адреса
+    address = Column(String(300))                             # юридический
+    actual_address = Column(String(300))                      # фактический
+    
+    # Банковские реквизиты
+    bank_name = Column(String(300))
+    bank_bik = Column(String(20))
+    bank_account = Column(String(30))
+    bank_corr_account = Column(String(30))
+    
+    # Прочее
     notes = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
     parent_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
     
     # Иерархия
     parent = relationship('Organization', remote_side=[id], backref='children')
-    
+    history_entries = relationship('OrganizationHistory', backref='organization', lazy='dynamic',
+                               cascade='all, delete-orphan',
+                               foreign_keys='OrganizationHistory.organization_id')
     # Отношения (добавляются через backref из других моделей)
     # users, devices, providers, software_cubes, guest_wifis, todos, shifts,
     # articles, notes, network_scans, scan_tasks, checklist_tasks,
     # social_posts, scripts, wtware_configs, password_folders
 
+class OrganizationHistory(db.Model):
+    __tablename__ = 'organization_history'
+    
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=True)
+    changed_at = Column(DateTime, default=datetime.utcnow)
+    field_name = Column(String(100), nullable=False)
+    field_label = Column(String(200))
+    old_value = Column(Text)
+    new_value = Column(Text)
+    change_type = Column(String(20), default='update')
+    
+    user = relationship('User', foreign_keys=[user_id])
 
 class Todo(db.Model):
     __tablename__ = 'todos'
@@ -150,7 +186,7 @@ class Todo(db.Model):
     description = Column(Text)
     status = Column(String(50), default='новая')
     priority = Column(String(50), default='средний')
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     due_date = Column(Date)
     completed_at = Column(DateTime)
     is_completed = Column(Boolean, default=False)
@@ -159,24 +195,76 @@ class Todo(db.Model):
     
     organization = relationship('Organization', backref='todos')
 
+class EmployeeStatus(db.Model):
+    """Статус сотрудника на период (отпуск, командировка и т.д.)."""
+    __tablename__ = 'employee_statuses'
+    
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=True)
+    employee_name = Column(String(200), nullable=True)
+    status = Column(String(50), nullable=False)   # vacation / business_trip / internship / office / field
+    date_from = Column(Date, nullable=False)
+    date_to = Column(Date, nullable=False)
+    comment = Column(Text)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    created_by = Column(Integer, ForeignKey('users.id'), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    user = relationship('User', foreign_keys=[user_id])
+    organization = relationship('Organization')
+    author = relationship('User', foreign_keys=[created_by])
 
 class Shift(db.Model):
     __tablename__ = 'shifts'
     
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=True)  # ← nullable
+    employee_name = Column(String(200), nullable=True)                 # ← для сотрудников без учётки
     shift_date = Column(Date, nullable=False)
     shift_type = Column(String(50), nullable=False)
     start_time = Column(Time)
     end_time = Column(Time)
+    hours = Column(Float, nullable=True)                               # ← часы смены
     notes = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
     
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     organization = relationship('Organization', backref='shifts')
 
+    pattern_id = Column(Integer, ForeignKey('work_patterns.id'), nullable=True)
 
+class WorkPattern(db.Model):
+    """Шаблон графика работы (2/2, 3/3, 5/2 и т.д.)."""
+    __tablename__ = 'work_patterns'
+    
+    id = Column(Integer, primary_key=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text)
+    
+    # Цикл
+    work_days = Column(Integer, default=2, nullable=False)
+    rest_days = Column(Integer, default=2, nullable=False)
+    start_date = Column(Date, nullable=False)   # дата начала отсчёта цикла
+    
+    # Параметры смены в рабочие дни
+    shift_type = Column(String(50), default='День')
+    start_time = Column(Time)
+    end_time = Column(Time)
+    
+    # Кому применим шаблон
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=True)
+    employee_name = Column(String(200), nullable=True)
+    
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    user = relationship('User', foreign_keys=[user_id])
+    organization = relationship('Organization')
+    generated_shifts = relationship('Shift', backref='pattern', lazy='dynamic',
+                                     foreign_keys='Shift.pattern_id')
+    
 class Article(db.Model):
     __tablename__ = 'articles'
     
@@ -190,7 +278,7 @@ class Article(db.Model):
     views = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     organization = relationship('Organization', backref='articles')
     screenshots = relationship('ArticleScreenshot', backref='article', lazy=True)
@@ -208,7 +296,7 @@ class Note(db.Model):
     author_id = Column(Integer, ForeignKey('users.id'), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     organization = relationship('Organization', backref='note_entries')
     social_posts = relationship('SocialPost', backref='note', lazy=True)
@@ -249,7 +337,7 @@ class GuestWifi(db.Model):
     notes = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     # Внимание: поле organization (текстовое) конфликтует с отношением, поэтому используем другое имя
     organization_rel = relationship('Organization', backref='guest_wifis')
@@ -275,7 +363,7 @@ class WtwareConfig(db.Model):
     notes = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     organization = relationship('Organization', backref='wtware_configs')
     deployments = relationship('WtwareDeployment', backref='config', lazy=True)
@@ -302,7 +390,7 @@ class Script(db.Model):
     content = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     organization = relationship('Organization', backref='scripts')
     results = relationship('ScriptResult', backref='script', lazy=True)
@@ -332,7 +420,7 @@ class NetworkScan(db.Model):
     created_at = Column(DateTime, default=datetime.utcnow)
     completed_at = Column(DateTime)
     notes = Column(Text)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     organization = relationship('Organization', backref='network_scans')
     devices = relationship('NetworkDevice', backref='scan', lazy=True)
@@ -340,36 +428,74 @@ class NetworkScan(db.Model):
 
 class NetworkGraph(db.Model):
     __tablename__ = 'network_graphs'
-    
-    id = Column(Integer, primary_key=True)
-    name = Column(String(200), nullable=False)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
-    description = Column(Text)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    
-    organization = relationship('Organization', backref='network_graphs')
-    devices = relationship('NetworkGraphDevice', back_populates='graph', lazy='dynamic')
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(200), nullable=False)
+    description = db.Column(db.Text, default='')
+    organization_id = db.Column(
+        db.Integer,
+        db.ForeignKey('organizations.id'),
+        nullable=True,
+    )
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    organization = db.relationship('Organization', backref='network_graphs')
+    devices = db.relationship(
+        'NetworkGraphDevice',
+        back_populates='graph',
+        cascade='all, delete-orphan',
+        lazy='dynamic',
+    )
 
 
 class NetworkGraphDevice(db.Model):
     __tablename__ = 'network_graph_devices'
-    
-    id = Column(Integer, primary_key=True)
-    graph_id = Column(Integer, ForeignKey('network_graphs.id'), nullable=False)
-    device_id = Column(Integer, ForeignKey('network_devices.id', ondelete='CASCADE'), nullable=False)
-    added_at = Column(DateTime, default=datetime.utcnow)
-    position_x = Column(Integer, default=0)
-    position_y = Column(Integer, default=0)
-    comment = Column(Text, nullable=True)
-    
-    graph = relationship('NetworkGraph', back_populates='devices')
-    device = relationship('NetworkDevice', back_populates='graph_entries')
 
+    id = db.Column(db.Integer, primary_key=True)
+
+    graph_id = db.Column(
+        db.Integer,
+        db.ForeignKey('network_graphs.id', ondelete='CASCADE'),
+        nullable=False,
+    )
+    device_id = db.Column(
+        db.Integer,
+        db.ForeignKey('network_devices.id', ondelete='CASCADE'),
+        nullable=False,
+    )
+    added_at = db.Column(db.DateTime, default=datetime.utcnow)
+    position_x = db.Column(db.Float, default=0)
+    position_y = db.Column(db.Float, default=0)
+    comment = db.Column(db.Text, default='')
+
+    login = db.Column(db.String(200), default='')
+    password_entry_id = db.Column(db.Integer, nullable=True)
+    password_encrypted = db.Column(db.Text, nullable=True)
+
+    parent_device_id = db.Column(
+        db.Integer,
+        db.ForeignKey('network_graph_devices.id', ondelete='SET NULL'),
+        nullable=True,
+    )
+    device_role = db.Column(db.String(30), default='other')
+
+    # graph ↔ devices
+    graph = db.relationship('NetworkGraph', back_populates='devices')
+
+    # device ↔ graph_entries  ← ИСПРАВЛЕНО: back_populates, не backref
+    device = db.relationship('NetworkDevice', back_populates='graph_entries')
+
+    # самоссылка для иерархии
+    parent = db.relationship(
+        'NetworkGraphDevice',
+        remote_side='NetworkGraphDevice.id',
+        foreign_keys='NetworkGraphDevice.parent_device_id',
+        backref=db.backref('children', lazy='dynamic'),
+    )
 
 class NetworkDevice(db.Model):
     __tablename__ = 'network_devices'
-    
+
     id = Column(Integer, primary_key=True)
     scan_id = Column(Integer, ForeignKey('network_scans.id'))
     ip_address = Column(String(50), nullable=False)
@@ -381,9 +507,15 @@ class NetworkDevice(db.Model):
     status = Column(String(50), default='online')
     response_time = Column(Float)
     last_seen = Column(DateTime, default=datetime.utcnow)
-    
-    graph_entries = relationship('NetworkGraphDevice', back_populates='device', cascade='all, delete-orphan')
 
+    # ← back_populates + lazy='dynamic'; никакого backref'а тут быть не должно
+    graph_entries = relationship(
+        'NetworkGraphDevice',
+        back_populates='device',
+        cascade='all, delete-orphan',
+        lazy='dynamic',
+    )
+    
 class SocialPost(db.Model):
     __tablename__ = 'social_posts'
     
@@ -399,7 +531,7 @@ class SocialPost(db.Model):
     status = Column(String(50), default='draft')
     user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     organization = relationship('Organization', backref='social_posts')
 
@@ -488,7 +620,7 @@ class PasswordFolder(db.Model):
     id = Column(Integer, primary_key=True)
     name = Column(String(200), nullable=False)
     parent_id = Column(Integer, ForeignKey('password_folders.id'), nullable=True)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     
@@ -512,17 +644,13 @@ class PasswordEntry(db.Model):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     
-    # НОВЫЕ ПОЛЯ
-    importance = Column(String(20), default='low')      # low, medium, high, critical
-    tags = Column(String(500))                          # теги через запятую
-    comment = Column(Text)                              # комментарий к записи
-    
-    # Удаляем color, если он был:
-    # color = Column(String(20), default='#ffffff')   # <-- УДАЛИТЬ
+    importance = Column(String(20), default='low')
+    tags = Column(String(500))
+    comment = Column(Text)
     
     accesses = relationship('PasswordAccess', backref='entry', lazy='dynamic')
     history = relationship('PasswordHistory', backref='entry', lazy='dynamic')
-    attachments = relationship('PasswordAttachment', backref='entry', lazy='dynamic')
+    # ❌ НЕ добавляйте сюда attachments — оно уже через backref из PasswordAttachment
 
 class PasswordAccess(db.Model):
     __tablename__ = 'password_access'
@@ -552,9 +680,11 @@ class PasswordAttachment(db.Model):
     id = Column(Integer, primary_key=True)
     entry_id = Column(Integer, ForeignKey('password_entries.id'), nullable=False)
     filename = Column(String(255), nullable=False)
-    filepath = Column(String(500), nullable=False)
-    filesize = Column(Integer)
+    file_path = Column(String(500), nullable=False)
+    file_size = Column(Integer)
     uploaded_at = Column(DateTime, default=datetime.utcnow)
+    
+    entry = relationship('PasswordEntry', backref='attachments')
 
 # ============================================================
 # МОДЕЛИ БЕЗОПАСНОСТИ (СКАНИРОВАНИЕ, WHITELIST, БРУТФОРС)
@@ -582,7 +712,7 @@ class ScanTask(db.Model):
     started_at = Column(DateTime, default=datetime.utcnow)
     completed_at = Column(DateTime)
     user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     raw_output = Column(Text)
     error_message = Column(Text)
     
@@ -653,8 +783,9 @@ class ChecklistTask(db.Model):
     responsible = Column(String(100))
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
-    
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    history = relationship('ChecklistHistory', back_populates='task',
+                           cascade='all, delete-orphan', lazy='dynamic')
     organization = relationship('Organization', backref='checklist_tasks')
 
 
@@ -662,12 +793,15 @@ class ChecklistHistory(db.Model):
     __tablename__ = 'checklist_history'
     
     id = Column(Integer, primary_key=True)
-    task_id = Column(Integer, ForeignKey('checklist_tasks.id'))
+    task_id = Column(Integer, ForeignKey('checklist_tasks.id', ondelete='CASCADE'), nullable=False)
     changed_field = Column(String(50))
     old_value = Column(Text)
     new_value = Column(Text)
     changed_by = Column(String(100))
     changed_at = Column(DateTime, default=datetime.utcnow)
+    
+    # relationship с каскадом
+    task = relationship('ChecklistTask', back_populates='history')
 
 class ModuleSettings(db.Model):
     __tablename__ = 'module_settings'
@@ -705,3 +839,283 @@ class HelpBlock(db.Model):
     order_index = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+class SystemSettings(db.Model):
+    __tablename__ = 'system_settings'
+    
+    id = Column(Integer, primary_key=True)
+    key = Column(String(100), unique=True, nullable=False)
+    value = Column(Text)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = Column(Integer, ForeignKey('users.id'), nullable=True)
+    
+    editor = relationship('User', foreign_keys=[updated_by])
+
+class TimeTrackingEmployee(db.Model):
+    __tablename__ = 'tt_employees'
+    
+    id = Column(Integer, primary_key=True)
+    full_name = Column(String(200), nullable=False)
+    position = Column(String(100))                    # Должность
+    phone = Column(String(20))
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    site_name = Column(String(200))                   # Площадка (если отличается от организации)
+    is_active = Column(Boolean, default=True)
+    avatar = Column(String(300))                      # Путь к фото (опционально)
+    pin_code = Column(String(10))                     # Опционально: PIN-код для отметки
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    organization = relationship('Organization', backref='tt_employees')
+    records = relationship('TimeRecord', backref='employee', lazy='dynamic',
+                           cascade='all, delete-orphan')
+
+class TimeRecord(db.Model):
+    __tablename__ = 'tt_records'
+    
+    id = Column(Integer, primary_key=True)
+    employee_id = Column(Integer, ForeignKey('tt_employees.id'), nullable=False)
+    site_name = Column(String(200))                   # Снимок площадки на момент отметки
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    work_date = Column(Date, nullable=False)          # Рабочий день
+    check_in_at = Column(DateTime)                    # Время прихода
+    check_in_photo = Column(String(300))              # Путь к фото прихода
+    check_out_at = Column(DateTime)                   # Время ухода
+    check_out_photo = Column(String(300))             # Путь к фото ухода
+    status = Column(String(20), default='at_work')    # at_work, gone, absent
+    comment = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    organization = relationship('Organization', backref='tt_records')
+
+class TimeAbsence(db.Model):
+    __tablename__ = 'tt_absences'
+    
+    id = Column(Integer, primary_key=True)
+    employee_id = Column(Integer, ForeignKey('tt_employees.id', ondelete='CASCADE'), nullable=False)
+    date_from = Column(Date, nullable=False)
+    date_to = Column(Date, nullable=False)
+    absence_type = Column(String(20), nullable=False)   # vacation, sick, absent, business_trip, day_off
+    reason = Column(Text)
+    created_by = Column(Integer, ForeignKey('users.id'), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    employee = relationship('TimeTrackingEmployee', backref='absences')
+    author = relationship('User', foreign_keys=[created_by])
+
+
+# Коды для табеля
+ABSENCE_CODES = {
+    'vacation': 'О',       # Очередной отпуск
+    'sick': 'Б',           # Больничный
+    'absent': 'Н',         # Неявка
+    'business_trip': 'К',  # Командировка
+    'day_off': 'В',        # Выходной (доп.)
+}
+
+ABSENCE_LABELS = {
+    'vacation': 'Отпуск',
+    'sick': 'Больничный',
+    'absent': 'Неявка',
+    'business_trip': 'Командировка',
+    'day_off': 'Доп. выходной',
+}
+
+# ============================================================
+# ДОКУМЕНТООБОРОТ
+# ============================================================
+
+class DocumentCategory(db.Model):
+    """Категории документов (договоры, акты, приказы и т.д.)"""
+    __tablename__ = 'doc_categories'
+    
+    id = Column(Integer, primary_key=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text)
+    color = Column(String(20), default='#0d6efd')  # цвет бейджа
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    organization = relationship('Organization', backref='doc_categories')
+    documents = relationship('Document', backref='category', lazy='dynamic')
+
+
+class Document(db.Model):
+    """Документ (может иметь несколько версий)"""
+    __tablename__ = 'documents'
+    
+    id = Column(Integer, primary_key=True)
+    title = Column(String(500), nullable=False)
+    description = Column(Text)
+    category_id = Column(Integer, ForeignKey('doc_categories.id'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    
+    # Текущая версия (актуальный файл)
+    current_version_id = Column(Integer, ForeignKey('doc_versions.id', use_alter=True, name='fk_document_current_version'), nullable=True)
+    
+    # Статус документа
+    status = Column(String(30), default='draft')   # draft, on_approval, approved, rejected, archived
+    # draft — черновик
+    # on_approval — на согласовании
+    # approved — согласован
+    # rejected — отклонён
+    # archived — в архиве
+    
+    # Автор
+    author_id = Column(Integer, ForeignKey('users.id'), nullable=False)
+    
+    # Ответственный за документ (может отличаться от автора)
+    responsible_id = Column(Integer, ForeignKey('users.id'), nullable=True)
+    
+    # Метаданные
+    document_number = Column(String(100))          # Номер документа (для договоров, приказов)
+    document_date = Column(Date)                   # Дата документа
+    valid_until = Column(Date)                     # Действителен до
+    tags = Column(String(500))                     # Теги через запятую
+    
+    # Приоритет
+    priority = Column(String(20), default='normal')  # low, normal, high, urgent
+    
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    author = relationship('User', foreign_keys=[author_id], backref='documents_authored')
+    responsible = relationship('User', foreign_keys=[responsible_id], backref='documents_responsible')
+    organization = relationship('Organization', backref='documents')
+    versions = relationship('DocumentVersion', backref='document', lazy='dynamic',
+                            foreign_keys='DocumentVersion.document_id',
+                            cascade='all, delete-orphan')
+    approval_routes = relationship('DocumentApprovalRoute', backref='document', lazy='dynamic',
+                                   cascade='all, delete-orphan')
+    comments = relationship('DocumentComment', backref='document', lazy='dynamic',
+                            cascade='all, delete-orphan')
+
+
+class DocumentVersion(db.Model):
+    """Версия документа (каждый загруженный файл)"""
+    __tablename__ = 'doc_versions'
+    
+    id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, ForeignKey('documents.id', ondelete='CASCADE'), nullable=False)
+    version_number = Column(Integer, default=1)
+    
+    filename = Column(String(500), nullable=False)         # Оригинальное имя
+    filepath = Column(String(500), nullable=False)         # Путь на диске
+    filesize = Column(Integer)
+    mime_type = Column(String(100))
+    
+    comment = Column(Text)                                 # Комментарий к версии (что изменилось)
+    uploaded_by = Column(Integer, ForeignKey('users.id'), nullable=False)
+    uploaded_at = Column(DateTime, default=datetime.utcnow)
+    
+    uploader = relationship('User', foreign_keys=[uploaded_by])
+
+
+class DocumentApprovalRoute(db.Model):
+    """Маршрут согласования документа (последовательность шагов)"""
+    __tablename__ = 'doc_approval_routes'
+    
+    id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, ForeignKey('documents.id', ondelete='CASCADE'), nullable=False)
+    name = Column(String(200))                    # Название маршрута (опционально)
+    status = Column(String(30), default='active') # active, completed, cancelled
+    created_by = Column(Integer, ForeignKey('users.id'), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    completed_at = Column(DateTime)
+    
+    creator = relationship('User', foreign_keys=[created_by])
+    steps = relationship('DocumentApprovalStep', backref='route', lazy='dynamic',
+                         order_by='DocumentApprovalStep.order_index',
+                         cascade='all, delete-orphan')
+
+
+class DocumentApprovalStep(db.Model):
+    """Шаг согласования (один согласующий)"""
+    __tablename__ = 'doc_approval_steps'
+    
+    id = Column(Integer, primary_key=True)
+    route_id = Column(Integer, ForeignKey('doc_approval_routes.id', ondelete='CASCADE'), nullable=False)
+    order_index = Column(Integer, default=0)      # Порядок шага
+    approver_id = Column(Integer, ForeignKey('users.id'), nullable=False)
+    
+    status = Column(String(30), default='pending')  # pending, approved, rejected, skipped
+    decision = Column(String(20))                    # approved, rejected
+    comment = Column(Text)                           # Комментарий согласующего
+    decided_at = Column(DateTime)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    approver = relationship('User', foreign_keys=[approver_id])
+
+
+class DocumentComment(db.Model):
+    """Комментарий к документу"""
+    __tablename__ = 'doc_comments'
+    
+    id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, ForeignKey('documents.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
+    text = Column(Text, nullable=False)
+    parent_id = Column(Integer, ForeignKey('doc_comments.id'), nullable=True)  # ответ на комментарий
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    user = relationship('User', foreign_keys=[user_id])
+    replies = relationship('DocumentComment', backref=backref('parent', remote_side=[id]), lazy='dynamic')
+
+
+class DocumentLog(db.Model):
+    """Журнал действий с документом"""
+    __tablename__ = 'doc_logs'
+    
+    id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, ForeignKey('documents.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=True)
+    action = Column(String(100), nullable=False)   # created, uploaded_version, sent_to_approval, approved, rejected, commented, archived
+    details = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    
+    user = relationship('User', foreign_keys=[user_id])
+
+DOC_STATUSES = {
+    'draft': {'label': 'Черновик', 'color': 'secondary', 'icon': 'bi-file-earmark'},
+    'on_approval': {'label': 'На согласовании', 'color': 'warning', 'icon': 'bi-hourglass-split'},
+    'approved': {'label': 'Согласован', 'color': 'success', 'icon': 'bi-check-circle'},
+    'rejected': {'label': 'Отклонён', 'color': 'danger', 'icon': 'bi-x-circle'},
+    'archived': {'label': 'В архиве', 'color': 'dark', 'icon': 'bi-archive'},
+}
+
+DOC_PRIORITIES = {
+    'low': {'label': 'Низкий', 'color': 'secondary'},
+    'normal': {'label': 'Обычный', 'color': 'info'},
+    'high': {'label': 'Высокий', 'color': 'warning'},
+    'urgent': {'label': 'Срочный', 'color': 'danger'},
+}
+
+DOC_ACTIONS = {
+    'created': 'Создан',
+    'uploaded_version': 'Загружена новая версия',
+    'sent_to_approval': 'Отправлен на согласование',
+    'approved': 'Согласован',
+    'rejected': 'Отклонён',
+    'commented': 'Оставлен комментарий',
+    'archived': 'Отправлен в архив',
+    'updated': 'Обновлены данные',
+    'route_created': 'Создан маршрут согласования',
+}
+
+class KnowledgeDiagram(db.Model):
+    __tablename__ = 'knowledge_diagrams'
+    
+    id = Column(Integer, primary_key=True)
+    title = Column(String(300), nullable=False)
+    description = Column(Text)
+    category = Column(String(100), default='Общее')
+    data = Column(Text)                          # JSON: {"nodes": [...], "edges": [...]}
+    article_id = Column(Integer, ForeignKey('articles.id', ondelete='SET NULL'), nullable=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True)
+    created_by = Column(Integer, ForeignKey('users.id'), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    article = relationship('Article', backref='diagrams')
+    organization = relationship('Organization')
+    creator = relationship('User')

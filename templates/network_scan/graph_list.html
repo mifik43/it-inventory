@@ -3,7 +3,13 @@
 {% block content %}
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h1>Графы сети</h1>
+        <div>
+            <h1>Графы сети</h1>
+            <p class="text-muted mb-0">
+                Узлы — устройства. Связи — общее сканирование.
+                Учётные данные хранятся в менеджере паролей.
+            </p>
+        </div>
         <a href="{{ url_for('network_scan.create_graph') }}" class="btn btn-primary">
             <i class="fas fa-plus"></i> Создать граф
         </a>
@@ -12,27 +18,63 @@
     {% if graphs %}
     <div class="row">
         {% for graph in graphs %}
+        {% set stats = graph_stats.get(graph.id, {'total':0,'with_credentials':0,'hierarchy':0}) %}
+        <span class="badge bg-info" title="Узлов с родителем">
+            <i class="fas fa-sitemap"></i> {{ stats.hierarchy }} / {{ stats.total }}
+        </span>
+        {% set all_secure = stats.total > 0 and stats.with_credentials == stats.total %}
         <div class="col-md-4 mb-4">
-            <div class="card shadow">
-                <div class="card-body">
-                    <h5 class="card-title">{{ graph.name }}</h5>
-                    <p class="card-text">
+            <div class="card shadow h-100">
+                <div class="card-body d-flex flex-column">
+                    <h5 class="card-title">
+                        <i class="fas fa-project-diagram text-primary me-1"></i>
+                        {{ graph.name }}
+                        {% if all_secure %}
+                        <i class="fas fa-shield-alt text-success ms-1"
+                           title="Все узлы имеют сохранённые учётные данные"></i>
+                        {% endif %}
+                    </h5>
+
+                    <p class="card-text mb-2">
                         <small class="text-muted">
-                            Организация: {{ graph.organization.name if graph.organization else 'Не указана' }}
+                            <i class="bi bi-building"></i>
+                            Организация:
+                            {{ graph.organization.name if graph.organization else 'Не указана' }}
                         </small>
                     </p>
-                    <p class="card-text">
-                        <span class="badge bg-primary">{{ graph.devices.count() }} устройств</span>
+
+                    {% if graph.description %}
+                    <p class="card-text small text-muted flex-grow-1">
+                        {{ graph.description[:120] }}{% if graph.description|length > 120 %}…{% endif %}
                     </p>
+                    {% else %}
+                    <div class="flex-grow-1"></div>
+                    {% endif %}
+
+                    <div class="mb-3 d-flex flex-wrap gap-1">
+                        <span class="badge bg-primary">
+                            <i class="fas fa-server"></i>
+                            {{ stats.total }} устройств
+                        </span>
+                        <span class="badge
+                            {% if stats.total > 0 and stats.with_credentials == stats.total %}bg-success
+                            {% elif stats.with_credentials > 0 %}bg-warning text-dark
+                            {% else %}bg-secondary{% endif %}"
+                              title="Узлов с сохранёнными логинами/паролями">
+                            <i class="fas fa-key"></i>
+                            {{ stats.with_credentials }} / {{ stats.total }}
+                        </span>
+                    </div>
+
                     <div class="btn-group">
-                        <a href="{{ url_for('network_scan.view_graph', graph_id=graph.id) }}" 
+                        <a href="{{ url_for('network_scan.view_graph', graph_id=graph.id) }}"
                            class="btn btn-sm btn-outline-info">
                             <i class="fas fa-eye"></i> Открыть
                         </a>
-                        <form action="{{ url_for('network_scan.delete_graph', graph_id=graph.id) }}" 
-                              method="POST" style="display:inline;">
-                            <button type="submit" class="btn btn-sm btn-outline-danger"
-                                    onclick="return confirm('Удалить граф?')">
+                        <form action="{{ url_for('network_scan.delete_graph', graph_id=graph.id) }}"
+                              method="POST" style="display:inline;"
+                              onsubmit="return confirm('Удалить граф и все связанные учётные данные?');">
+                            <button type="submit" class="btn btn-sm btn-outline-danger">
                                 <i class="fas fa-trash"></i>
                             </button>
                         </form>
@@ -50,10 +92,11 @@
         <a href="{{ url_for('network_scan.create_graph') }}" class="btn btn-primary">
             <i class="fas fa-plus"></i> Создать граф
         </a>
-        <div class="mt-2">
-    <span class="badge bg-primary">Узлы: устройства</span>
-    <span class="badge bg-secondary">Связи: общее сканирование</span>
-</div>
+        <div class="mt-3">
+            <span class="badge bg-primary">Узлы: устройства</span>
+            <span class="badge bg-secondary">Связи: общее сканирование</span>
+            <span class="badge bg-success">Логины/пароли: менеджер паролей</span>
+        </div>
     </div>
     {% endif %}
 </div>

@@ -1,0 +1,143 @@
+{% extends "base/base.html" %}
+
+{% block title %}{{ 'Редактировать' if pattern else 'Новый' }} шаблон графика{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="row justify-content-center">
+        <div class="col-md-8">
+            <h2 class="mb-4">
+                <i class="bi bi-calendar-range me-2"></i>
+                {{ 'Редактировать' if pattern else 'Новый' }} шаблон графика
+            </h2>
+
+            <form method="POST">
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">Название и кому</h6></div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label class="form-label">Название *</label>
+                            <input type="text" class="form-control" name="name"
+                                   value="{{ pattern.name if pattern else '' }}"
+                                   placeholder="Например: 2/2 день, 5/2, 3/3" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Описание</label>
+                            <input type="text" class="form-control" name="description"
+                                   value="{{ pattern.description if pattern else '' }}">
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Сотрудник с учётной записью</label>
+                            <select name="user_id" id="userSelect" class="form-select">
+                                <option value="">— или введите имя вручную —</option>
+                                {% for u in users %}
+                                <option value="{{ u.id }}"
+                                        {% if pattern and pattern.user_id == u.id %}selected{% endif %}>
+                                    {{ u.username }}{% if u.full_name %} ({{ u.full_name }}){% endif %}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Или имя без учётной записи</label>
+                            <input type="text" class="form-control" id="employee_name"
+                                   name="employee_name"
+                                   value="{{ pattern.employee_name if pattern else '' }}"
+                                   placeholder="Иванов И.И.">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">Цикл</h6></div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Рабочих дней подряд *</label>
+                                <input type="number" min="1" max="30" class="form-control"
+                                       name="work_days"
+                                       value="{{ pattern.work_days if pattern else 2 }}" required>
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Выходных дней подряд *</label>
+                                <input type="number" min="0" max="30" class="form-control"
+                                       name="rest_days"
+                                       value="{{ pattern.rest_days if pattern else 2 }}" required>
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Дата начала цикла *</label>
+                                <input type="date" class="form-control" name="start_date"
+                                       value="{{ pattern.start_date.strftime('%Y-%m-%d') if pattern else '' }}"
+                                       required>
+                                <small class="text-muted">
+                                    С этой даты начинается первый рабочий блок.
+                                </small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">Смена в рабочие дни</h6></div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Тип смены</label>
+                                <select class="form-select" name="shift_type">
+                                    {% for t in ['Утро', 'День', 'Вечер', 'Ночь'] %}
+                                    <option value="{{ t }}"
+                                            {% if pattern and pattern.shift_type == t %}selected{% endif %}
+                                            {% if not pattern and t == 'День' %}selected{% endif %}>
+                                        {{ t }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Начало</label>
+                                <input type="time" class="form-control" name="start_time"
+                                       value="{{ pattern.start_time.strftime('%H:%M') if pattern and pattern.start_time else '09:00' }}">
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Окончание</label>
+                                <input type="time" class="form-control" name="end_time"
+                                       value="{{ pattern.end_time.strftime('%H:%M') if pattern and pattern.end_time else '18:00' }}">
+                            </div>
+                        </div>
+
+                        {% if pattern %}
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="is_active"
+                                   id="is_active" {% if pattern.is_active %}checked{% endif %}>
+                            <label class="form-check-label" for="is_active">Шаблон активен</label>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-check-circle"></i> Сохранить
+                </button>
+                <a href="{{ url_for('shifts.patterns_list') }}" class="btn btn-secondary">Отмена</a>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.getElementById('userSelect').addEventListener('change', function() {
+    const nameField = document.getElementById('employee_name');
+    if (this.value) {
+        nameField.value = '';
+        nameField.disabled = true;
+    } else {
+        nameField.disabled = false;
+    }
+});
+if (document.getElementById('userSelect').value) {
+    document.getElementById('employee_name').disabled = true;
+}
+</script>
+{% endblock %}

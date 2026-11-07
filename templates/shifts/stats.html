@@ -1,0 +1,92 @@
+{% extends "base/base.html" %}
+
+{% block title %}Статистика смен{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2><i class="bi bi-bar-chart me-2"></i>Статистика смен</h2>
+        <a href="{{ url_for('shifts.shifts_list') }}" class="btn btn-secondary">
+            <i class="bi bi-arrow-left"></i> К сменам
+        </a>
+    </div>
+
+    <div class="card shadow-sm mb-3">
+        <div class="card-body">
+            <form method="GET" class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label small">С</label>
+                    <input type="date" name="date_from" class="form-control"
+                           value="{{ date_from.strftime('%Y-%m-%d') }}">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small">По</label>
+                    <input type="date" name="date_to" class="form-control"
+                           value="{{ date_to.strftime('%Y-%m-%d') }}">
+                </div>
+                <div class="col-md-3">
+                    <button class="btn btn-primary">
+                        <i class="bi bi-funnel"></i> Применить
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="row mb-3">
+        <div class="col-md-4">
+            <div class="card text-center shadow-sm">
+                <div class="card-body">
+                    <h3 class="text-primary">{{ total_shifts }}</h3>
+                    <small class="text-muted">Всего смен</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card text-center shadow-sm">
+                <div class="card-body">
+                    <h3 class="text-success">{{ "%.1f"|format(total_hours) }}</h3>
+                    <small class="text-muted">Всего часов</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card text-center shadow-sm">
+                <div class="card-body">
+                    <h3 class="text-info">{{ stats|length }}</h3>
+                    <small class="text-muted">Сотрудников</small>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow">
+        <div class="card-body">
+            <table class="table table-hover">
+                <thead>
+                    <tr>
+                        <th>Сотрудник</th>
+                        <th class="text-end">Смен</th>
+                        <th class="text-end">Часов</th>
+                        <th class="text-end">Среднее/смена</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for s in stats %}
+                    <tr>
+                        <td><strong>{{ s.name }}</strong></td>
+                        <td class="text-end">{{ s.shifts }}</td>
+                        <td class="text-end"><strong>{{ "%.1f"|format(s.hours) }}</strong> ч</td>
+                        <td class="text-end">
+                            {{ "%.1f"|format(s.hours / s.shifts) if s.shifts else 0 }} ч
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="4" class="text-center text-muted">Нет данных</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

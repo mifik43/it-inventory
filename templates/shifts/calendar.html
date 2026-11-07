@@ -1,0 +1,315 @@
+{% extends "base/base.html" %}
+
+{% block title %}Календарь смен — {{ month_name }} {{ year }}{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+
+    <!-- Шапка -->
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+        <div>
+            <h2 class="mb-1">
+                <i class="bi bi-calendar3 me-2"></i>Календарь: {{ month_name }} {{ year }}
+            </h2>
+            <p class="text-muted mb-0">Смены, отпуска, командировки и другие статусы сотрудников</p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{{ url_for('shifts.calendar', year=prev_year, month=prev_month) }}"
+               class="btn btn-outline-secondary">
+                <i class="bi bi-chevron-left"></i> {{ MONTH_NAMES[prev_month] }}
+            </a>
+            <a href="{{ url_for('shifts.calendar') }}" class="btn btn-outline-primary">
+                <i class="bi bi-calendar-event"></i> Сегодня
+            </a>
+            <a href="{{ url_for('shifts.calendar', year=next_year, month=next_month) }}"
+               class="btn btn-outline-secondary">
+                {{ MONTH_NAMES[next_month] }} <i class="bi bi-chevron-right"></i>
+            </a>
+        </div>
+    </div>
+
+    <!-- Легенда + кнопки -->
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <span class="text-muted small">Статусы:</span>
+            {% for s in statuses %}
+            <span class="badge bg-{{ s.color }}">
+                <i class="bi {{ s.icon }}"></i> {{ s.label }}
+            </span>
+            {% endfor %}
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('shifts.shifts_list') }}" class="btn btn-sm btn-outline-secondary">
+                <i class="bi bi-list-ul"></i> К сменам
+            </a>
+            <button type="button" class="btn btn-sm btn-success"
+                    data-bs-toggle="modal" data-bs-target="#addStatusModal"
+                    onclick="prepareAddStatus(null)">
+                <i class="bi bi-plus-circle"></i> Добавить статус
+            </button>
+        </div>
+    </div>
+
+    <!-- Календарь -->
+    <div class="card shadow-sm">
+        <div class="card-body p-2">
+            <!-- Заголовки дней недели -->
+            <div class="calendar-header">
+                {% for d in ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] %}
+                <div class="calendar-header-cell {% if loop.index > 5 %}text-danger{% endif %}">
+                    {{ d }}
+                </div>
+                {% endfor %}
+            </div>
+
+            <!-- Сетка дней -->
+            <div class="calendar-grid">
+                {% for week in weeks %}
+                    {% for cell in week %}
+                        {% if cell is none %}
+                            <div class="calendar-cell empty"></div>
+                        {% else %}
+                            <div class="calendar-cell {% if cell.is_today %}today{% endif %} {% if cell.is_weekend %}weekend{% endif %}"
+                                 onclick="prepareAddStatus('{{ cell.date.strftime('%Y-%m-%d') }}')">
+                                <div class="day-header">
+                                    <span class="day-number">{{ cell.day }}</span>
+                                    {% if cell.is_today %}
+                                        <span class="badge bg-primary" style="font-size: 0.6rem;">сегодня</span>
+                                    {% endif %}
+                                </div>
+
+                                <div class="day-content">
+                                    {# Статусы #}
+                                    {% for st in cell.data.statuses %}
+                                    <div class="status-badge bg-{{ st.color }} text-white"
+                                         title="{{ st.name }} — {{ st.label }} ({{ st.date_from }}–{{ st.date_to }}){% if st.comment %}\n{{ st.comment }}{% endif %}"
+                                         onclick="event.stopPropagation(); confirmDeleteStatus({{ st.id }})">
+                                        <i class="bi {{ st.icon }}"></i>
+                                        <span class="status-name">{{ st.name }}</span>
+                                    </div>
+                                    {% endfor %}
+
+                                    {# Смены #}
+                                    {% for sh in cell.data.shifts %}
+                                    <div class="shift-badge"
+                                         title="{{ sh.name }} — {{ sh.type }} ({{ sh.start }}–{{ sh.end }}, {{ sh.hours }}ч)"
+                                         onclick="event.stopPropagation(); window.location.href='/edit_shift/{{ sh.id }}'">
+                                        <i class="bi bi-clock"></i>
+                                        <span class="shift-name">{{ sh.name }}</span>
+                                        {% if sh.hours %}<span class="shift-hours">{{ sh.hours }}ч</span>{% endif %}
+                                    </div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        {% endif %}
+                    {% endfor %}
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<!-- Модальное окно добавления статуса -->
+<div class="modal fade" id="addStatusModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form method="POST" action="{{ url_for('shifts.add_status') }}">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title">
+                        <i class="bi bi-person-badge me-2"></i>Добавить статус
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">Сотрудник *</label>
+                        <select name="employee" class="form-select" required>
+                            <option value="">— выберите —</option>
+                            {% for e in employees %}
+                            <option value="{{ e.id }}">{{ e.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Статус *</label>
+                        <select name="status" class="form-select" required>
+                            {% for s in statuses %}
+                            <option value="{{ s.key }}">
+                                {{ s.label }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">С даты *</label>
+                            <input type="date" class="form-control" name="date_from"
+                                   id="statusDateFrom" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">По дату *</label>
+                            <input type="date" class="form-control" name="date_to"
+                                   id="statusDateTo" required>
+                        </div>
+                    </div>
+
+                    <div class="mb-0">
+                        <label class="form-label">Комментарий</label>
+                        <input type="text" class="form-control" name="comment">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-check-circle"></i> Добавить
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<style>
+.calendar-header {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+    margin-bottom: 4px;
+}
+.calendar-header-cell {
+    text-align: center;
+    font-weight: 600;
+    padding: 6px;
+    color: #555;
+    font-size: 0.85rem;
+}
+.calendar-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+}
+.calendar-cell {
+    min-height: 120px;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+    padding: 4px;
+    background: white;
+    cursor: pointer;
+    transition: all 0.15s;
+    overflow-y: auto;
+    max-height: 160px;
+}
+.calendar-cell:hover {
+    background: #f8f9fa;
+    box-shadow: 0 0 6px rgba(0,123,255,0.3);
+}
+.calendar-cell.empty {
+    background: #fafafa;
+    cursor: default;
+    border-color: #f0f0f0;
+}
+.calendar-cell.empty:hover {
+    box-shadow: none;
+    background: #fafafa;
+}
+.calendar-cell.weekend {
+    background: #fff8f0;
+}
+.calendar-cell.weekend:hover {
+    background: #fff0e0;
+}
+.calendar-cell.today {
+    border: 2px solid #0d6efd;
+    background: #f0f7ff;
+}
+.day-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 2px;
+}
+.day-number {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #333;
+}
+.day-content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.status-badge, .shift-badge {
+    font-size: 0.68rem;
+    padding: 2px 5px;
+    border-radius: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+}
+.shift-badge {
+    background: #e7f1ff;
+    color: #0d6efd;
+    border: 1px solid #b8d4fe;
+}
+.status-badge {
+    cursor: pointer;
+}
+.status-badge:hover {
+    opacity: 0.85;
+}
+.status-name, .shift-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 80px;
+}
+.shift-hours {
+    margin-left: auto;
+    font-weight: 600;
+    font-size: 0.65rem;
+    opacity: 0.8;
+}
+
+@media (max-width: 768px) {
+    .calendar-cell { min-height: 80px; max-height: 120px; }
+    .day-number { font-size: 0.8rem; }
+    .status-badge, .shift-badge { font-size: 0.6rem; padding: 1px 3px; }
+    .status-name, .shift-name { max-width: 40px; }
+}
+</style>
+
+<script>
+const MONTH_NAMES = {{ MONTH_NAMES | tojson }};
+
+function prepareAddStatus(dateStr) {
+    const fromInput = document.getElementById('statusDateFrom');
+    const toInput = document.getElementById('statusDateTo');
+
+    if (dateStr) {
+        fromInput.value = dateStr;
+        toInput.value = dateStr;
+    } else {
+        const today = new Date().toISOString().slice(0, 10);
+        fromInput.value = today;
+        toInput.value = today;
+    }
+
+    const modal = new bootstrap.Modal(document.getElementById('addStatusModal'));
+    modal.show();
+}
+
+function confirmDeleteStatus(statusId) {
+    if (!confirm('Удалить этот статус?')) return;
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = '/shifts/statuses/' + statusId + '/delete';
+    document.body.appendChild(form);
+    form.submit();
+}
+</script>
+{% endblock %}

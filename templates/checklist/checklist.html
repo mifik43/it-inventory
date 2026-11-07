@@ -1,151 +1,231 @@
-<!-- templates/checklist/checklist.html -->
 {% extends "base/base.html" %}
 
 {% block title %}Чек-лист открытия площадки{% endblock %}
 
 {% block content %}
 <div class="container-fluid">
-    <h1 class="mb-4">Чек-лист открытия площадки</h1>
-    
-    <!-- Статистика -->
-    <div class="row mb-4">
-        <div class="col-md-3">
-            <div class="card text-white bg-primary">
-                <div class="card-body">
-                    <h5 class="card-title">Всего задач</h5>
-                    <p class="card-text display-4">{{ status_stats.total }}</p>
-                </div>
-            </div>
+
+    <!-- ========== ШАПКА ========== -->
+    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+        <div>
+            <h1 class="h3 mb-1">
+                <i class="bi bi-clipboard-check me-2"></i>Чек-лист открытия площадки
+            </h1>
+            <p class="text-muted mb-0">Пошаговые задачи по этапам</p>
         </div>
-        <div class="col-md-3">
-            <div class="card text-white bg-success">
-                <div class="card-body">
-                    <h5 class="card-title">Выполнено</h5>
-                    <p class="card-text display-4">{{ status_stats.completed }}</p>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card text-white bg-warning">
-                <div class="card-body">
-                    <h5 class="card-title">В работе</h5>
-                    <p class="card-text display-4">{{ stage_stats.in_progress }}</p>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card text-white bg-secondary">
-                <div class="card-body">
-                    <h5 class="card-title">Не начато</h5>
-                    <p class="card-text display-4">{{ stage_stats.not_started }}</p>
-                </div>
-            </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{{ url_for('checklist.checklist_stats') }}" class="btn btn-outline-info">
+                <i class="bi bi-bar-chart"></i> Статистика
+            </a>
+            <a href="{{ url_for('checklist.add_checklist_task') }}" class="btn btn-primary">
+                <i class="bi bi-plus-circle"></i> Добавить задачу
+            </a>
         </div>
     </div>
-    
-    <!-- Панель управления -->
-    <div class="row mb-4">
-        <div class="col-md-12">
-            <div class="card">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <h5 class="mb-0">Управление чек-листом</h5>
-                    <div>
-                        <a href="{{ url_for('checklist.add_checklist_task') }}" class="btn btn-success btn-sm">
-                            <i class="bi bi-plus-circle"></i> Добавить задачу
-                        </a>
-                        <a href="{{ url_for('checklist.checklist_stats') }}" class="btn btn-info btn-sm">
-                            <i class="bi bi-graph-up"></i> Статистика
-                        </a>
-                        <button class="btn btn-primary btn-sm" onclick="exportChecklist()">
-                            <i class="bi bi-file-excel"></i> Экспорт в Excel
-                        </button>
+
+    <!-- ========== СТАТИСТИКА (обновляется через AJAX) ========== -->
+    <div id="checklist-stats-block">
+        <div class="row mb-4">
+            <!-- Всего задач -->
+            <div class="col-md-3 mb-3">
+                <div class="card shadow-sm h-100 border-start border-4 border-primary">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <div class="text-xs text-muted text-uppercase mb-1">Всего задач</div>
+                                <div class="h3 mb-0 font-weight-bold">
+                                    {{ tasks|length }}
+                                </div>
+                            </div>
+                            <i class="bi bi-list-task fs-1 text-primary opacity-50"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- В работе -->
+            <div class="col-md-3 mb-3">
+                <div class="card shadow-sm h-100 border-start border-4 border-warning">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <div class="text-xs text-muted text-uppercase mb-1">В работе</div>
+                                <div class="h3 mb-0 font-weight-bold">
+                                    {{ tasks|selectattr('status', 'equalto', 'В работе')|list|length }}
+                                </div>
+                            </div>
+                            <i class="bi bi-hourglass-split fs-1 text-warning opacity-50"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Выполнено -->
+            <div class="col-md-3 mb-3">
+                <div class="card shadow-sm h-100 border-start border-4 border-success">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <div class="text-xs text-muted text-uppercase mb-1">Выполнено</div>
+                                <div class="h3 mb-0 font-weight-bold">
+                                    {{ tasks|selectattr('status', 'equalto', 'Выполнено')|list|length }}
+                                </div>
+                            </div>
+                            <i class="bi bi-check-circle fs-1 text-success opacity-50"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Не начато -->
+            <div class="col-md-3 mb-3">
+                <div class="card shadow-sm h-100 border-start border-4 border-secondary">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <div class="text-xs text-muted text-uppercase mb-1">Не начато</div>
+                                <div class="h3 mb-0 font-weight-bold">
+                                    {{ tasks|selectattr('status', 'equalto', 'Не начато')|list|length }}
+                                </div>
+                            </div>
+                            <i class="bi bi-circle fs-1 text-secondary opacity-50"></i>
+                        </div>
                     </div>
                 </div>
             </div>
         </div>
     </div>
-    
-    <!-- Таблица задач -->
-    <div class="card">
+
+    <!-- ========== СПИСОК ЗАДАЧ ========== -->
+    <div class="card shadow">
+        <div class="card-header py-3 d-flex justify-content-between align-items-center">
+            <h6 class="m-0 font-weight-bold text-primary">
+                Задачи
+                <span class="badge bg-primary ms-2">{{ tasks|length }}</span>
+            </h6>
+            <div class="d-flex gap-2">
+                <input type="text" class="form-control form-control-sm"
+                       id="taskSearch" placeholder="Поиск по задачам..."
+                       oninput="filterTasks()" style="min-width: 220px;">
+            </div>
+        </div>
         <div class="card-body">
+            {% if tasks %}
             <div class="table-responsive">
-                <table class="table table-hover">
-                    <thead>
+                <table class="table table-hover align-middle mb-0" id="checklistTable">
+                    <thead class="table-light">
                         <tr>
-                            <th>№</th>
-                            <th>Этап</th>
-                            <th>Категория</th>
+                            <th width="70">№</th>
+                            <th width="180">Этап</th>
+                            <th width="150">Категория</th>
                             <th>Описание задачи</th>
-                            <th>Комментарий</th>
-                            <th>Статус</th>
-                            <th>Плановая дата</th>
-                            <th>Ответственный</th>
-                            <th>Действия</th>
+                            <th width="180">Комментарий</th>
+                            <th width="140">Статус</th>
+                            <th width="110">План</th>
+                            <th width="110">Факт</th>
+                            <th width="130">Ответственный</th>
+                            <th width="130">Действия</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for task in tasks %}
-                        <tr>
-                            <td>{{ task.task_number }}</td>
+                        <tr class="task-row
+                                {% if task.status == 'Выполнено' %}table-success
+                                {% elif task.status == 'В работе' %}table-warning
+                                {% endif %}"
+                            data-task-id="{{ task.id }}"
+                            data-search="{{ (task.task_number ~ ' ' ~ task.stage ~ ' ' ~ (task.category or '') ~ ' ' ~ task.task_description ~ ' ' ~ (task.comment or '') ~ ' ' ~ (task.responsible or ''))|lower }}">
+
                             <td>
-                                <span class="badge bg-primary">{{ task.stage }}</span>
+                                <strong>{{ task.task_number or '—' }}</strong>
                             </td>
-                            <td>{{ task.category }}</td>
-                            <td>{{ task.task_description }}</td>
+
+                            <td>
+                                <small class="text-muted">{{ task.stage }}</small>
+                            </td>
+
+                            <td>
+                                {% if task.category %}
+                                <span class="badge bg-light text-dark border">
+                                    {{ task.category }}
+                                </span>
+                                {% else %}
+                                <span class="text-muted">—</span>
+                                {% endif %}
+                            </td>
+
+                            <td>
+                                <div class="task-title"
+                                     {% if task.status == 'Выполнено' %}style="text-decoration: line-through; opacity: 0.7;"{% endif %}>
+                                    {{ task.task_description }}
+                                </div>
+                            </td>
+
                             <td>
                                 {% if task.comment %}
-                                <small class="text-muted">{{ task.comment }}</small>
+                                <small class="text-muted"
+                                       title="{{ task.comment }}">
+                                    {{ task.comment[:60] }}{% if task.comment|length > 60 %}…{% endif %}
+                                </small>
+                                {% else %}
+                                <span class="text-muted">—</span>
                                 {% endif %}
                             </td>
-                            <td>
-                                <span class="badge 
-                                    {% if task.status == 'Выполнено' %}bg-success
-                                    {% elif task.status == 'В работе' %}bg-warning
-                                    {% else %}bg-secondary{% endif %}">
-                                    {{ task.status }}
+
+                            <td class="status-cell">
+                                <select class="form-select form-select-sm status-select"
+                                        data-task-id="{{ task.id }}"
+                                        data-old-value="{{ task.status }}"
+                                        onchange="changeStatus(this)">
+                                    {% for s in ['Не начато', 'В работе', 'Выполнено'] %}
+                                    <option value="{{ s }}"
+                                            {% if task.status == s %}selected{% endif %}>
+                                        {{ s }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                                <span class="status-spinner d-none ms-2">
+                                    <span class="spinner-border spinner-border-sm text-primary"></span>
                                 </span>
                             </td>
+
                             <td>
                                 {% if task.planned_date %}
-                                {{ task.planned_date }}
+                                <small>{{ task.planned_date.strftime('%d.%m.%Y') }}</small>
+                                {% else %}
+                                <span class="text-muted">—</span>
                                 {% endif %}
                             </td>
+
+                            <td>
+                                {% if task.actual_date %}
+                                <small>{{ task.actual_date.strftime('%d.%m.%Y') }}</small>
+                                {% else %}
+                                <span class="text-muted">—</span>
+                                {% endif %}
+                            </td>
+
                             <td>
                                 {% if task.responsible %}
-                                <span class="badge bg-info">{{ task.responsible }}</span>
+                                <small>{{ task.responsible }}</small>
+                                {% else %}
+                                <span class="text-muted">—</span>
                                 {% endif %}
                             </td>
+
                             <td>
                                 <div class="btn-group btn-group-sm">
-                                    <button class="btn btn-outline-primary dropdown-toggle" type="button" 
-                                            data-bs-toggle="dropdown" aria-expanded="false">
-                                        Изменить статус
-                                    </button>
-                                    <ul class="dropdown-menu">
-                                        <li><a class="dropdown-item" href="#" 
-                                               onclick="updateTaskStatus({{ task.id }}, 'Выполнено')">
-                                            Выполнено
-                                        </a></li>
-                                        <li><a class="dropdown-item" href="#" 
-                                               onclick="updateTaskStatus({{ task.id }}, 'В работе')">
-                                            В работе
-                                        </a></li>
-                                        <li><a class="dropdown-item" href="#" 
-                                               onclick="updateTaskStatus({{ task.id }}, 'Не начато')">
-                                            Не начато
-                                        </a></li>
-                                    </ul>
-                                    <a href="{{ url_for('checklist.edit_checklist_task', task_id=task.id) }}" 
-                                       class="btn btn-outline-secondary">
+                                    <a href="{{ url_for('checklist.edit_checklist_task', task_id=task.id) }}"
+                                       class="btn btn-outline-primary"
+                                       title="Редактировать">
                                         <i class="bi bi-pencil"></i>
                                     </a>
-                                    <form action="{{ url_for('checklist.delete_checklist_task', task_id=task.id) }}" 
-                                          method="POST" style="display: inline;">
-                                        <button type="submit" class="btn btn-outline-danger" 
-                                                onclick="return confirm('Удалить задачу?')">
-                                            <i class="bi bi-trash"></i>
-                                        </button>
-                                    </form>
+                                    <button type="button"
+                                            class="btn btn-outline-danger"
+                                            title="Удалить"
+                                            onclick="deleteTask({{ task.id }}, '{{ task.task_description|e }}')">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
                                 </div>
                             </td>
                         </tr>
@@ -153,30 +233,231 @@
                     </tbody>
                 </table>
             </div>
+
+            <div class="text-center text-muted small mt-3">
+                Показано: <span id="visible-count">{{ tasks|length }}</span>
+                из {{ tasks|length }} задач
+            </div>
+
+            {% else %}
+            <div class="text-center py-5">
+                <i class="bi bi-inbox display-1 text-muted"></i>
+                <h4 class="text-muted mt-3">Задач пока нет</h4>
+                <p class="text-muted">Добавьте первую задачу в чек-лист</p>
+                <a href="{{ url_for('checklist.add_checklist_task') }}"
+                   class="btn btn-primary mt-3">
+                    <i class="bi bi-plus-circle"></i> Добавить задачу
+                </a>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+</div>
+
+<!-- ========== МОДАЛКА ПОДТВЕРЖДЕНИЯ УДАЛЕНИЯ ========== -->
+<div class="modal fade" id="deleteTaskModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-danger text-white">
+                <h5 class="modal-title">
+                    <i class="bi bi-exclamation-triangle me-2"></i>Удалить задачу?
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p>Задача будет удалена безвозвратно:</p>
+                <p><strong id="deleteTaskName"></strong></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                <form method="POST" id="deleteTaskForm" style="display: inline;">
+                    <button type="submit" class="btn btn-danger">
+                        <i class="bi bi-trash"></i> Удалить
+                    </button>
+                </form>
+            </div>
         </div>
     </div>
 </div>
 
+<!-- ========== СТИЛИ ========== -->
+<style>
+    .status-cell {
+        position: relative;
+        white-space: nowrap;
+    }
+    .status-select {
+        min-width: 130px;
+    }
+    .status-select:disabled {
+        opacity: 0.7;
+    }
+    .status-spinner {
+        position: absolute;
+        right: -25px;
+        top: 50%;
+        transform: translateY(-50%);
+    }
+    .task-row {
+        transition: background-color 0.2s, opacity 0.2s;
+    }
+    .task-row.flash-update {
+        background-color: rgba(13, 110, 253, 0.1) !important;
+    }
+    .task-title {
+        transition: text-decoration 0.2s, opacity 0.2s;
+    }
+</style>
+
+<!-- ========== СКРИПТ ========== -->
 <script>
-function updateTaskStatus(taskId, newStatus) {
-    fetch(`/checklist/${taskId}/update_status`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({status: newStatus})
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (data.success) {
-            location.reload();
+/**
+ * Смена статуса через AJAX — страница НЕ перезагружается,
+ * скролл сохраняется.
+ */
+async function changeStatus(selectEl) {
+    const taskId = selectEl.dataset.taskId;
+    const newStatus = selectEl.value;
+    const oldStatus = selectEl.dataset.oldValue || '';
+    const row = selectEl.closest('tr');
+    const cell = selectEl.closest('.status-cell');
+
+    if (newStatus === oldStatus) return;
+
+    // Блокируем селект, показываем спиннер
+    selectEl.disabled = true;
+    const spinner = cell.querySelector('.status-spinner');
+    if (spinner) spinner.classList.remove('d-none');
+
+    try {
+        const res = await fetch(`/checklist/${taskId}/update_status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: newStatus })
+        });
+
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
         }
-    })
-    .catch(error => console.error('Error:', error));
+
+        const data = await res.json();
+        if (!data.success) {
+            throw new Error(data.error || 'Неизвестная ошибка');
+        }
+
+        // Обновляем строку
+        row.classList.remove('table-success', 'table-warning');
+        const title = row.querySelector('.task-title');
+
+        if (newStatus === 'Выполнено') {
+            row.classList.add('table-success');
+            if (title) {
+                title.style.textDecoration = 'line-through';
+                title.style.opacity = '0.7';
+            }
+        } else if (newStatus === 'В работе') {
+            row.classList.add('table-warning');
+            if (title) {
+                title.style.textDecoration = '';
+                title.style.opacity = '';
+            }
+        } else {
+            if (title) {
+                title.style.textDecoration = '';
+                title.style.opacity = '';
+            }
+        }
+
+        // Запоминаем новое значение
+        selectEl.dataset.oldValue = newStatus;
+
+        // Плавная вспышка, что изменение применилось
+        row.classList.add('flash-update');
+        setTimeout(() => row.classList.remove('flash-update'), 800);
+
+        // Обновляем статистику без перезагрузки страницы
+        refreshStats();
+
+    } catch (e) {
+        alert('Не удалось изменить статус: ' + e.message);
+        // Откат к старому значению
+        selectEl.value = oldStatus;
+    } finally {
+        selectEl.disabled = false;
+        if (spinner) spinner.classList.add('d-none');
+    }
 }
 
-function exportChecklist() {
-    window.location.href = '/checklist/export';
+/**
+ * Обновление блока статистики без перезагрузки страницы.
+ */
+async function refreshStats() {
+    try {
+        const res = await fetch(window.location.href, {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        if (!res.ok) return;
+
+        const html = await res.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const newStats = doc.querySelector('#checklist-stats-block');
+        const oldStats = document.querySelector('#checklist-stats-block');
+        if (newStats && oldStats) {
+            oldStats.innerHTML = newStats.innerHTML;
+        }
+    } catch (e) {
+        // Статистика не критична — молча игнорируем
+        console.debug('refreshStats:', e);
+    }
 }
+
+/**
+ * Поиск/фильтр по задачам (без перезагрузки).
+ */
+function filterTasks() {
+    const query = document.getElementById('taskSearch').value.toLowerCase().trim();
+    let visible = 0;
+    document.querySelectorAll('.task-row').forEach(row => {
+        const haystack = row.dataset.search || '';
+        if (!query || haystack.includes(query)) {
+            row.style.display = '';
+            visible++;
+        } else {
+            row.style.display = 'none';
+        }
+    });
+    const counter = document.getElementById('visible-count');
+    if (counter) counter.textContent = visible;
+}
+
+/**
+ * Модалка удаления задачи.
+ */
+function deleteTask(taskId, taskName) {
+    document.getElementById('deleteTaskName').textContent = taskName;
+    const form = document.getElementById('deleteTaskForm');
+    form.action = `/checklist/${taskId}/delete`;
+    new bootstrap.Modal(document.getElementById('deleteTaskModal')).show();
+}
+
+/**
+ * Восстановление скролла после перезагрузки (для кнопок, которые всё-таки
+ * ведут на сервер — добавление/редактирование задачи).
+ */
+document.addEventListener('DOMContentLoaded', function () {
+    const savedScroll = sessionStorage.getItem('checklist_scroll');
+    if (savedScroll) {
+        window.scrollTo(0, parseInt(savedScroll, 10));
+        sessionStorage.removeItem('checklist_scroll');
+    }
+
+    // Сохраняем позицию перед переходами на «Редактировать» и «Добавить»
+    document.querySelectorAll('a[href*="/edit_checklist_task"], a[href*="/add_checklist_task"]').forEach(link => {
+        link.addEventListener('click', function () {
+            sessionStorage.setItem('checklist_scroll', window.scrollY);
+        });
+    });
+});
 </script>
 {% endblock %}

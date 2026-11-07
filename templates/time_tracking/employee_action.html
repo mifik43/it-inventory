@@ -1,0 +1,172 @@
+{% extends "base/base.html" %}
+
+{% block title %}{{ emp.full_name }} — отметка{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="row justify-content-center">
+        <div class="col-md-8">
+
+            <div class="card shadow">
+                <div class="card-header bg-primary text-white">
+                    <h4 class="mb-0">
+                        <i class="bi bi-person-circle me-2"></i>{{ emp.full_name }}
+                    </h4>
+                    <small>{{ site }}</small>
+                </div>
+                <div class="card-body">
+
+                    {% if action == 'completed' %}
+                    <div class="alert alert-success text-center">
+                        <i class="bi bi-check-circle display-4"></i>
+                        <h4 class="mt-2">Вы уже отметились сегодня</h4>
+                        <p>Приход: {{ record.check_in_at.strftime('%H:%M') }}<br>
+                           Уход: {{ record.check_out_at.strftime('%H:%M') }}</p>
+                        <a href="{{ url_for('time_tracking.kiosk') }}" class="btn btn-primary">
+                            <i class="bi bi-arrow-left"></i> Вернуться
+                        </a>
+                    </div>
+
+                    {% else %}
+                    <h3 class="text-center mb-3">
+                        {% if action == 'check_in' %}
+                            <span class="text-success"><i class="bi bi-box-arrow-in-right"></i> Отметка прихода</span>
+                        {% else %}
+                            <span class="text-warning"><i class="bi bi-box-arrow-right"></i> Отметка ухода</span>
+                        {% endif %}
+                    </h3>
+
+                    {% if action == 'check_out' %}
+                    <div class="alert alert-info">
+                        <i class="bi bi-clock me-2"></i>
+                        Приход: <strong>{{ record.check_in_at.strftime('%H:%M:%S') }}</strong>
+                    </div>
+                    {% endif %}
+
+                    <div class="text-center mb-3">
+                        <video id="video" autoplay playsinline
+                               style="width: 100%; max-width: 480px; border-radius: 8px; background: #000;"></video>
+                        <canvas id="canvas" style="display: none;"></canvas>
+                        <img id="preview" style="display: none; width: 100%; max-width: 480px; border-radius: 8px;">
+                    </div>
+
+                    <div class="text-center mb-3">
+                        <button type="button" class="btn btn-outline-primary" id="captureBtn">
+                            <i class="bi bi-camera"></i> Сделать фото
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" id="retakeBtn" style="display: none;">
+                            <i class="bi bi-arrow-clockwise"></i> Переснять
+                        </button>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="comment" class="form-label">Комментарий (опционально)</label>
+                        <input type="text" class="form-control" id="comment" placeholder="Например: задержался на 15 минут">
+                    </div>
+
+                    <div class="d-grid">
+                        <button type="button" class="btn btn-success btn-lg" id="submitBtn"
+                                data-action="{{ action }}" data-emp-id="{{ emp.id }}" disabled>
+                            <i class="bi bi-check-circle"></i>
+                            {% if action == 'check_in' %}Отметиться на приход{% else %}Отметиться на уход{% endif %}
+                        </button>
+                    </div>
+
+                    <div class="text-center mt-3">
+                        <a href="{{ url_for('time_tracking.kiosk') }}" class="btn btn-link">
+                            <i class="bi bi-x-circle"></i> Отмена
+                        </a>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if action != 'completed' %}
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const preview = document.getElementById('preview');
+const captureBtn = document.getElementById('captureBtn');
+const retakeBtn = document.getElementById('retakeBtn');
+const submitBtn = document.getElementById('submitBtn');
+let photoData = null;
+
+// Инициализируем камеру
+navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false })
+    .then(stream => { video.srcObject = stream; })
+    .catch(err => {
+        alert('Не удалось получить доступ к камере: ' + err.message);
+    });
+
+captureBtn.addEventListener('click', () => {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    photoData = canvas.toDataURL('image/jpeg', 0.8);
+
+    preview.src = photoData;
+    preview.style.display = 'block';
+    video.style.display = 'none';
+    captureBtn.style.display = 'none';
+    retakeBtn.style.display = 'inline-block';
+    submitBtn.disabled = false;
+});
+
+retakeBtn.addEventListener('click', () => {
+    photoData = null;
+    preview.style.display = 'none';
+    video.style.display = 'block';
+    captureBtn.style.display = 'inline-block';
+    retakeBtn.style.display = 'none';
+    submitBtn.disabled = true;
+});
+
+submitBtn.addEventListener('click', () => {
+    if (!photoData) return;
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Отправка...';
+
+    const action = submitBtn.dataset.action;
+    const empId = submitBtn.dataset.empId;
+    const url = '/time-tracking/employee/' + empId + '/' +
+                (action === 'check_in' ? 'check-in' : 'check-out');
+
+    const formData = new FormData();
+    formData.append('photo', photoData);
+    formData.append('comment', document.getElementById('comment').value);
+
+    fetch(url, { method: 'POST', body: formData })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                // Останавливаем камеру
+                if (video.srcObject) {
+                    video.srcObject.getTracks().forEach(t => t.stop());
+                }
+                // Показываем успех
+                document.querySelector('.card-body').innerHTML = `
+                    <div class="alert alert-success text-center">
+                        <i class="bi bi-check-circle display-1"></i>
+                        <h3 class="mt-3">${data.message}</h3>
+                        <p class="mb-3">Время: <strong>${data.time}</strong></p>
+                        <a href="{{ url_for('time_tracking.kiosk') }}" class="btn btn-primary btn-lg">
+                            <i class="bi bi-arrow-left"></i> К списку сотрудников
+                        </a>
+                    </div>`;
+            } else {
+                alert('Ошибка: ' + data.error);
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<i class="bi bi-check-circle"></i> Попробовать снова';
+            }
+        })
+        .catch(err => {
+            alert('Ошибка сети: ' + err);
+            submitBtn.disabled = false;
+        });
+});
+</script>
+{% endif %}
+{% endblock %}

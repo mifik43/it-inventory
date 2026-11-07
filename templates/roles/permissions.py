@@ -1,35 +1,39 @@
 import enum
 
 
-# список всех разрешений
+# ============================================================
+# СПИСОК ВСЕХ РАЗРЕШЕНИЙ
+# ============================================================
+
 class Permissions(enum.Enum):
-    # Ваши разрешения
+    # Дашборд / общее
     VIEW_DASHBOARD = "view_dashboard"
     EDIT_USERS = "edit_users"
+
     # Пользователи
     users_read = 'users_read'
     users_manage = 'users_manage'
-    
+
     # Роли
     roles_read = 'roles_read'
     roles_manage = 'roles_manage'
-    
+
     # Устройства
     devices_read = 'devices_read'
     devices_manage = 'devices_manage'
-    
+
     # Провайдеры
     providers_read = 'providers_read'
     providers_manage = 'providers_manage'
-    
+
     # Гостевой WiFi
     guest_wifi_read = 'guest_wifi_read'
     guest_wifi_manage = 'guest_wifi_manage'
-    
+
     # Кубы (программы)
     cubes_read = 'cubes_read'
     cubes_manage = 'cubes_manage'
-    
+
     # Организации
     organizations_read = 'organizations_read'
     organizations_manage = 'organizations_manage'
@@ -37,152 +41,210 @@ class Permissions(enum.Enum):
     organizations_manage_all = 'organizations_manage_all'
     organizations_read_children = 'organizations_read_children'
     organizations_manage_children = 'organizations_manage_children'
-    
+
     # Статьи
     articles_read = 'articles_read'
     articles_manage = 'articles_manage'
-    
+
     # Заметки
     notes_read = 'notes_read'
     notes_manage = 'notes_manage'
-    
+
     # Задачи
     todo_read = 'todo_read'
     todo_manage = 'todo_manage'
-    
+
     # Смены
     shifts_manage = 'shifts_manage'
     shifts_read = 'shifts_read'
-    
+
     # Социальные сети
     social_read = 'social_read'
     social_manage = 'social_manage'
-    
-    # Для чек-листа (добавьте при необходимости)
+
+    # Чек-лист
     checklist_read = 'checklist_read'
     checklist_manage = 'checklist_manage'
     checklist_export = 'checklist_export'
 
-    # Разрешения для сканирования безопасности
-    security_scan_read = "security_scan_read"       # просмотр сканирований
-    security_scan_manage = "security_scan_manage"   # запуск и управление сканированиями
-    security_scan_whitelist = "security_scan_whitelist"  # управление whitelist
+    # Сканирование безопасности
+    security_scan_read = "security_scan_read"
+    security_scan_manage = "security_scan_manage"
+    security_scan_whitelist = "security_scan_whitelist"
 
-    # пароли
+    # Пароли
     password_manager_read = "password_manager_read"
     password_manager_manage = "password_manager_manage"
 
-    
+    # ========================================
+    # НОВЫЕ МОДУЛИ
+    # ========================================
+
+    # Документооборот
+    documents_read = 'documents_read'
+    documents_manage = 'documents_manage'
+    documents_approve = 'documents_approve'
+
+    # Учёт рабочего времени
+    time_tracking_read = 'time_tracking_read'
+    time_tracking_manage = 'time_tracking_manage'
+
+    # ККМ мониторинг
+    kkm_read = 'kkm_read'
+    kkm_manage = 'kkm_manage'
+
+    # Сканирование сети
+    network_scan_read = 'network_scan_read'
+    network_scan_manage = 'network_scan_manage'
+
+    # Граф сети
+    network_graph_read = 'network_graph_read'
+    network_graph_manage = 'network_graph_manage'
+
+    # Скрипты
+    scripts_read = 'scripts_read'
+    scripts_manage = 'scripts_manage'
+
+    # WTware
+    wtware_read = 'wtware_read'
+    wtware_manage = 'wtware_manage'
+
+    # Мониторинг системы
+    monitoring_read = 'monitoring_read'
+    monitoring_manage = 'monitoring_manage'
+
+    # Системные настройки и модули
+    settings_manage = 'settings_manage'
+
+    # Справка (редактирование)
+    help_manage = 'help_manage'
+
+    # ============================================================
+    # ЧЕЛОВЕКОЧИТАЕМЫЕ НАЗВАНИЯ
+    # ============================================================
+
+    @staticmethod
     def to_name(p):
-        if p == Permissions.users_read:
-            return "Чтение списка пользователей"
-        elif p == Permissions.users_manage:
-            return "Управление списком пользователей"
-        elif p == Permissions.roles_read:
-            return "Чтение списка ролей и разрешений"
-        elif p == Permissions.roles_manage:
-            return "Управление списком ролей и разрешений"
-        elif p == Permissions.devices_read:
-            return "Чтение списка устройств"
-        elif p == Permissions.devices_manage:
-            return "Управление списком устройств"
-        elif p == Permissions.providers_read:
-            return "Чтение списка провайдеров"
-        elif p == Permissions.providers_manage:
-            return "Управление списком провайдеров"
-        elif p == Permissions.articles_read:
-            return "Чтение списка статей"
-        elif p == Permissions.articles_manage:
-            return "Управление списком статей"
-        elif p == Permissions.notes_read:
-            return "Чтение списка заметок"
-        elif p == Permissions.notes_manage:
-            return "Управление списком заметок"
-        elif p == Permissions.cubes_read:
-            return "Чтение списка кубов"
-        elif p == Permissions.cubes_manage:
-            return "Управление списком кубов"
-        elif p == Permissions.guest_wifi_read:
-            return "Чтение списка гостевых WiFi"
-        elif p == Permissions.guest_wifi_manage:
-            return "Управление списком гостевых WiFi"
-        elif p == Permissions.organizations_read:
-            return "Чтение списка организаций"
-        elif p == Permissions.organizations_manage:
-            return "Управление списком организаций"
-        elif p == Permissions.shifts_read:
-            return "Чтение графика смен"
-        elif p == Permissions.shifts_manage:
-            return "Управление графиком смен"
-        elif p == Permissions.todo_read:
-            return "Чтение списка задач"
-        elif p == Permissions.todo_manage:
-            return "Управление списком задач"
-        elif p == Permissions.checklist_read:
-            return "Чтение чеклиста"
-        elif p == Permissions.checklist_manage:
-            return "Управление чеклистом"
-        elif p == Permissions.checklist_export:
-            return "Выгрузка чеклиста"
-        elif p == Permissions.VIEW_DASHBOARD:
-            return "дашбор"
-        elif p == Permissions.EDIT_USERS:
-            return "редактирование пользователей"
-        elif p == Permissions.security_scan_read:
-            return "Просмотр результатов сканирования безопасности"
-        elif p == Permissions.security_scan_manage:
-            return "Запуск и управление сканированиями безопасности"
-        elif p == Permissions.security_scan_whitelist:
-            return "Управление whitelist для сканирования"
-        elif p == Permissions.password_manager_read:
-            return "Просмотр паролей"
-        elif p == Permissions.password_manager_manage:
-            return "Управление паролями"
-        elif p == Permissions.organizations_read_all:
-            return "Чтение всех организаций"
-        elif p == Permissions.organizations_manage_all:
-            return "Управление всеми организациями"
-        else:
-            return str(p)
-        
+        names = {
+            Permissions.VIEW_DASHBOARD: "Просмотр дашборда",
+            Permissions.EDIT_USERS: "Редактирование пользователей",
+
+            Permissions.users_read: "Чтение списка пользователей",
+            Permissions.users_manage: "Управление списком пользователей",
+            Permissions.roles_read: "Чтение списка ролей и разрешений",
+            Permissions.roles_manage: "Управление списком ролей и разрешений",
+
+            Permissions.devices_read: "Чтение списка устройств",
+            Permissions.devices_manage: "Управление списком устройств",
+            Permissions.providers_read: "Чтение списка провайдеров",
+            Permissions.providers_manage: "Управление списком провайдеров",
+            Permissions.guest_wifi_read: "Чтение списка гостевых WiFi",
+            Permissions.guest_wifi_manage: "Управление списком гостевых WiFi",
+            Permissions.cubes_read: "Чтение списка кубов",
+            Permissions.cubes_manage: "Управление списком кубов",
+
+            Permissions.organizations_read: "Чтение списка организаций",
+            Permissions.organizations_manage: "Управление списком организаций",
+            Permissions.organizations_read_all: "Чтение всех организаций",
+            Permissions.organizations_manage_all: "Управление всеми организациями",
+            Permissions.organizations_read_children: "Чтение дочерних организаций",
+            Permissions.organizations_manage_children: "Управление дочерними организациями",
+
+            Permissions.articles_read: "Чтение списка статей",
+            Permissions.articles_manage: "Управление списком статей",
+            Permissions.notes_read: "Чтение списка заметок",
+            Permissions.notes_manage: "Управление списком заметок",
+
+            Permissions.todo_read: "Чтение списка задач",
+            Permissions.todo_manage: "Управление списком задач",
+            Permissions.shifts_read: "Чтение графика смен",
+            Permissions.shifts_manage: "Управление графиком смен",
+
+            Permissions.social_read: "Просмотр соцсетей",
+            Permissions.social_manage: "Управление соцсетями",
+
+            Permissions.checklist_read: "Чтение чек-листа",
+            Permissions.checklist_manage: "Управление чек-листом",
+            Permissions.checklist_export: "Выгрузка чек-листа",
+
+            Permissions.security_scan_read: "Просмотр результатов сканирования безопасности",
+            Permissions.security_scan_manage: "Запуск и управление сканированиями безопасности",
+            Permissions.security_scan_whitelist: "Управление whitelist для сканирования",
+
+            Permissions.password_manager_read: "Просмотр паролей",
+            Permissions.password_manager_manage: "Управление паролями",
+
+            Permissions.documents_read: "Просмотр документов",
+            Permissions.documents_manage: "Управление документами",
+            Permissions.documents_approve: "Согласование документов",
+
+            Permissions.time_tracking_read: "Просмотр учёта рабочего времени",
+            Permissions.time_tracking_manage: "Управление учётом рабочего времени",
+
+            Permissions.kkm_read: "Просмотр ККМ мониторинга",
+            Permissions.kkm_manage: "Управление ККМ мониторингом",
+
+            Permissions.network_scan_read: "Просмотр сканирования сети",
+            Permissions.network_scan_manage: "Управление сканированием сети",
+
+            Permissions.network_graph_read: "Просмотр графа сети",
+            Permissions.network_graph_manage: "Управление графом сети",
+
+            Permissions.scripts_read: "Просмотр скриптов",
+            Permissions.scripts_manage: "Управление скриптами",
+
+            Permissions.wtware_read: "Просмотр WTware конфигураций",
+            Permissions.wtware_manage: "Управление WTware конфигурациями",
+
+            Permissions.monitoring_read: "Просмотр мониторинга системы",
+            Permissions.monitoring_manage: "Управление мониторингом системы",
+
+            Permissions.settings_manage: "Управление системными настройками и модулями",
+            Permissions.help_manage: "Редактирование справки",
+        }
+        return names.get(p, str(p))
+
+    @staticmethod
     def get_names():
         names = dict()
         for p in Permissions:
             nested = dict()
             nested['name'] = Permissions.to_name(p)
-            nested['checked'] = '' 
+            nested['checked'] = ''
             names[p] = nested
-        
         return names
 
-# класс для работы с ролями
-# каждая роль имеет уникальный id, имя и список разрешений
+
+# ============================================================
+# КЛАСС РОЛИ
+# ============================================================
+
 class Role:
-    def __init__(self, id, name, permissions = set(), description = str()):
+    def __init__(self, id, name, permissions=set(), description=str()):
         self.id = id
         self.name = name
-        self.permissions:Permissions = permissions
+        self.permissions: Permissions = permissions
         self.description = description
         self.checked = ""
-    
+
     def __str__(self):
-        perms:str = ""
+        perms = ""
         for p in self.permissions:
             perms += str(p) + " "
         return f"Role: id = {str(self.id)} name = {self.name}, perm = [{perms}]"
 
-    def add_permission(self, p:Permissions):
+    def add_permission(self, p: Permissions):
         self.permissions.add(p)
         print(f"В роль \"{self.name}\" было добавлено разрешение \"{p.name}\"")
 
-    def remove_permission(self, p:Permissions):
+    def remove_permission(self, p: Permissions):
         if self.is_permission_granted(p):
             self.permissions.remove(p)
             print(f"Из роли \"{self.name}\" было удалено разрешение \"{p.name}\"")
-    
-    def is_permission_granted(self, p:Permissions):
+
+    def is_permission_granted(self, p: Permissions):
         return p in self.permissions
-    
+
     @staticmethod
     def get_effective_permissions(roles):
         permissions = set()
@@ -191,21 +253,23 @@ class Role:
                 permissions.add(p)
         return permissions
 
-    
-# роль со всеми правами
+
+# ============================================================
+# РОЛИ ПО УМОЛЧАНИЮ
+# ============================================================
+
 def create_full_access_role():
-    role = Role(id=None, name="SuperAdmin", description="Роль админа по умолчанию", permissions=set())
+    role = Role(id=None, name="SuperAdmin",
+                description="Роль админа по умолчанию", permissions=set())
     for p in Permissions:
-        role.add_permission(p)  # Это добавит все разрешения, включая новые
+        role.add_permission(p)
     return role
 
 
 def create_read_only_role():
-    role = Role(id=None, name="Reader", description="Роль с правами только на чтение", permissions=set())
-
+    role = Role(id=None, name="Reader",
+                description="Роль с правами только на чтение", permissions=set())
     for p in Permissions:
-        if p.value.endswith("read"):
+        if p.value.endswith('read'):
             role.add_permission(p)
-
     return role
-

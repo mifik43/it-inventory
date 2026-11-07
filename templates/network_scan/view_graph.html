@@ -10,29 +10,31 @@
                 {{ graph.description or '' }}
             </p>
         </div>
-        <div>
-            <a href="{{ url_for('network_scan.graph_list') }}" class="btn btn-secondary">
-                <i class="fas fa-arrow-left"></i> Назад
-            </a>
-        </div>
+        <a href="{{ url_for('network_scan.graph_list') }}" class="btn btn-secondary">
+            <i class="fas fa-arrow-left"></i> Назад
+        </a>
     </div>
 
-    <!-- Форма добавления сканирования -->
+    <!-- Добавление сканирования -->
     <div class="card mb-4">
-        <div class="card-header">
-            <h5 class="mb-0">Добавить результаты сканирования</h5>
-        </div>
+        <div class="card-header"><h5 class="mb-0">Добавить результаты сканирования</h5></div>
         <div class="card-body">
-            <form method="POST" action="{{ url_for('network_scan.add_scan_to_graph', graph_id=graph.id) }}" class="row g-3">
+            <form method="POST"
+                  action="{{ url_for('network_scan.add_scan_to_graph', graph_id=graph.id) }}"
+                  class="row g-3">
                 <div class="col-md-8">
                     <select class="form-select" name="scan_id" required>
                         <option value="">Выберите сканирование</option>
                         {% for scan in scans %}
                         <option value="{{ scan.id }}">
-                            {{ scan.name }} ({{ scan.created_at.strftime('%d.%m.%Y %H:%M') }}) - {{ scan.devices_found }} устройств
+                            {{ scan.name }} ({{ scan.created_at.strftime('%d.%m.%Y %H:%M') }})
+                            — {{ scan.devices_found }} устройств
                         </option>
                         {% endfor %}
                     </select>
+                    <div class="form-text">
+                        Роутер будет автоматически поставлен корнем иерархии.
+                    </div>
                 </div>
                 <div class="col-md-4">
                     <button type="submit" class="btn btn-primary w-100">
@@ -43,64 +45,117 @@
         </div>
     </div>
 
-    <!-- Визуализация графа -->
-    <div class="card">
-        <div class="card-header">
-            <h5 class="mb-0">Визуализация графа</h5>
+    <!-- Визуализация -->
+    <div class="card mb-4">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h5 class="mb-0">Визуализация</h5>
+            <div class="d-flex gap-2">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="hierarchicalMode" checked>
+                    <label class="form-check-label" for="hierarchicalMode">Иерархия</label>
+                </div>
+                <button class="btn btn-sm btn-outline-secondary" onclick="fitGraph()">
+                    <i class="bi bi-zoom-in"></i> По размеру
+                </button>
+                <button class="btn btn-sm btn-outline-primary" onclick="refreshGraph()">
+                    <i class="bi bi-arrow-clockwise"></i> Обновить
+                </button>
+            </div>
         </div>
-        <div class="card-body">
-            <div id="network" style="height: 600px; border: 1px solid #ddd;"></div>
+        <div class="card-body p-0">
+            <div id="network" style="height: 650px;"></div>
         </div>
     </div>
 
-    <!-- Список устройств с комментариями -->
-    <div class="card mt-4">
+    <!-- Легенда -->
+    <div class="card mb-4">
+        <div class="card-body">
+            <strong>Легенда:</strong>
+            <span class="badge bg-primary me-1">Роутер</span>
+            <span class="badge bg-success me-1">Коммутатор</span>
+            <span class="badge bg-danger me-1">Сервер</span>
+            <span class="badge bg-secondary me-1">Облако</span>
+            <span class="badge bg-purple me-1" style="background:#6f42c1;">ПК</span>
+            <span class="badge bg-warning text-dark me-1">Принтер</span>
+            <span class="badge" style="background:#d63384;">Firewall</span>
+            <span class="badge" style="background:#20c997;">Другое</span>
+            <span class="ms-3 text-muted">Клик по узлу — карточка устройства</span>
+        </div>
+    </div>
+
+    <!-- Таблица -->
+    <div class="card">
         <div class="card-header d-flex justify-content-between align-items-center">
-            <h5 class="mb-0">Устройства в графе ({{ devices|length }})</h5>
-            <span class="badge bg-secondary">IP-адреса</span>
+            <h5 class="mb-0">Устройства ({{ devices|length }})</h5>
+            <span class="badge bg-secondary">иерархия + учётные данные</span>
         </div>
         <div class="card-body">
             {% if devices %}
             <div class="table-responsive">
-                <table class="table table-sm table-hover" id="graph-devices-table">
+                <table class="table table-sm table-hover">
                     <thead>
                         <tr>
                             <th>IP</th>
                             <th>Hostname</th>
-                            <th>Vendor</th>
-                            <th>OS</th>
-                            <th>MAC</th>
+                            <th>Роль</th>
+                            <th>Родитель</th>
+                            <th>Логин</th>
+                            <th>Пароль</th>
                             <th>Комментарий</th>
                             <th>Действия</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for device in devices %}
+                        {% set dev_by_id = {} %}
+                        {% for e in graph.devices.all() %}
+                            {% set _ = dev_by_id.update({e.id: e.device.ip_address}) %}
+                        {% endfor %}
+                        {% for entry in graph.devices.all() %}
+                        {% set device = entry.device %}
                         <tr>
                             <td><strong>{{ device.ip_address }}</strong></td>
-                            <td>{{ device.hostname or 'Unknown' }}</td>
-                            <td>{{ device.vendor or 'Unknown' }}</td>
-                            <td>{{ device.os_info or 'Unknown' }}</td>
-                            <td><code>{{ device.mac_address or 'Unknown' }}</code></td>
+                            <td>{{ device.hostname or '—' }}</td>
                             <td>
-                                <div class="comment-container" data-graph-id="{{ graph.id }}" data-device-id="{{ device.id }}">
-                                    <span class="comment-display" style="cursor: pointer;" onclick="editComment(this)">
-                                        {{ device.graph_entries[0].comment if device.graph_entries and device.graph_entries[0].comment else 'Добавить комментарий' }}
-                                    </span>
-                                    <input type="text" class="comment-input form-control form-control-sm" style="display: none;" 
-                                           placeholder="Введите комментарий..." value="{{ device.graph_entries[0].comment if device.graph_entries and device.graph_entries[0].comment else '' }}">
-                                    <button class="btn btn-sm btn-outline-success comment-save" style="display: none;" onclick="saveComment(this)">Сохранить</button>
-                                    <button class="btn btn-sm btn-outline-secondary comment-cancel" style="display: none;" onclick="cancelComment(this)">Отмена</button>
-                                </div>
+                                <span class="badge bg-info">{{ entry.device_role or 'other' }}</span>
                             </td>
                             <td>
-                                <form action="{{ url_for('network_scan.remove_device_from_graph', graph_id=graph.id, device_id=device.id) }}" 
-                                      method="POST" style="display:inline;">
-                                    <button type="submit" class="btn btn-sm btn-outline-danger"
-                                            onclick="return confirm('Удалить устройство из графа?')">
-                                        <i class="fas fa-times"></i>
+                                {% if entry.parent_device_id and dev_by_id.get(entry.parent_device_id) %}
+                                    <code>{{ dev_by_id[entry.parent_device_id] }}</code>
+                                {% else %}
+                                    <span class="text-muted">корень</span>
+                                {% endif %}
+                            </td>
+                            <td>{{ entry.login or '—' }}</td>
+                            <td>
+                                {% if entry.password_entry_id %}
+                                    <a href="{{ url_for('password_manager.view_entry', entry_id=entry.password_entry_id) }}"
+                                       class="badge bg-success text-decoration-none" target="_blank">
+                                        <i class="bi bi-key"></i> в менеджере
+                                    </a>
+                                {% else %}
+                                    <span class="badge bg-secondary">не задан</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <small class="text-muted">{{ (entry.comment or '—')[:60] }}</small>
+                            </td>
+                            <td>
+                                <div class="btn-group btn-group-sm">
+                                    <button class="btn btn-outline-primary"
+                                            onclick='openDeviceCard({{ device.id }})'
+                                            title="Карточка">
+                                        <i class="bi bi-pencil-square"></i>
                                     </button>
-                                </form>
+                                    <form action="{{ url_for('network_scan.remove_device_from_graph',
+                                            graph_id=graph.id, device_id=device.id) }}"
+                                          method="POST" style="display:inline;">
+                                        <button type="submit" class="btn btn-outline-danger"
+                                                onclick="return confirm('Удалить из графа? Пароль в менеджере сохранится.')"
+                                                title="Удалить из графа">
+                                            <i class="bi bi-x"></i>
+                                        </button>
+                                    </form>
+                                </div>
                             </td>
                         </tr>
                         {% endfor %}
@@ -111,162 +166,367 @@
             <div class="text-center py-5">
                 <i class="fas fa-server fa-3x text-muted mb-3"></i>
                 <h5 class="text-muted">В графе нет устройств</h5>
-                <p class="text-muted">Добавьте результаты сканирования, чтобы заполнить граф</p>
+                <p class="text-muted">Добавьте результаты сканирования</p>
             </div>
             {% endif %}
         </div>
     </div>
 </div>
 
-<!-- Подключаем vis.js -->
+<!-- ================== МОДАЛКА: карточка устройства ================== -->
+<div class="modal fade" id="deviceCardModal" tabindex="-1">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">
+                    <i class="bi bi-pc-display me-2"></i>
+                    <span id="cardTitle">Устройство</span>
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-4">
+                    <!-- Инфо -->
+                    <div class="col-md-6">
+                        <h6 class="text-muted">Информация</h6>
+                        <table class="table table-sm">
+                            <tr><th width="40%">IP</th><td id="cardIp"></td></tr>
+                            <tr><th>Hostname</th><td id="cardHost"></td></tr>
+                            <tr><th>MAC</th><td id="cardMac"></td></tr>
+                            <tr><th>Vendor</th><td id="cardVendor"></td></tr>
+                            <tr><th>OS</th><td id="cardOs"></td></tr>
+                            <tr><th>Время ответа</th><td id="cardRt"></td></tr>
+                            <tr><th>Порты</th><td id="cardPorts"></td></tr>
+                        </table>
+                    </div>
+
+                    <!-- Управление -->
+                    <div class="col-md-6">
+                        <h6 class="text-muted">Роль и иерархия</h6>
+                        <div class="mb-3">
+                            <label class="form-label small">Роль</label>
+                            <select class="form-select form-select-sm" id="cardRole">
+                                {% for r in device_roles %}
+                                <option value="{{ r }}">{{ r }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small">Родитель (иерархия)</label>
+                            <select class="form-select form-select-sm" id="cardParent">
+                                <option value="">— корень (нет родителя) —</option>
+                            </select>
+                        </div>
+
+                        <hr>
+
+                        <h6 class="text-muted">Учётные данные</h6>
+                        <div class="mb-2">
+                            <label class="form-label small">Логин</label>
+                            <input type="text" class="form-control form-control-sm"
+                                   id="cardLogin" autocomplete="off">
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Пароль</label>
+                            <div class="input-group input-group-sm">
+                                <input type="password" class="form-control" id="cardPassword"
+                                       autocomplete="new-password"
+                                       placeholder="Оставьте пустым, чтобы не менять">
+                                <button class="btn btn-outline-secondary" type="button"
+                                        onclick="toggleCardPassword()" id="cardPwToggle">
+                                    <i class="bi bi-eye"></i>
+                                </button>
+                            </div>
+                            <div class="form-text" id="cardPwStatus"></div>
+                            <a id="cardPmLink" class="small" target="_blank" style="display:none;">
+                                <i class="bi bi-box-arrow-up-right"></i>
+                                Открыть в менеджере паролей
+                            </a>
+                        </div>
+
+                        <hr>
+                        <h6 class="text-muted">Комментарий</h6>
+                        <textarea class="form-control form-control-sm" id="cardComment"
+                                  rows="3" placeholder="IP адрес, VLAN, расположение..."></textarea>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="button" class="btn btn-primary" onclick="saveDeviceCard()">
+                    <i class="bi bi-check-circle"></i> Сохранить
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.js"></script>
 
 <script>
-// Функции для комментариев
-function editComment(span) {
-    const container = span.closest('.comment-container');
-    const input = container.querySelector('.comment-input');
-    const saveBtn = container.querySelector('.comment-save');
-    const cancelBtn = container.querySelector('.comment-cancel');
-    const display = container.querySelector('.comment-display');
-    
-    display.style.display = 'none';
-    input.style.display = 'inline-block';
-    saveBtn.style.display = 'inline-block';
-    cancelBtn.style.display = 'inline-block';
-    input.focus();
-}
+const GRAPH_ID = {{ graph.id }};
+const DEVICES = {{ devices_json|tojson|safe }};
+const DEVICE_BY_ID = {};
+DEVICES.forEach(d => DEVICE_BY_ID[d.id] = d);
 
-function saveComment(btn) {
-    const container = btn.closest('.comment-container');
-    const input = container.querySelector('.comment-input');
-    const display = container.querySelector('.comment-display');
-    const saveBtn = container.querySelector('.comment-save');
-    const cancelBtn = container.querySelector('.comment-cancel');
-    const graphId = container.dataset.graphId;
-    const deviceId = container.dataset.deviceId;
-    const comment = input.value.trim();
-    
-    fetch('/network_graph/' + graphId + '/device/' + deviceId + '/comment', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ comment: comment })
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (data.success) {
-            display.textContent = comment || 'Добавить комментарий';
-            display.style.display = 'inline';
-            input.style.display = 'none';
-            saveBtn.style.display = 'none';
-            cancelBtn.style.display = 'none';
-        } else {
-            alert('Ошибка: ' + data.error);
+let network = null;
+let cardModal = null;
+let cardDevice = null;          // текущее устройство в модалке
+let cachedPassword = null;      // кэш расшифрованного пароля
+let passwordVisible = false;
+
+// ================ ВИЗУАЛИЗАЦИЯ ================
+
+function renderGraph() {
+    const container = document.getElementById('network');
+    const hierarchical = document.getElementById('hierarchicalMode').checked;
+
+    const nodes = DEVICES.map(d => {
+        const roleStyle = {
+            router:   {color: '#0d6efd', shape: 'hexagon'},
+            switch:   {color: '#198754', shape: 'box'},
+            server:   {color: '#dc3545', shape: 'database'},
+            cloud:    {color: '#6c757d', shape: 'cloud'},
+            computer: {color: '#6f42c1', shape: 'dot'},
+            printer:  {color: '#fd7e14', shape: 'triangle'},
+            firewall: {color: '#d63384', shape: 'diamond'},
+            other:    {color: '#20c997', shape: 'dot'},
+        }[d.device_role] || {color: '#20c997', shape: 'dot'};
+
+        const label = d.ip_address + (d.hostname && d.hostname !== 'Unknown'
+                                       ? '\n' + d.hostname : '');
+        const lines = [`IP: ${d.ip_address}`,
+                       `Роль: ${d.device_role}`,
+                       `Vendor: ${d.vendor}`,
+                       `OS: ${d.os_info}`];
+        if (d.login) lines.push(`Login: ${d.login}`);
+        if (d.has_password) lines.push('🔑 Пароль в менеджере');
+
+        return {
+            id: d.id,
+            label,
+            title: lines.join('\n'),
+            shape: roleStyle.shape,
+            color: roleStyle.color,
+            font: {color: '#fff', bold: true},
+            size: d.device_role === 'router' ? 26 : 16,
+        };
+    });
+
+    const edges = [];
+    DEVICES.forEach(d => {
+        if (d.parent_device_id) {
+            edges.push({
+                from: d.parent_device_id,
+                to: d.id,
+                arrows: 'to',
+                color: {color: '#444'},
+                width: 2,
+                smooth: {type: 'cubicBezier'},
+            });
         }
-    })
-    .catch(error => {
-        alert('Ошибка при сохранении комментария');
+    });
+
+    if (network) network.destroy();
+
+    const options = {
+        layout: {
+            hierarchical: hierarchical ? {
+                enabled: true,
+                direction: 'UD',
+                sortMethod: 'directed',
+                levelSeparation: 130,
+                nodeSpacing: 160,
+            } : {enabled: false},
+        },
+        physics: {
+            enabled: !hierarchical,
+            stabilization: {iterations: 100},
+            solver: 'forceAtlas2Based',
+        },
+        interaction: {hover: true, navigationButtons: true, keyboard: true},
+        edges: {shadow: true},
+        nodes: {borderWidth: 2, shadow: true},
+    };
+
+    network = new vis.Network(container, {nodes, edges}, options);
+
+    network.on('click', params => {
+        if (params.nodes.length === 1) {
+            const deviceId = params.nodes[0];
+            openDeviceCard(deviceId);
+        }
     });
 }
 
-function cancelComment(btn) {
-    const container = btn.closest('.comment-container');
-    const input = container.querySelector('.comment-input');
-    const display = container.querySelector('.comment-display');
-    const saveBtn = container.querySelector('.comment-save');
-    const cancelBtn = container.querySelector('.comment-cancel');
-    
-    display.style.display = 'inline';
-    input.style.display = 'none';
-    saveBtn.style.display = 'none';
-    cancelBtn.style.display = 'none';
+function refreshGraph() {
+    renderGraph();
 }
 
-// Визуализация графа
-document.addEventListener('DOMContentLoaded', function() {
-    const container = document.getElementById('network');
-    const devices = {{ devices_json|tojson|safe }};
-    
-    if (devices.length === 0) {
-        container.innerHTML = '<p class="text-muted text-center py-5">Нет устройств для отображения</p>';
+function fitGraph() {
+    if (network) network.fit();
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    renderGraph();
+    document.getElementById('hierarchicalMode').addEventListener('change', renderGraph);
+});
+
+// ================ КАРТОЧКА УСТРОЙСТВА ================
+
+function openDeviceCard(deviceId) {
+    const d = DEVICE_BY_ID[deviceId];
+    if (!d) return;
+    cardDevice = d;
+    cachedPassword = null;
+    passwordVisible = false;
+
+    document.getElementById('cardTitle').textContent =
+        d.ip_address + (d.hostname && d.hostname !== 'Unknown' ? ` (${d.hostname})` : '');
+    document.getElementById('cardIp').textContent = d.ip_address;
+    document.getElementById('cardHost').textContent = d.hostname;
+    document.getElementById('cardMac').textContent = d.mac_address;
+    document.getElementById('cardVendor').textContent = d.vendor;
+    document.getElementById('cardOs').textContent = d.os_info;
+    document.getElementById('cardRt').textContent = d.response_time ? `${d.response_time} мс` : '—';
+
+    const portsDiv = document.getElementById('cardPorts');
+    if (d.ports && d.ports.length) {
+        portsDiv.innerHTML = d.ports.map(p =>
+            `<span class="badge bg-warning text-dark me-1">${p}</span>`
+        ).join('');
+    } else {
+        portsDiv.innerHTML = '<span class="text-muted">—</span>';
+    }
+
+    document.getElementById('cardRole').value = d.device_role || 'other';
+    document.getElementById('cardLogin').value = d.login || '';
+    document.getElementById('cardPassword').value = '';
+    document.getElementById('cardPassword').type = 'password';
+    document.getElementById('cardPwToggle').innerHTML = '<i class="bi bi-eye"></i>';
+    document.getElementById('cardComment').value = d.comment || '';
+
+    // parent select
+    const parentSel = document.getElementById('cardParent');
+    parentSel.innerHTML = '<option value="">— корень (нет родителя) —</option>';
+    DEVICES.forEach(other => {
+        if (other.id === d.id) return;
+        const opt = document.createElement('option');
+        opt.value = other.id;
+        opt.textContent = other.ip_address +
+            (other.hostname && other.hostname !== 'Unknown' ? ` (${other.hostname})` : '');
+        if (other.id === d.parent_device_id) opt.selected = true;
+        parentSel.appendChild(opt);
+    });
+
+    // статус пароля
+    const status = document.getElementById('cardPwStatus');
+    const pmLink = document.getElementById('cardPmLink');
+    if (d.has_password) {
+        status.innerHTML = '<i class="bi bi-check-circle text-success"></i> Пароль сохранён. Введите новый, чтобы изменить.';
+        if (d.password_entry_id) {
+            pmLink.style.display = 'inline-block';
+            pmLink.href = `/passwords/entry/${d.password_entry_id}`;
+        } else {
+            pmLink.style.display = 'none';
+        }
+    } else {
+        status.innerHTML = '<i class="bi bi-info-circle text-muted"></i> Пароль не задан. Будет сохранён в менеджер паролей.';
+        pmLink.style.display = 'none';
+    }
+
+    cardModal = new bootstrap.Modal(document.getElementById('deviceCardModal'));
+    cardModal.show();
+}
+
+async function toggleCardPassword() {
+    const inp = document.getElementById('cardPassword');
+    const icon = document.getElementById('cardPwToggle').firstElementChild;
+
+    // уже что-то введено вручную — просто переключаем видимость
+    if (inp.value) {
+        passwordVisible = !passwordVisible;
+        inp.type = passwordVisible ? 'text' : 'password';
+        icon.className = passwordVisible ? 'bi bi-eye-slash' : 'bi bi-eye';
         return;
     }
-    
-    // Подготовка узлов и ребер
-    const nodes = [];
-    const edges = [];
-    const nodeIds = new Set();
-    
-    // Создаем узлы
-    devices.forEach((device, index) => {
-        const id = device.id;
-        nodeIds.add(id);
-        const label = device.ip_address + (device.hostname && device.hostname !== 'Unknown' ? '\n' + device.hostname : '');
-        const color = device.os_info && device.os_info.includes('Windows') ? '#FF6B6B' : 
-                      (device.os_info && device.os_info.includes('Linux') ? '#4ECDC4' : '#95A5A6');
-        nodes.push({
-            id: id,
-            label: label,
-            title: `IP: ${device.ip_address}\nHost: ${device.hostname}\nVendor: ${device.vendor}\nOS: ${device.os_info}`,
-            color: color,
-            shape: 'dot',
-            size: 20
-        });
-    });
-    
-    // Создаем ребра между устройствами в одной подсети (первые 3 октета)
-    for (let i = 0; i < devices.length; i++) {
-        for (let j = i+1; j < devices.length; j++) {
-            const ip1 = devices[i].ip_address;
-            const ip2 = devices[j].ip_address;
-            const subnet1 = ip1.split('.').slice(0,3).join('.');
-            const subnet2 = ip2.split('.').slice(0,3).join('.');
-            if (subnet1 === subnet2) {
-                edges.push({
-                    from: devices[i].id,
-                    to: devices[j].id,
-                    title: `Same subnet: ${subnet1}.0/24`,
-                    color: '#95A5A6'
-                });
+
+    if (!cardDevice || !cardDevice.has_password) return;
+
+    // подгружаем сохранённый пароль
+    if (cachedPassword === null) {
+        try {
+            const r = await fetch(`/network_graph/${GRAPH_ID}/device/${cardDevice.id}/password`);
+            const data = await r.json();
+            if (!r.ok) { alert(data.error || 'Ошибка'); return; }
+            cachedPassword = data.password || '';
+            if (!document.getElementById('cardLogin').value && data.login) {
+                document.getElementById('cardLogin').value = data.login;
             }
+        } catch (e) {
+            alert('Ошибка загрузки пароля: ' + e.message);
+            return;
         }
     }
-    
-    // Создаем сеть
-    const data = {
-        nodes: nodes,
-        edges: edges
-    };
-    const options = {
-        physics: {
-            enabled: true,
-            solver: 'forceAtlas2Based',
-            stabilization: { iterations: 100 }
-        },
-        interaction: {
-            hover: true,
-            navigationButtons: true,
-            keyboard: true
-        },
-        nodes: {
-            borderWidth: 2,
-            shadow: true
-        },
-        edges: {
-            width: 2,
-            shadow: true
+    inp.value = cachedPassword;
+    inp.type = 'text';
+    passwordVisible = true;
+    icon.className = 'bi bi-eye-slash';
+}
+
+async function saveDeviceCard() {
+    if (!cardDevice) return;
+
+    const login = document.getElementById('cardLogin').value.trim();
+    const password = document.getElementById('cardPassword').value;
+    const role = document.getElementById('cardRole').value;
+    const parentId = document.getElementById('cardParent').value || null;
+    const comment = document.getElementById('cardComment').value;
+
+    try {
+        const results = await Promise.all([
+            fetch(`/network_graph/${GRAPH_ID}/device/${cardDevice.id}/credentials`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({login, password}),
+            }).then(r => r.json()),
+            fetch(`/network_graph/${GRAPH_ID}/device/${cardDevice.id}/hierarchy`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    parent_device_id: parentId ? parseInt(parentId) : null,
+                    device_role: role,
+                }),
+            }).then(r => r.json()),
+            fetch(`/network_graph/${GRAPH_ID}/device/${cardDevice.id}/comment`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({comment}),
+            }).then(r => r.json()),
+        ]);
+
+        for (const r of results) {
+            if (r && r.error) {
+                alert('Ошибка: ' + r.error);
+                return;
+            }
         }
-    };
-    const network = new vis.Network(container, data, options);
-    
-    // Сохраняем позиции узлов для последующей отправки (опционально)
-    network.on('dragEnd', function(params) {
-        // Здесь можно сохранять позиции в БД
-        console.log('Node positions updated');
-    });
-});
+
+        // Обновляем локальные данные
+        cardDevice.login = login;
+        cardDevice.has_password = results[0].has_password;
+        cardDevice.password_entry_id = results[0].password_entry_id;
+        cardDevice.device_role = role;
+        cardDevice.parent_device_id = parentId ? parseInt(parentId) : null;
+        cardDevice.comment = comment;
+
+        cardModal.hide();
+        renderGraph();
+        location.reload();
+    } catch (e) {
+        alert('Ошибка сохранения: ' + e.message);
+    }
+}
 </script>
 {% endblock %}

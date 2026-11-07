@@ -1,0 +1,126 @@
+{% extends "base/base.html" %}
+
+{% block title %}Графики работы{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2><i class="bi bi-calendar-range me-2"></i>Графики работы (шаблоны)</h2>
+            <p class="text-muted mb-0">Настройте цикл «N рабочих — M выходных» и генерируйте смены за период</p>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('shifts.shifts_list') }}" class="btn btn-outline-secondary">
+                <i class="bi bi-arrow-left"></i> К сменам
+            </a>
+            <a href="{{ url_for('shifts.add_pattern') }}" class="btn btn-primary">
+                <i class="bi bi-plus-circle"></i> Новый шаблон
+            </a>
+        </div>
+    </div>
+
+    {% if patterns %}
+    <div class="row">
+        {% for p in patterns %}
+        <div class="col-md-6 col-lg-4 mb-3">
+            <div class="card shadow-sm h-100 {% if not p.is_active %}opacity-50{% endif %}">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <strong>{{ p.name }}</strong>
+                    {% if p.is_active %}
+                        <span class="badge bg-success">Активен</span>
+                    {% else %}
+                        <span class="badge bg-secondary">Отключён</span>
+                    {% endif %}
+                </div>
+                <div class="card-body">
+                    <div class="mb-2">
+                        <span class="badge bg-primary fs-6">
+                            {{ p.work_days }} / {{ p.rest_days }}
+                        </span>
+                        <small class="text-muted ms-2">
+                            {{ p.work_days }} раб. — {{ p.rest_days }} вых.
+                        </small>
+                    </div>
+
+                    <div class="mb-2">
+                        <i class="bi bi-person"></i>
+                        {% if p.user_id and p.user %}
+                            <strong>{{ p.user.username }}</strong>
+                        {% elif p.employee_name %}
+                            <strong class="text-info">{{ p.employee_name }}</strong>
+                            <small class="text-muted">(без учётки)</small>
+                        {% else %}
+                            <span class="text-muted">не указан</span>
+                        {% endif %}
+                    </div>
+
+                    <div class="mb-2">
+                        <i class="bi bi-clock"></i>
+                        {{ p.start_time.strftime('%H:%M') if p.start_time else '—' }}
+                        –
+                        {{ p.end_time.strftime('%H:%M') if p.end_time else '—' }}
+                        <span class="badge
+                            {% if p.shift_type == 'Утро' %}bg-warning
+                            {% elif p.shift_type == 'День' %}bg-success
+                            {% elif p.shift_type == 'Вечер' %}bg-primary
+                            {% else %}bg-dark{% endif %}">
+                            {{ p.shift_type }}
+                        </span>
+                    </div>
+
+                    <div class="mb-2">
+                        <small class="text-muted">
+                            Старт цикла: {{ p.start_date.strftime('%d.%m.%Y') }}
+                        </small>
+                    </div>
+
+                    {% if p.description %}
+                    <p class="text-muted small mb-0">{{ p.description }}</p>
+                    {% endif %}
+
+                    <hr>
+                    <small class="text-muted">
+                        <i class="bi bi-collection"></i>
+                        Смен по шаблону: <strong>{{ p.generated_shifts.count() }}</strong>
+                    </small>
+                </div>
+                <div class="card-footer d-flex flex-wrap gap-1">
+                    <a href="{{ url_for('shifts.generate_pattern', pattern_id=p.id) }}"
+                       class="btn btn-sm btn-success">
+                        <i class="bi bi-magic"></i> Генерировать
+                    </a>
+                    <a href="{{ url_for('shifts.edit_pattern', pattern_id=p.id) }}"
+                       class="btn btn-sm btn-outline-primary">
+                        <i class="bi bi-pencil"></i>
+                    </a>
+                    {% if p.generated_shifts.count() > 0 %}
+                    <form method="POST"
+                          action="{{ url_for('shifts.clear_pattern_shifts', pattern_id=p.id) }}"
+                          style="display:inline"
+                          onsubmit="return confirm('Удалить все смены, созданные по этому шаблону?');">
+                        <button class="btn btn-sm btn-outline-warning" title="Очистить смены">
+                            <i class="bi bi-eraser"></i>
+                        </button>
+                    </form>
+                    {% endif %}
+                    <form method="POST"
+                          action="{{ url_for('shifts.delete_pattern', pattern_id=p.id) }}"
+                          style="display:inline"
+                          onsubmit="return confirm('Удалить шаблон?');">
+                        <button class="btn btn-sm btn-outline-danger" title="Удалить шаблон">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="alert alert-info">
+        <i class="bi bi-info-circle me-2"></i>
+        Шаблонов пока нет. Создайте первый — например, «2/2 день» или «5/2».
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

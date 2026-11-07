@@ -1,0 +1,298 @@
+<div x-show="modalDevice.show" x-cloak class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-2xl p-6 shadow-2xl relative max-h-[90vh] flex flex-col" @click.outside="modalDevice.show = false">
+        
+        <!-- Шапка модального окна -->
+        <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-3">
+            <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                ⚙️ <span x-text="modalDevice.dev?.NameDevice"></span>
+            </h3>
+            <button @click="modalDevice.show = false" class="text-slate-400 hover:text-white text-xl">&times;</button>
+        </div>
+
+        <!-- Блок Статуса устройства -->
+        <div class="mb-4 p-3 rounded-lg border text-xs flex-shrink-0" 
+             :class="!hasError(modalDevice.dev) ? 'bg-emerald-950/50 border-emerald-700/50 text-emerald-300' : 'bg-rose-950/50 border-rose-700/50 text-rose-300'">
+            <div class="font-bold mb-1" x-text="!hasError(modalDevice.dev) ? '🟢 В работе' : '🔴 Ошибка связи / Не подключена'"></div>
+            <div class="text-rose-300 font-sans mt-1 leading-relaxed" x-show="hasError(modalDevice.dev)" x-text="getDeviceErrorText(modalDevice.dev)"></div>
+            <div class="text-slate-300 mt-1" x-text="'Протокол: ' + (modalDevice.dev?.IdTypeDevice || modalDevice.dev?.TypeDevice)"></div>
+        </div>
+
+        <!-- ДИНАМИЧЕСКИЙ КОНТЕНТ ПО ТИПАМ ОБОРУДОВАНИЯ -->
+        <div class="overflow-y-auto pr-2 space-y-4 text-xs flex-1">
+            
+            <!-- 1. ФИСКАЛЬНЫЙ РЕГИСТРАТОР (АТОЛ 25Ф / 30Ф / 55Ф) -->
+            <template x-if="modalDevice.dev?.TypeDevice === 'Фискальный регистратор'">
+                <div class="space-y-4">
+<!-- Состояние и время кассовой смены -->
+<div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+    <div class="font-bold text-amber-400 uppercase text-[11px] flex justify-between items-center">
+        <span>🕒 Состояние и время кассовой смены</span>
+        <span class="text-slate-400 font-mono text-[10px]" x-show="modalDevice.dev?.BalanceCash">
+            В кассе: <strong class="text-emerald-400" x-text="modalDevice.dev?.BalanceCash.toFixed(2) + ' руб.'"></strong>
+        </span>
+    </div>
+    
+    <div class="grid grid-cols-2 gap-3">
+        <div>
+            <label class="block text-slate-400 mb-1">Статус смены</label>
+            <input type="text" readonly :value="getShiftStatusText(modalDevice.dev)" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 font-bold" :class="modalDevice.dev?.SessionState === 3 ? 'text-rose-400' : 'text-emerald-300'">
+        </div>
+        <div>
+            <label class="block text-slate-400 mb-1">Номер смены</label>
+            <input type="text" readonly :value="'№ ' + (modalDevice.dev?.SessionNumber || '-')" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono font-bold">
+        </div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-3">
+        <div>
+            <label class="block text-slate-400 mb-1">Время открытия тек. смены</label>
+            <input type="text" readonly :value="modalDevice.dev?.SessionStart || '-'" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+        </div>
+        <div>
+            <label class="block text-slate-400 mb-1">Время закрытия пред. смены</label>
+            <input type="text" readonly :value="modalDevice.dev?.SessionEnd || '-'" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+        </div>
+    </div>
+
+    <div>
+        <label class="block text-slate-400 mb-1">Время на часах ККТ (DateTimeKKT)</label>
+        <input type="text" readonly :value="formatDateTime(modalDevice.dev?.DateTimeKKT)" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+    </div>
+</div>
+                    <!-- Секция А: Параметры подключения -->
+                    <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                        <div class="font-bold text-amber-400 uppercase text-[11px]">🔌 Параметры подключения & Драйвер</div>
+                        
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Модель ККТ</label>
+                                <select disabled class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-slate-200">
+                                    <option selected>Автоматически (АТОЛ 25Ф / 30Ф / 55Ф)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Тип соединения</label>
+                                <select disabled class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-slate-200">
+                                    <option>Ethernet/WiFi</option>
+                                    <option>COM порт</option>
+                                    <option selected>USB порт (по умолчанию)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">IP адрес / Хост</label>
+                                <input type="text" readonly :value="modalDevice.dev?.IP || '192.168.10.1'" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">IP Порт</label>
+                                <input type="text" readonly :value="modalDevice.dev?.Port || '5555'" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Канал доступа к ОФД</label>
+                                <input type="text" readonly value="Автоматически (EOU / EOT)" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Тайм-аут команды (мс)</label>
+                                <input type="text" readonly value="15000" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Секция Б: Фискальные реквизиты и Накопитель -->
+                    <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                        <div class="font-bold text-amber-400 uppercase text-[11px]">📜 Фискальные данные и Накопитель</div>
+                        
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Заводской № ККТ</label>
+                                <input type="text" readonly :value="modalDevice.dev?.KktNumber || '-'" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono font-bold">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Регистрационный № ККТ</label>
+                                <input type="text" readonly :value="modalDevice.dev?.RegNumber || '-'" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono font-bold">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Номер ФН</label>
+                                <input type="text" readonly :value="modalDevice.dev?.FnNumber || '-'" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Срок действия ФН до</label>
+                                <input type="text" readonly :value="formatDate(modalDevice.dev?.FN_DateEnd)" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-amber-300 font-mono font-bold">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-slate-400 mb-1">Организация (Владелец ККТ)</label>
+                            <input type="text" readonly :value="modalDevice.dev?.NameOrganization || 'Не определено'" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-slate-300">
+                        </div>
+                    </div>
+
+                    <!-- Секция В: Общие параметры и Маркировка -->
+                    <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                        <div class="font-bold text-amber-400 uppercase text-[11px]">⚙️ Параметры печати & Маркировка</div>
+                        
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Пароль администратора</label>
+                                <input type="text" readonly value="30 (По умолчанию)" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Маркировка (Теги 1/2 на 33/31)</label>
+                                <input type="text" readonly value="Не заменять" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200">
+                            </div>
+                        </div>
+
+                        <div class="space-y-2 pt-2 border-t border-slate-800">
+                            <label class="flex items-center gap-2 text-slate-300 cursor-not-allowed">
+                                <input type="checkbox" checked disabled class="rounded border-slate-600 bg-slate-800 text-blue-500">
+                                Печатать QR-код с данными чека (PrintFiscalQRBarCodr)
+                            </label>
+                            <label class="flex items-center gap-2 text-slate-300 cursor-not-allowed">
+                                <input type="checkbox" checked disabled class="rounded border-slate-600 bg-slate-800 text-blue-500">
+                                'Итоги дня' при закрытии смены (Сверка с эквайрингом)
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </template>
+
+            <!-- 2. ПРИНТЕР ЧЕКОВ (RP80 / RONGTA / Windows Printer) -->
+            <template x-if="modalDevice.dev?.TypeDevice === 'Принтер чеков'">
+                <div class="space-y-4">
+                    <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                        <div class="font-bold text-amber-400 uppercase text-[11px]">🖨️ Параметры подключения принтера</div>
+                        
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Тип соединения</label>
+                                <select disabled class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-slate-200">
+                                    <option selected>Принтер (Windows)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Протокол</label>
+                                <input type="text" readonly value="Windows принтер чеков" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-slate-400 mb-1">Имя принтера в ОС Windows (Printer)</label>
+                            <input type="text" readonly :value="modalDevice.dev?.NameDevice" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-emerald-400 font-mono font-bold">
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                        <div class="font-bold text-amber-400 uppercase text-[11px]">⚙️ Общие параметры форматирования</div>
+                        
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Масштаб печати % (PrinterScalePageWidht)</label>
+                                <input type="text" readonly value="100 % (По умолчанию)" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Символов в строке (PrintingWidth)</label>
+                                <input type="text" readonly value="80 символов" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Замена тегов маркировки 1/2 на 33/31</label>
+                                <input type="text" readonly value="Не заменять (false)" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Печать не-фискального чека</label>
+                                <input type="text" readonly value="Отключено (False)" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-slate-400 mb-1">ИНН организации (для привязки)</label>
+                            <input type="text" readonly :value="modalDevice.dev?.INN || 'Не задан'" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-slate-300 font-mono">
+                        </div>
+                    </div>
+                </div>
+            </template>
+
+            <!-- 3. СБЕРБАНК (ЭКВАЙРИНГОВЫЙ ТЕРМИНАЛ) -->
+            <template x-if="modalDevice.dev?.TypeDevice === 'Эквайринговый терминал'">
+                <div class="space-y-4">
+                    <!-- Секция А: Протокол и Порты -->
+                    <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                        <div class="font-bold text-amber-400 uppercase text-[11px]">💳 Настройки подключения & ПО Sberbank (UPOS)</div>
+                        
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">Версия API (VerAPI)</label>
+                                <select disabled class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                                    <option selected>API Версии 12 (ver.12)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Тип соединения (TypeConnect)</label>
+                                <select disabled class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                                    <option selected>COM порт</option>
+                                    <option>Сеть: Ethernet/WiFi</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-slate-400 mb-1">COM-порт / Скорость</label>
+                                <input type="text" readonly value="COM7 / 115200" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-200 font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-slate-400 mb-1">Путь к дистрибутиву UPOS (DirectoryDll)</label>
+                                <input type="text" readonly value="C:\sc552" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-emerald-400 font-mono font-bold">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Секция Б: Настройки печати слип-чека -->
+                    <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                        <div class="font-bold text-amber-400 uppercase text-[11px]">🧾 Параметры слип-чека</div>
+                        
+                        <div>
+                            <label class="block text-slate-400 mb-1">Устройство для печати слип-чека</label>
+                            <input type="text" readonly value="1 - Atol (Платформа 3/5): ККТ (ФФД 1.2)" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-slate-200">
+                        </div>
+
+                        <div class="space-y-2 pt-2 border-t border-slate-800">
+                            <label class="flex items-center gap-2 text-slate-300 cursor-not-allowed">
+                                <input type="checkbox" checked disabled class="rounded border-slate-600 bg-slate-800 text-blue-500">
+                                Печатать слип-чек для клиента (PrintSlip)
+                            </label>
+                            <label class="flex items-center gap-2 text-slate-300 cursor-not-allowed">
+                                <input type="checkbox" checked disabled class="rounded border-slate-600 bg-slate-800 text-blue-500">
+                                Печатать дополнительный слип-чек для кассира (PrintSlipForCashier)
+                            </label>
+                            <label class="flex items-center gap-2 text-slate-300 cursor-not-allowed">
+                                <input type="checkbox" disabled class="rounded border-slate-600 bg-slate-800 text-blue-500">
+                                Устранить ошибку дублирования слип-чеков (ErrorDoubleCheck)
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </template>
+
+        </div>
+
+        <!-- Подвал модального окна -->
+        <div class="mt-4 pt-3 border-t border-slate-700 flex justify-between items-center flex-shrink-0">
+            <a :href="'http://' + modalDevice.obj?.host + ':' + modalDevice.obj?.port + '/UnitSettings/' + modalDevice.dev?.NumDevice" target="_blank" class="text-xs text-blue-400 hover:underline flex items-center gap-1">
+                🔗 Настройки этого устройства на KKM Server (/UnitSettings/<span x-text="modalDevice.dev?.NumDevice"></span>) ↗
+            </a>
+            <button @click="modalDevice.show = false" class="bg-slate-700 hover:bg-slate-600 text-white text-xs px-4 py-2 rounded">Закрыть</button>
+        </div>
+
+    </div>
+</div>

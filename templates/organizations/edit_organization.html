@@ -2,84 +2,208 @@
 
 {% block content %}
 <div class="row justify-content-center">
-    <div class="col-md-8">
-        <h2>Редактировать организацию</h2>
-        
+    <div class="col-md-11">
+        <h2><i class="bi bi-pencil-square me-2"></i>Редактировать организацию</h2>
+
         <form method="POST">
-            <div class="row">
-                <div class="col-md-6">
-                    <div class="mb-3">
-                        <label for="name" class="form-label">Название организации *</label>
-                        <input type="text" class="form-control" id="name" name="name" value="{{ org.name }}" required>
+            <!-- ОСНОВНЫЕ -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Основные данные</h6></div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-8">
+                            <div class="mb-3">
+                                <label for="name" class="form-label">Краткое название *</label>
+                                <input type="text" class="form-control" id="name" name="name"
+                                       value="{{ org.name }}" required>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label for="type" class="form-label">Тип *</label>
+                                <select class="form-select" id="type" name="type" required>
+                                    {% for t in ['ООО', 'ИП', 'Самозанятый', 'АО', 'ПАО', 'Другое'] %}
+                                    <option value="{{ t }}" {% if org.type == t %}selected{% endif %}>{{ t }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
                     </div>
-                </div>
-                <div class="col-md-6">
+
                     <div class="mb-3">
-                        <label for="type" class="form-label">Тип организации *</label>
-                        <select class="form-select" id="type" name="type" required>
-                            <option value="ООО" {% if org.type == 'ООО' %}selected{% endif %}>ООО</option>
-                            <option value="ИП" {% if org.type == 'ИП' %}selected{% endif %}>ИП</option>
-                            <option value="Самозанятый" {% if org.type == 'Самозанятый' %}selected{% endif %}>Самозанятый</option>
+                        <label for="full_name" class="form-label">Полное наименование</label>
+                        <input type="text" class="form-control" id="full_name" name="full_name"
+                               value="{{ org.full_name or '' }}">
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="parent_id" class="form-label">Родительская организация</label>
+                        <select class="form-select" id="parent_id" name="parent_id">
+                            <option value="">Нет (корневая организация)</option>
+                            {% for parent_org in organizations %}
+                            <option value="{{ parent_org.id }}"
+                                    {% if parent_org.id == org.parent_id %}selected{% endif %}>
+                                {{ parent_org.name }}
+                            </option>
+                            {% endfor %}
                         </select>
                     </div>
                 </div>
             </div>
 
-            <div class="row">
-                <div class="col-md-6">
-                    <div class="mb-3">
-                        <label for="inn" class="form-label">ИНН</label>
-                        <input type="text" class="form-control" id="inn" name="inn" value="{{ org.inn or '' }}">
+            <!-- РЕКВИЗИТЫ -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Реквизиты</h6></div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-3">
+                            <div class="mb-3">
+                                <label for="inn" class="form-label">ИНН *</label>
+                                <input type="text" class="form-control" id="inn" name="inn"
+                                       value="{{ org.inn or '' }}" required pattern="\d{10,12}" maxlength="12">
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="mb-3">
+                                <label for="ogrn" class="form-label">ОГРН</label>
+                                <input type="text" class="form-control" id="ogrn" name="ogrn"
+                                       value="{{ org.ogrn or '' }}" maxlength="15">
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="mb-3">
+                                <label for="kpp" class="form-label">КПП</label>
+                                <input type="text" class="form-control" id="kpp" name="kpp"
+                                       value="{{ org.kpp or '' }}" maxlength="9">
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="mb-3">
+                                <label for="okpo" class="form-label">ОКПО</label>
+                                <input type="text" class="form-control" id="okpo" name="okpo"
+                                       value="{{ org.okpo or '' }}">
+                            </div>
+                        </div>
                     </div>
-                </div>
-                <div class="col-md-6">
                     <div class="mb-3">
-                        <label for="contact_person" class="form-label">Контактное лицо</label>
-                        <input type="text" class="form-control" id="contact_person" name="contact_person" value="{{ org.contact_person or '' }}">
+                        <label for="okved" class="form-label">ОКВЭД</label>
+                        <input type="text" class="form-control" id="okved" name="okved"
+                               value="{{ org.okved or '' }}">
                     </div>
                 </div>
             </div>
 
-            <div class="row">
-                <div class="col-md-6">
-                    <div class="mb-3">
-                        <label for="phone" class="form-label">Телефон</label>
-                        <input type="tel" class="form-control" id="phone" name="phone" value="{{ org.phone or '' }}">
+            <!-- КОНТАКТЫ -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Контакты</h6></div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="email" class="form-label">Email *</label>
+                                <input type="email" class="form-control" id="email" name="email"
+                                       value="{{ org.email or '' }}" required>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="phone" class="form-label">Телефон</label>
+                                <input type="tel" class="form-control" id="phone" name="phone"
+                                       value="{{ org.phone or '' }}">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="contact_person" class="form-label">Контактное лицо</label>
+                                <input type="text" class="form-control" id="contact_person" name="contact_person"
+                                       value="{{ org.contact_person or '' }}">
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="website" class="form-label">Сайт</label>
+                                <input type="url" class="form-control" id="website" name="website"
+                                       value="{{ org.website or '' }}">
+                            </div>
+                        </div>
                     </div>
                 </div>
-                <div class="col-md-6">
+            </div>
+
+            <!-- АДРЕСА -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Адреса</h6></div>
+                <div class="card-body">
                     <div class="mb-3">
-                        <label for="email" class="form-label">Email</label>
-                        <input type="email" class="form-control" id="email" name="email" value="{{ org.email or '' }}">
+                        <label for="address" class="form-label">Юридический адрес</label>
+                        <textarea class="form-control" id="address" name="address" rows="2">{{ org.address or '' }}</textarea>
+                    </div>
+                    <div class="mb-0">
+                        <label for="actual_address" class="form-label">Фактический адрес</label>
+                        <textarea class="form-control" id="actual_address" name="actual_address" rows="2">{{ org.actual_address or '' }}</textarea>
                     </div>
                 </div>
             </div>
 
-            <div class="mb-3">
-                <label for="address" class="form-label">Адрес</label>
-                <textarea class="form-control" id="address" name="address" rows="2">{{ org.address or '' }}</textarea>
+            <!-- БАНКОВСКИЕ РЕКВИЗИТЫ -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Банковские реквизиты</h6></div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label for="bank_name" class="form-label">Наименование банка</label>
+                        <input type="text" class="form-control" id="bank_name" name="bank_name"
+                               value="{{ org.bank_name or '' }}">
+                    </div>
+                    <div class="row">
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label for="bank_bik" class="form-label">БИК</label>
+                                <input type="text" class="form-control" id="bank_bik" name="bank_bik"
+                                       value="{{ org.bank_bik or '' }}" maxlength="9">
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label for="bank_account" class="form-label">Расчётный счёт</label>
+                                <input type="text" class="form-control" id="bank_account" name="bank_account"
+                                       value="{{ org.bank_account or '' }}" maxlength="20">
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label for="bank_corr_account" class="form-label">Корр. счёт</label>
+                                <input type="text" class="form-control" id="bank_corr_account" name="bank_corr_account"
+                                       value="{{ org.bank_corr_account or '' }}" maxlength="20">
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
 
-            <div class="mb-3">
-                <label for="parent_id" class="form-label">Родительская организация</label>
-                <select class="form-select" id="parent_id" name="parent_id">
-                    <option value="">Нет (корневая организация)</option>
-                    {% for parent_org in organizations %}
-                    <option value="{{ parent_org.id }}" {% if parent_org.id == org.parent_id %}selected{% endif %}>
-                        {{ parent_org.name }}
-                    </option>
-                    {% endfor %}
-                </select>
-                <div class="form-text">Выберите родительскую организацию, если данная организация является дочерней.</div>
+            <!-- ЗАМЕТКИ -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Примечания</h6></div>
+                <div class="card-body">
+                    <textarea class="form-control" id="notes" name="notes" rows="3">{{ org.notes or '' }}</textarea>
+                </div>
             </div>
 
-            <div class="mb-3">
-                <label for="notes" class="form-label">Примечания</label>
-                <textarea class="form-control" id="notes" name="notes" rows="3">{{ org.notes or '' }}</textarea>
+            <div class="d-flex justify-content-between mb-5">
+                <div>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-check-circle"></i> Сохранить изменения
+                    </button>
+                    <a href="{{ url_for('organizations.organizations') }}" class="btn btn-secondary">Отмена</a>
+                </div>
+                <form method="POST" action="{{ url_for('organizations.delete_organization', org_id=org.id) }}"
+                      onsubmit="return confirm('Удалить организацию «{{ org.name }}»?');">
+                    <button type="submit" class="btn btn-outline-danger">
+                        <i class="bi bi-trash"></i> Удалить
+                    </button>
+                </form>
             </div>
-            
-            <button type="submit" class="btn btn-primary">Сохранить изменения</button>
-            <a href="{{ url_for('organizations.organizations') }}" class="btn btn-secondary">Отмена</a>
         </form>
     </div>
 </div>

@@ -1,0 +1,494 @@
+{% extends "kkm/base.html" %}
+
+{% block content %}
+<div x-data="autoRepairLogApp()" x-init="init()" class="min-h-screen bg-gray-950 text-gray-100 p-4 md:p-6 font-sans">
+    <div class="max-w-[98rem] mx-auto space-y-6">
+
+        <!-- Шапка страницы -->
+        <div class="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-gray-900 border border-gray-800 p-6 rounded-2xl shadow-xl">
+            <div class="flex items-center gap-4">
+                <a href="/" class="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition border border-gray-700 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+                    <span>←</span> В Дашборд
+                </a>
+                <div>
+                    <h1 class="text-xl md:text-2xl font-black text-white flex items-center gap-3 tracking-wide">
+                        <span>📊</span> Центр Управления и Аналитики Авторемонта
+                    </h1>
+                    <p class="text-xs text-gray-400 mt-1">Конфигурация параметров, рейтинг сбойных площадок и журнал самодиагностики</p>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+                <button @click="showSettings = !showSettings" 
+                        class="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-indigo-700/50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-sm">
+                    <span>⚙️</span> <span x-text="showSettings ? 'Скрыть настройки' : 'Параметры авторемонта'"></span>
+                </button>
+                <button @click="fetchLogs()" 
+                        class="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
+                    <span :class="{'animate-spin': loading}">🔄</span> Обновить
+                </button>
+                <button @click="clearAllLogs()" 
+                        class="px-3.5 py-2 bg-red-950/60 hover:bg-red-900 text-red-300 border border-red-800/60 rounded-xl text-xs font-bold transition">
+                    Очистить весь архив
+                </button>
+            </div>
+        </div>
+
+        <!-- ПАНЕЛЬ НАСТРОЕК АВТОРЕМОНТА (РАСКРЫВАЮЩАЯСЯ) -->
+        <div x-show="showSettings" 
+             x-transition:enter="transition ease-out duration-200"
+             x-transition:enter-start="opacity-0 -translate-y-2"
+             x-transition:enter-end="opacity-100 translate-y-0"
+             class="bg-gray-900 border border-indigo-900/50 p-6 rounded-2xl shadow-2xl space-y-6">
+            
+            <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-gray-800 pb-4">
+                <div>
+                    <h3 class="text-base font-bold text-white flex items-center gap-2">
+                        <span>🛠️</span> Глобальная Конфигурация Движка Авторемонта
+                    </h3>
+                    <p class="text-xs text-gray-400 mt-0.5">Параметры применяются на лету для фонового демона опроса 44 касс</p>
+                </div>
+
+                <!-- Главный тумблер Авторемонта -->
+                <div class="flex items-center gap-3 bg-gray-950 px-4 py-2 rounded-xl border border-gray-800">
+                    <span class="text-xs font-bold uppercase tracking-wider" 
+                          :class="settings.auto_repair ? 'text-emerald-400' : 'text-gray-500'" 
+                          x-text="settings.auto_repair ? 'Авторемонт ВКЛЮЧЕН' : 'Авторемонт ВЫКЛЮЧЕН'"></span>
+                    <button @click="settings.auto_repair = !settings.auto_repair" 
+                            type="button" 
+                            class="relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none"
+                            :class="settings.auto_repair ? 'bg-emerald-600' : 'bg-gray-700'">
+                        <span class="inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ease-in-out"
+                              :class="settings.auto_repair ? 'translate-x-5' : 'translate-x-0'"></span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Сетка настроек -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                
+                <!-- 1. Селектор оборудования -->
+                <div class="bg-gray-950 p-4 rounded-xl border border-gray-800 space-y-3">
+                    <div class="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center gap-2">
+                        <span>🎯</span> Цели авторемонта
+                    </div>
+                    <div class="space-y-2">
+                        <label class="flex items-center gap-2.5 cursor-pointer text-xs font-semibold text-gray-200">
+                            <input type="checkbox" x-model="settings.repair_target_sber" class="rounded bg-gray-800 border-gray-700 text-indigo-600 focus:ring-0">
+                            <span>Эквайринг Сбербанк (Рекомендуется)</span>
+                        </label>
+                        <label class="flex items-center gap-2.5 cursor-pointer text-xs font-semibold text-gray-400 hover:text-gray-200">
+                            <input type="checkbox" x-model="settings.repair_target_atol" class="rounded bg-gray-800 border-gray-700 text-indigo-600 focus:ring-0">
+                            <span>Фискальные регистраторы АТОЛ</span>
+                        </label>
+                        <label class="flex items-center gap-2.5 cursor-pointer text-xs font-semibold text-gray-400 hover:text-gray-200">
+                            <input type="checkbox" x-model="settings.repair_target_printer" class="rounded bg-gray-800 border-gray-700 text-indigo-600 focus:ring-0">
+                            <span>Принтеры чеков</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- 2. Метод ремонта -->
+                <div class="bg-gray-950 p-4 rounded-xl border border-gray-800 space-y-3">
+                    <div class="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center gap-2">
+                        <span>⚡</span> Метод воздействия
+                    </div>
+                    <div class="space-y-2 text-xs">
+                        <label class="flex items-start gap-2.5 cursor-pointer">
+                            <input type="radio" value="reboot_server" x-model="settings.repair_method" class="mt-0.5 bg-gray-800 border-gray-700 text-indigo-600 focus:ring-0">
+                            <div>
+                                <span class="font-bold text-gray-200">Рестарт службы KKM Server</span>
+                                <p class="text-[11px] text-gray-500">Отправка /RestartKkmservr (выгрузка процесса из Windows)</p>
+                            </div>
+                        </label>
+                        <label class="flex items-start gap-2.5 cursor-pointer">
+                            <input type="radio" value="toggle_units" x-model="settings.repair_method" class="mt-0.5 bg-gray-800 border-gray-700 text-indigo-600 focus:ring-0">
+                            <div>
+                                <span class="font-bold text-gray-200">Переподключение портов</span>
+                                <p class="text-[11px] text-gray-500">Вызов /StopUnits → пауза 10с → /StartUnits</p>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- 3. Попытки и тайминги -->
+                <div class="bg-gray-950 p-4 rounded-xl border border-gray-800 space-y-3">
+                    <div class="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center gap-2">
+                        <span>⏱️</span> Лимиты и Кулдауны
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 text-xs">
+                        <div>
+                            <span class="text-gray-400 text-[11px]">Попыток:</span>
+                            <input type="number" x-model.number="settings.repair_max_attempts" min="1" max="5" class="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1 text-center font-bold text-white mt-1">
+                        </div>
+                        <div>
+                            <span class="text-gray-400 text-[11px]">Пауза (мин):</span>
+                            <input type="number" x-model.number="settings.repair_retry_interval_min" min="1" max="60" class="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1 text-center font-bold text-white mt-1">
+                        </div>
+                        <div>
+                            <span class="text-gray-400 text-[11px]">Кулдаун (ч):</span>
+                            <input type="number" x-model.number="settings.repair_cooldown_hours" min="1" max="24" class="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1 text-center font-bold text-white mt-1">
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+            <div class="flex justify-end pt-2">
+                <button @click="saveSettings()" 
+                        :disabled="savingSettings"
+                        class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-lg shadow-indigo-500/20 disabled:opacity-50">
+                    <span x-text="savingSettings ? 'Сохранение...' : '💾 Сохранить параметры авторемонта'"></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 3 КАРТОЧКИ КЛЮЧЕВЫХ МЕТРИК -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="bg-gray-900 border border-emerald-900/40 p-5 rounded-2xl relative overflow-hidden shadow-lg">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <div class="text-xs text-emerald-400 font-bold uppercase tracking-wider">Реально починено системой</div>
+                        <div class="text-3xl font-black text-white mt-1.5" x-text="repairedCount"></div>
+                        <p class="text-[11px] text-gray-400 mt-1">Боевые перезапуски, которые вернули пинпад в строй</p>
+                    </div>
+                    <span class="text-4xl opacity-80">✅</span>
+                </div>
+                <div class="absolute bottom-0 left-0 right-0 h-1 bg-emerald-500"></div>
+            </div>
+
+            <div class="bg-gray-900 border border-red-900/40 p-5 rounded-2xl relative overflow-hidden shadow-lg">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <div class="text-xs text-red-400 font-bold uppercase tracking-wider">Не помогло / Нужен техник</div>
+                        <div class="text-3xl font-black text-white mt-1.5" x-text="failedCount"></div>
+                        <p class="text-[11px] text-gray-400 mt-1">Аппаратные сбои (отрыв кабеля, сгорел порт, кулдаун 4ч)</p>
+                    </div>
+                    <span class="text-4xl opacity-80">❌</span>
+                </div>
+                <div class="absolute bottom-0 left-0 right-0 h-1 bg-red-500"></div>
+            </div>
+
+            <div class="bg-gray-900 border border-indigo-900/40 p-5 rounded-2xl relative overflow-hidden shadow-lg">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <div class="text-xs text-indigo-400 font-bold uppercase tracking-wider">Предотвращено ложных ребутов</div>
+                        <div class="text-3xl font-black text-white mt-1.5" x-text="selfHealedCount"></div>
+                        <p class="text-[11px] text-gray-400 mt-1">Пинпад отпустило за 60с (кассиру не сорвали оплату)</p>
+                    </div>
+                    <span class="text-4xl opacity-80">🛡️</span>
+                </div>
+                <div class="absolute bottom-0 left-0 right-0 h-1 bg-indigo-500"></div>
+            </div>
+        </div>
+
+        <!-- ПАНЕЛЬ ФИЛЬТРОВ И ВЫПАДАЮЩИЙ СПИСОК-ТЕПЛОКАРТА -->
+        <div class="bg-gray-900 border border-gray-800 p-4 rounded-2xl flex flex-col xl:flex-row items-center justify-between gap-4 shadow-sm">
+            
+            <div class="flex flex-wrap items-center gap-3 w-full xl:w-auto">
+                <!-- ВЫПАДАЮЩИЙ СПИСОК: ТЕПЛОКАРТА СБОЙНЫХ ПЛОЩАДОК -->
+                <div class="relative min-w-[280px]">
+                    <select x-model="selectedHost" 
+                            class="w-full bg-gray-950 border border-gray-700 text-gray-200 text-xs rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-indigo-500 font-semibold">
+                        <option value="">🔥 Все площадки (Теплокарта инцидентов)</option>
+                        <template x-for="h in hostsSummary" :key="h.host">
+                            <option :value="h.host" x-text="(h.count >= 5 ? '🔴 ' : '🟡 ') + h.title + ' (' + h.count + ' инц.)'"></option>
+                        </template>
+                    </select>
+                </div>
+
+                <!-- 3 Чекбокса категорий -->
+                <div class="flex flex-wrap items-center gap-2 select-none">
+                    <label class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition border"
+                           :class="selectedTypes.includes('repaired') 
+                                ? 'bg-emerald-950 text-emerald-300 border-emerald-500 shadow-sm' 
+                                : 'bg-gray-800 text-gray-400 border-transparent hover:border-gray-700'">
+                        <input type="checkbox" value="repaired" x-model="selectedTypes" class="hidden">
+                        <span>✅</span> Починено (<span x-text="repairedCount"></span>)
+                    </label>
+
+                    <label class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition border"
+                           :class="selectedTypes.includes('failed') 
+                                ? 'bg-red-950 text-red-300 border-red-500 shadow-sm' 
+                                : 'bg-gray-800 text-gray-400 border-transparent hover:border-gray-700'">
+                        <input type="checkbox" value="failed" x-model="selectedTypes" class="hidden">
+                        <span>❌</span> Сбои (<span x-text="failedCount"></span>)
+                    </label>
+
+                    <label class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition border"
+                           :class="selectedTypes.includes('self_healed') 
+                                ? 'bg-indigo-950 text-indigo-300 border-indigo-500 shadow-sm' 
+                                : 'bg-gray-800/60 text-gray-500 border-transparent hover:border-gray-700'">
+                        <input type="checkbox" value="self_healed" x-model="selectedTypes" class="hidden">
+                        <span>🛡️</span> Ложные сбои (<span x-text="selfHealedCount"></span>)
+                    </label>
+                </div>
+            </div>
+
+            <!-- Поиск по тексту -->
+            <div class="w-full xl:w-80">
+                <input type="text" 
+                       x-model="searchQuery" 
+                       placeholder="Поиск по городу, ошибке, IP, пинпаду..." 
+                       class="w-full bg-gray-950 border border-gray-700 text-gray-200 text-xs rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-indigo-500">
+            </div>
+
+        </div>
+
+        <!-- ТАБЛИЦА СОБЫТИЙ -->
+        <div class="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden shadow-2xl">
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs text-gray-300">
+                    <thead class="bg-gray-950 text-gray-400 font-bold uppercase tracking-wider border-b border-gray-800 select-none text-[11px]">
+                        <tr>
+                            <th class="px-4 py-3.5 w-40">Дата / Время</th>
+                            <th class="px-4 py-3.5 min-w-[200px]">Торговая точка</th>
+                            <th class="px-4 py-3.5 min-w-[140px]">Устройство</th>
+                            <th class="px-4 py-3.5 min-w-[220px]">Первичный сбой</th>
+                            <th class="px-4 py-3.5 w-24 text-center">Попытка</th>
+                            <th class="px-4 py-3.5 min-w-[140px]">Категория</th>
+                            <th class="px-4 py-3.5 min-w-[260px]">Итог авторемонта</th>
+                            <th class="px-4 py-3.5 w-12 text-center"></th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-800/60 font-mono text-xs">
+                        <template x-if="filteredLogs.length === 0">
+                            <tr>
+                                <td colspan="8" class="text-center py-12 text-gray-500 font-sans">
+                                    <p class="text-sm">Нет записей по выбранным критериям</p>
+                                    <p class="text-xs mt-1">Попробуйте выбрать другую площадку в выпадающем списке или включить ложные сбои</p>
+                                </td>
+                            </tr>
+                        </template>
+
+                        <template x-for="log in filteredLogs" :key="log.timestamp + '_' + log.host + '_' + log.device">
+                            <tr class="hover:bg-gray-800/40 transition">
+                                <td class="px-4 py-3 text-gray-400 whitespace-nowrap" x-text="log.timestamp"></td>
+
+                                <td class="px-4 py-3 font-sans">
+                                    <div class="font-bold text-white text-xs" x-text="log.city + ' — ' + log.name"></div>
+                                    <div class="text-gray-500 text-[10px]" x-text="log.host"></div>
+                                </td>
+
+                                <td class="px-4 py-3 font-sans font-semibold text-indigo-300" x-text="log.device"></td>
+
+                                <td class="px-4 py-3 font-sans text-red-400/90 text-[11px] max-w-xs break-words" x-text="log.initial_error"></td>
+
+                                <td class="px-4 py-3 text-center">
+                                    <span class="px-2 py-0.5 bg-gray-800 rounded text-gray-300 font-bold" x-text="log.attempt"></span>
+                                </td>
+
+                                <td class="px-4 py-3 font-sans">
+                                    <template x-if="log.event_type === 'repaired'">
+                                        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-700">
+                                            <span>✅</span> Починено
+                                        </span>
+                                    </template>
+                                    <template x-if="log.event_type === 'failed'">
+                                        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-950 text-red-300 border border-red-700">
+                                            <span>❌</span> Сбой
+                                        </span>
+                                    </template>
+                                    <template x-if="log.event_type === 'self_healed'">
+                                        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-950 text-indigo-300 border border-indigo-700">
+                                            <span>🛡️</span> Предотвращено
+                                        </span>
+                                    </template>
+                                </td>
+
+                                <td class="px-4 py-3 font-sans text-[11px]" 
+                                    :class="{
+                                        'text-emerald-300 font-bold': log.event_type === 'repaired',
+                                        'text-red-400': log.event_type === 'failed',
+                                        'text-gray-400': log.event_type === 'self_healed'
+                                    }"
+                                    x-text="log.result"></td>
+
+                                <td class="px-4 py-3 text-center">
+                                    <button @click="deleteSingleLog(log)" 
+                                            class="text-gray-500 hover:text-red-400 p-1 transition" 
+                                            title="Удалить запись">
+                                        🗑️
+                                    </button>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="px-6 py-3 bg-gray-950 border-t border-gray-800 flex justify-between items-center text-xs text-gray-500 font-sans">
+                <span>Отображено: <strong class="text-gray-300" x-text="filteredLogs.length"></strong> из <strong class="text-gray-300" x-text="logs.length"></strong> событий</span>
+                <span>Архив логов: <code class="text-gray-400">logs/auto_repair/</code></span>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<script>
+function autoRepairLogApp() {
+    return {
+        logs: [],
+        loading: false,
+        showSettings: false,
+        savingSettings: false,
+        searchQuery: '',
+        selectedHost: '',
+        selectedTypes: ['repaired', 'failed'],
+        settings: {
+            auto_repair: false,
+            repair_target_sber: true,
+            repair_target_atol: false,
+            repair_target_printer: false,
+            repair_method: 'reboot_server',
+            repair_max_attempts: 2,
+            repair_retry_interval_min: 5,
+            repair_cooldown_hours: 4
+        },
+
+        async init() {
+            await this.fetchSettings();
+            await this.fetchLogs();
+        },
+
+        async fetchSettings() {
+            try {
+                const res = await fetch('/kkm/api/settings');
+                this.settings = await res.json();
+            } catch (e) {
+                console.error("Ошибка загрузки настроек:", e);
+            }
+        },
+
+        async saveSettings() {
+            this.savingSettings = true;
+            try {
+                const res = await fetch('/kkm/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.settings)
+                });
+                if (res.ok) {
+                    alert('Параметры авторемонта успешно сохранены!');
+                }
+            } catch (e) {
+                alert('Ошибка сохранения настроек');
+            } finally {
+                this.savingSettings = false;
+            }
+        },
+
+        async fetchLogs() {
+            this.loading = true;
+            try {
+                const res = await fetch('/kkm/api/auto-repair/logs');
+                const data = await res.json();
+                if (Array.isArray(data)) {
+                    this.logs = data.map(item => {
+                        if (!item.event_type) {
+                            const resText = item.result || '';
+                            if (resText.includes('Самовосстановление') || resText.includes('рестарт отменен')) {
+                                item.event_type = 'self_healed';
+                            } else if (item.success) {
+                                item.event_type = 'repaired';
+                            } else {
+                                item.event_type = 'failed';
+                            }
+                        }
+                        return item;
+                    });
+                }
+            } catch (e) {
+                console.error("Ошибка загрузки логов:", e);
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        // Генерация рейтинга теплокарты площадок
+        get hostsSummary() {
+            const map = {};
+            this.logs.forEach(l => {
+                if (!map[l.host]) {
+                    map[l.host] = {
+                        host: l.host,
+                        title: `${l.city} — ${l.name}`,
+                        count: 0
+                    };
+                }
+                map[l.host].count++;
+            });
+            return Object.values(map).sort((a, b) => b.count - a.count);
+        },
+
+        get repairedCount() {
+            return this.logs.filter(l => l.event_type === 'repaired').length;
+        },
+
+        get failedCount() {
+            return this.logs.filter(l => l.event_type === 'failed').length;
+        },
+
+        get selfHealedCount() {
+            return this.logs.filter(l => l.event_type === 'self_healed').length;
+        },
+
+        get filteredLogs() {
+            return this.logs.filter(item => {
+                // Фильтр по типу события
+                if (!this.selectedTypes.includes(item.event_type)) {
+                    return false;
+                }
+
+                // Фильтр по выпадающему списку теплокарты
+                if (this.selectedHost && item.host !== this.selectedHost) {
+                    return false;
+                }
+
+                // Фильтр по поисковой строке
+                const q = this.searchQuery.toLowerCase();
+                if (!q) return true;
+
+                return (
+                    (item.city && item.city.toLowerCase().includes(q)) ||
+                    (item.name && item.name.toLowerCase().includes(q)) ||
+                    (item.host && item.host.toLowerCase().includes(q)) ||
+                    (item.device && item.device.toLowerCase().includes(q)) ||
+                    (item.initial_error && item.initial_error.toLowerCase().includes(q)) ||
+                    (item.result && item.result.toLowerCase().includes(q))
+                );
+            });
+        },
+
+        async deleteSingleLog(log) {
+            if (!confirm(`Удалить запись по объекту ${log.city}?`)) return;
+            try {
+                const res = await fetch(`/api/auto-repair/logs?host=${encodeURIComponent(log.host)}&timestamp=${encodeURIComponent(log.timestamp)}`, {
+                    method: 'DELETE'
+                });
+                const data = await res.json();
+                if (data.success) {
+                    await this.fetchLogs();
+                }
+            } catch (e) {
+                alert('Ошибка при удалении');
+            }
+        },
+
+        async clearAllLogs() {
+            if (!confirm('Вы уверены, что хотите полностью очистить весь архив логов авторемонта?')) return;
+            try {
+                const res = await fetch('/kkm/api/auto-repair/logs', { method: 'DELETE' });
+                const data = await res.json();
+                if (data.success) {
+                    this.logs = [];
+                }
+            } catch (e) {
+                alert('Ошибка очистки архива');
+            }
+        }
+    };
+}
+</script>
+{% endblock %}

@@ -122,7 +122,7 @@
                     <li><strong>Активных:</strong> {{ providers|selectattr('status', 'equalto', 'Активен')|list|length }}</li>
                     <li><strong>Городов:</strong> {{ providers|map(attribute='city')|unique|list|length }}</li>
                     <li><strong>Ежемесячная стоимость:</strong> 
-                        {{ "₽{:,.2f}".format(providers|sum(attribute='price')).replace(',', ' ') }}
+                        {{ "₽{:,.2f}".format(providers|rejectattr('price', 'none')|sum(attribute='price')).replace(',', ' ') }}
                     </li>
                 </ul>
             </div>

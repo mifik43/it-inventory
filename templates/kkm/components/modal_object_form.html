@@ -1,0 +1,314 @@
+<!-- Модальное окно: Добавление / Редактирование / Список / Импорт объектов -->
+<div x-data="objectForm()"
+     @open-object-form.window="handleOpen($event.detail)"
+     x-show="isOpen" x-cloak
+     x-transition.opacity.duration.200ms
+     class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+
+    <div @click.outside="close()"
+         x-transition.scale.duration.150ms
+         class="bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col">
+
+        <!-- Header -->
+        <div class="flex items-center justify-between px-5 py-3.5 border-b border-gray-800">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2" x-text="titleFor()"></h3>
+            <button @click="close()" class="text-gray-400 hover:text-white text-lg leading-none px-2">✕</button>
+        </div>
+
+        <!-- Alerts -->
+        <div class="px-5 pt-3 space-y-2" x-show="error || success">
+            <template x-if="error">
+                <div class="px-3 py-2 bg-red-950/60 border border-red-800/70 rounded-lg text-xs text-red-300" x-text="'⚠️ ' + error"></div>
+            </template>
+            <template x-if="success">
+                <div class="px-3 py-2 bg-emerald-950/60 border border-emerald-800/70 rounded-lg text-xs text-emerald-300" x-text="'✅ ' + success"></div>
+            </template>
+        </div>
+
+        <!-- ============ VIEW: FORM (add/edit) ============ -->
+        <form x-show="view === 'form'" @submit.prevent="save()" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Город / Регион *</label>
+                    <input type="text" x-model="form.city" required maxlength="64"
+                           placeholder="Москва"
+                           class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Название площадки *</label>
+                    <input type="text" x-model="form.name" required maxlength="128"
+                           placeholder="ТЦ Афимолл"
+                           class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="sm:col-span-2">
+                    <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Host / IP *</label>
+                    <input type="text" x-model="form.host" required maxlength="128"
+                           placeholder="192.168.1.10 или kkm-shop.local"
+                           class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Порт *</label>
+                    <input type="number" x-model.number="form.port" required min="1" max="65535"
+                           class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Пользователь</label>
+                    <input type="text" x-model="form.user" maxlength="64"
+                           placeholder="Admin"
+                           class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Пароль</label>
+                    <input type="password" x-model="form.password" maxlength="128"
+                           placeholder="пусто = без пароля"
+                           class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500">
+                </div>
+            </div>
+
+            <details class="bg-gray-950/60 border border-gray-800 rounded-lg">
+                <summary class="px-3 py-2 cursor-pointer text-[11px] font-bold text-gray-400 hover:text-gray-200 select-none">
+                    🏢 Юридические реквизиты (для реестра ККТ и гарантии АТОЛ)
+                </summary>
+                <div class="px-3 pb-3 space-y-3 border-t border-gray-800 pt-3">
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Юрлицо / ИП</label>
+                        <input type="text" x-model="form.legal_entity" maxlength="255"
+                               placeholder="ООО «Ромашка» / ИП Иванов И.И."
+                               class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Адрес</label>
+                        <input type="text" x-model="form.address" maxlength="255"
+                               placeholder="г. Москва, Пресненская наб., 2"
+                               class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Подписка АТОЛ</label>
+                            <input type="text" x-model="form.atol_subscription" maxlength="64"
+                                   placeholder="до 12.2026"
+                                   class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1">Зав. № ККТ (вручную)</label>
+                            <input type="text" x-model="form.kkt_sn_manual" maxlength="64"
+                                   placeholder="0012345678"
+                                   class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500">
+                        </div>
+                    </div>
+                </div>
+            </details>
+
+            <div class="flex items-center justify-between pt-2 border-t border-gray-800">
+                <template x-if="mode === 'edit' && form.id">
+                    <button type="button" @click="deleteObject(form)"
+                            class="px-3 py-2 bg-red-950/60 hover:bg-red-900 text-red-300 border border-red-800/60 rounded-lg text-xs font-bold transition">
+                        🗑️ Удалить
+                    </button>
+                </template>
+                <div class="flex gap-2 ml-auto">
+                    <button type="button" @click="close()"
+                            class="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold transition">
+                        Отмена
+                    </button>
+                    <button type="submit" :disabled="saving"
+                            class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition disabled:opacity-50">
+                        <span x-text="saving ? 'Сохранение...' : (mode === 'add' ? '➕ Добавить' : '💾 Сохранить')"></span>
+                    </button>
+                </div>
+            </div>
+        </form>
+
+        <!-- ============ VIEW: LIST ============ -->
+        <div x-show="view === 'list'" class="flex-1 overflow-y-auto px-5 py-4">
+            <div class="flex items-center justify-between mb-3">
+                <span class="text-[11px] text-gray-500" x-text="'Всего объектов: ' + objects.length"></span>
+                <button @click="handleOpen({mode: 'add'})"
+                        class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition">
+                    ➕ Добавить
+                </button>
+            </div>
+
+            <template x-if="loading">
+                <div class="text-center py-8 text-gray-500 text-xs">Загрузка...</div>
+            </template>
+
+            <template x-if="!loading && objects.length === 0">
+                <div class="text-center py-8 text-gray-500 text-xs">Объектов пока нет. Нажмите «Добавить».</div>
+            </template>
+
+            <div class="space-y-2">
+                <template x-for="obj in objects" :key="obj.id">
+                    <div class="flex items-center gap-3 bg-gray-950 border border-gray-800 rounded-lg p-2.5 hover:border-gray-700 transition">
+                        <div class="flex-1 min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="px-1.5 py-0.5 bg-gray-800 border border-gray-700 rounded text-[10px] font-bold text-gray-300" x-text="obj.city"></span>
+                                <span class="font-bold text-white text-xs truncate" x-text="obj.name"></span>
+                                <span class="text-[10px] text-gray-500 font-mono" x-text="obj.id"></span>
+                            </div>
+                            <div class="text-[10px] text-indigo-300 font-mono mt-0.5 truncate" x-text="obj.host + ':' + obj.port"></div>
+                        </div>
+                        <button @click="editFromList(obj)"
+                                class="px-2.5 py-1 bg-indigo-950/70 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/60 rounded text-[10px] font-bold transition">
+                            ✏️
+                        </button>
+                        <button @click="deleteObject(obj)"
+                                class="px-2.5 py-1 bg-red-950/60 hover:bg-red-900 text-red-300 border border-red-800/60 rounded text-[10px] font-bold transition">
+                            🗑️
+                        </button>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- ============ VIEW: IMPORT JSON ============ -->
+        <div x-show="view === 'import'" class="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+            <p class="text-[11px] text-gray-400">
+                Вставьте JSON-массив объектов. Пример структуры:
+            </p>
+            <pre class="bg-gray-950 border border-gray-800 rounded-lg p-2.5 text-[10px] text-emerald-300/90 overflow-x-auto">[
+  {"city": "Москва", "name": "ТЦ Афимолл", "host": "10.0.0.1", "port": 50578,
+   "user": "Admin", "password": "", "legal_entity": "ООО «X»",
+   "address": "Пресненская наб. 2", "atol_subscription": "до 12.2026",
+   "kkt_sn_manual": "0012345678"}
+]</pre>
+            <textarea x-model="importText" rows="10" placeholder="[ { ... }, { ... } ]"
+                      class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-[11px] text-emerald-300 font-mono focus:outline-none focus:border-indigo-500"></textarea>
+            <div class="flex justify-end gap-2">
+                <button @click="close()" class="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold">Отмена</button>
+                <button @click="importJson()" :disabled="saving || !importText.trim()"
+                        class="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold transition disabled:opacity-50">
+                    <span x-text="saving ? 'Импорт...' : '📥 Импортировать'"></span>
+                </button>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<script>
+function objectForm() {
+    return {
+        isOpen: false,
+        view: 'form',           // 'form' | 'list' | 'import'
+        mode: 'add',            // 'add' | 'edit'
+        saving: false,
+        loading: false,
+        error: '',
+        success: '',
+        objects: [],
+        importText: '',
+        form: {
+            id: '', city: '', name: '', host: '', port: 50578,
+            user: 'Admin', password: '',
+            legal_entity: '', address: '', atol_subscription: '', kkt_sn_manual: ''
+        },
+
+        blank() {
+            return { id: '', city: '', name: '', host: '', port: 50578,
+                user: 'Admin', password: '', legal_entity: '', address: '',
+                atol_subscription: '', kkt_sn_manual: '' };
+        },
+
+        handleOpen(detail) {
+            detail = detail || {};
+            this.error = ''; this.success = '';
+            const v = detail.mode || 'add';
+
+            if (v === 'list') {
+                this.view = 'list'; this.loadObjects();
+            } else if (v === 'import') {
+                this.view = 'import'; this.importText = '';
+            } else if (v === 'edit' && detail.object) {
+                this.view = 'form'; this.mode = 'edit';
+                this.form = Object.assign(this.blank(), detail.object);
+            } else {
+                this.view = 'form'; this.mode = 'add';
+                this.form = this.blank();
+            }
+            this.isOpen = true;
+        },
+
+        close() { this.isOpen = false; this.error = ''; this.success = ''; },
+
+        titleFor() {
+            if (this.view === 'list')   return '📋 Управление объектами';
+            if (this.view === 'import') return '📥 Импорт JSON';
+            return this.mode === 'add' ? '➕ Добавить объект' : '✏️ Редактировать объект';
+        },
+
+        async loadObjects() {
+            this.loading = true; this.error = '';
+            try {
+                const res = await fetch('/kkm/api/objects');
+                const data = await res.json();
+                if (Array.isArray(data)) this.objects = data;
+            } catch (e) { this.error = 'Ошибка загрузки: ' + e.message; }
+            finally { this.loading = false; }
+        },
+
+        editFromList(obj) { this.handleOpen({ mode: 'edit', object: obj }); },
+
+        async save() {
+            this.saving = true; this.error = ''; this.success = '';
+            try {
+                const isEdit = this.mode === 'edit' && this.form.id;
+                const url    = isEdit ? `/kkm/api/objects/${this.form.id}` : '/kkm/api/objects';
+                const method = isEdit ? 'PUT' : 'POST';
+                const res = await fetch(url, {
+                    method,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.form)
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    this.success = isEdit ? 'Объект обновлён' : 'Объект добавлен';
+                    setTimeout(() => { this.close(); window.location.reload(); }, 500);
+                } else {
+                    this.error = data.error || ('HTTP ' + res.status);
+                }
+            } catch (e) { this.error = 'Сеть: ' + e.message; }
+            finally { this.saving = false; }
+        },
+
+        async deleteObject(obj) {
+            if (!confirm(`Удалить объект "${obj.city} — ${obj.name}"?\nID: ${obj.id}`)) return;
+            this.saving = true; this.error = '';
+            try {
+                const res = await fetch(`/kkm/api/objects/${obj.id}`, { method: 'DELETE' });
+                const data = await res.json();
+                if (data.success) {
+                    if (this.view === 'list') await this.loadObjects();
+                    setTimeout(() => window.location.reload(), 300);
+                } else { this.error = data.error || 'Ошибка удаления'; }
+            } catch (e) { this.error = 'Сеть: ' + e.message; }
+            finally { this.saving = false; }
+        },
+
+        async importJson() {
+            this.saving = true; this.error = '';
+            try {
+                const arr = JSON.parse(this.importText);
+                if (!Array.isArray(arr)) throw new Error('Ожидается JSON-массив');
+                const res = await fetch('/kkm/api/objects/import', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(arr)
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    this.success = `Импортировано объектов: ${data.count || arr.length}`;
+                    setTimeout(() => { this.close(); window.location.reload(); }, 500);
+                } else { this.error = data.error || 'Ошибка импорта'; }
+            } catch (e) { this.error = 'JSON: ' + e.message; }
+            finally { this.saving = false; }
+        }
+    };
+}
+</script>

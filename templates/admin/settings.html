@@ -1,0 +1,104 @@
+{% extends "base/base.html" %}
+
+{% block title %}Системные настройки{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h1><i class="bi bi-sliders me-2"></i>Системные настройки</h1>
+            <p class="text-muted mb-0">Управление регистрацией и другими параметрами системы</p>
+        </div>
+    </div>
+
+    <form method="POST">
+        <div class="row">
+            <!-- Регистрация -->
+            <div class="col-md-8 mb-4">
+                <div class="card shadow-sm">
+                    <div class="card-header">
+                        <h5 class="mb-0"><i class="bi bi-person-plus me-2"></i>Регистрация пользователей</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="form-check form-switch mb-3">
+                            <input class="form-check-input" type="checkbox" id="registration_enabled"
+                                   name="registration_enabled"
+                                   {% if settings.registration_enabled %}checked{% endif %}>
+                            <label class="form-check-label" for="registration_enabled">
+                                <strong>Разрешить самостоятельную регистрацию</strong>
+                                <div class="form-text">
+                                    Если выключено — новые пользователи могут быть добавлены только администратором.
+                                </div>
+                            </label>
+                        </div>
+
+                        <div class="form-check form-switch mb-3">
+                            <input class="form-check-input" type="checkbox" id="registration_requires_approval"
+                                   name="registration_requires_approval"
+                                   {% if settings.registration_requires_approval %}checked{% endif %}>
+                            <label class="form-check-label" for="registration_requires_approval">
+                                <strong>Требовать подтверждение администратора</strong>
+                                <div class="form-text">
+                                    Если включено — зарегистрированный пользователь не сможет войти до активации админом.
+                                </div>
+                            </label>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="default_role_on_register" class="form-label">
+                                Роль по умолчанию при регистрации
+                            </label>
+                            <select class="form-select" id="default_role_on_register" name="default_role_on_register">
+                                <option value="user" {% if settings.default_role_on_register == 'user' %}selected{% endif %}>
+                                    Пользователь
+                                </option>
+                                <option value="admin" {% if settings.default_role_on_register == 'admin' %}selected{% endif %}>
+                                    Администратор
+                                </option>
+                            </select>
+                            <div class="form-text">Какая роль назначается автоматически.</div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="default_organization_on_register" class="form-label">
+                                Организация по умолчанию
+                            </label>
+                            <select class="form-select" id="default_organization_on_register"
+                                    name="default_organization_on_register">
+                                <option value="">Без организации</option>
+                                {% for org in organizations %}
+                                <option value="{{ org.id }}"
+                                        {% if settings.default_organization_on_register == org.id|string %}selected{% endif %}>
+                                    {{ org.name }}
+                                </option>
+                                {% endfor %}
+                            </select>
+                            <div class="form-text">К какой организации привязывать новых пользователей.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Подсказка -->
+            <div class="col-md-4 mb-4">
+                <div class="card shadow-sm border-info">
+                    <div class="card-header bg-info bg-opacity-10">
+                        <h6 class="mb-0"><i class="bi bi-info-circle me-2"></i>Как это работает</h6>
+                    </div>
+                    <div class="card-body small">
+                        <p><strong>Регистрация открыта</strong> — на странице входа появится ссылка «Зарегистрироваться».</p>
+                        <p><strong>Регистрация закрыта</strong> — новые пользователи создаются только через админку: <em>Администрирование → Пользователи → Создать</em>.</p>
+                        <p class="mb-0"><strong>Подтверждение</strong> — если включено, после регистрации пользователь получит статус «не активен» до ручной активации.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="d-flex justify-content-end">
+            <button type="submit" class="btn btn-primary">
+                <i class="bi bi-check-circle"></i> Сохранить настройки
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}

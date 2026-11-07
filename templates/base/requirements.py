@@ -1,5 +1,5 @@
 from functools import wraps
-from flask import flash, redirect, url_for, session, abort, request
+from flask import flash, redirect, url_for, session, abort, request, g
 from models import User
 import inspect
 
@@ -8,19 +8,29 @@ from templates.roles.database_roles import read_roles_for_user
 from templates.roles.permissions import Role
 from .module_registry import is_module_enabled
 
+
 def get_current_user():
+    if hasattr(g, '_cached_user'):
+        return g._cached_user
     user_id = session.get('user_id')
-    if user_id:
-        return User.query.get(int(user_id))
-    return None
+    user = User.query.get(int(user_id)) if user_id else None
+    g._cached_user = user
+    return user
+
 
 def get_current_user_permissions():
+    if hasattr(g, '_cached_permissions'):
+        return g._cached_permissions
+
     user = get_current_user()
     if not user:
+        g._cached_permissions = []
         return []
+
     user_roles = read_roles_for_user(user.id)
-    user_permissions = Role.get_effective_permissions(user_roles)
-    return list(user_permissions)
+    user_permissions = list(Role.get_effective_permissions(user_roles))
+    g._cached_permissions = user_permissions
+    return user_permissions
 
 def login_required(f):
     @wraps(f)

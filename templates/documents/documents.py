@@ -1,0 +1,646 @@
+import os
+import uuid
+from datetime import datetime
+from flask import (Blueprint, render_template, request, redirect, url_for,
+                   flash, jsonify, send_file, session, current_app)
+from werkzeug.utils import secure_filename
+from sqlalchemy import desc, or_, and_, func
+from templates.base.database_helper import db
+from templates.base.requirements import (login_required, permissions_required,
+                                         get_current_user)
+from templates.roles.permissions import Permissions
+from models import (Document, DocumentCategory, DocumentVersion, DocumentApprovalRoute,
+                    DocumentApprovalStep, DocumentComment, DocumentLog,
+                    Organization, User,
+                    DOC_STATUSES, DOC_PRIORITIES, DOC_ACTIONS)
+
+bluprint_documents = Blueprint('documents', __name__, url_prefix='/documents')
+
+UPLOAD_FOLDER = 'static/uploads/documents'
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+ALLOWED_EXTENSIONS = {
+    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+    'txt', 'rtf', 'odt', 'ods', 'odp',
+    'jpg', 'jpeg', 'png', 'gif', 'bmp',
+    'zip', 'rar', '7z', 'tar', 'gz',
+    'dwg', 'dxf', 'vsd', 'vsdx'
+}
+MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 МБ
+
+
+# ========== ВСПОМОГАТЕЛЬНЫЕ ==========
+
+def allowed_file(filename):
+    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def save_file(file, doc_id):
+    """Сохраняет файл на диск. Возвращает (filepath, filename, size, mime)."""
+    if not file or not file.filename:
+        return None
+    if not allowed_file(file.filename):
+        raise ValueError(f'Недопустимый тип файла: {file.filename}')
+
+    file.seek(0, 2)
+    size = file.tell()
+    file.seek(0)
+
+    if size > MAX_FILE_SIZE:
+        raise ValueError(f'Файл слишком большой (макс. {MAX_FILE_SIZE // (1024*1024)} МБ)')
+
+    original = secure_filename(file.filename)
+    ext = original.rsplit('.', 1)[1].lower() if '.' in original else 'bin'
+    unique = f"{doc_id}_{uuid.uuid4().hex[:12]}.{ext}"
+    filepath = os.path.join(UPLOAD_FOLDER, unique)
+    file.save(filepath)
+
+    return {
+        'filepath': f"uploads/documents/{unique}",
+        'filename': original,
+        'filesize': size,
+        'mime_type': file.mimetype,
+    }
+
+
+def log_action(document_id, action, details=None):
+    """Логирует действие с документом."""
+    user = get_current_user()
+    entry = DocumentLog(
+        document_id=document_id,
+        user_id=user.id if user else None,
+        action=action,
+        details=details,
+    )
+    db.session.add(entry)
+
+
+def can_view_document(doc, user):
+    """Проверка прав просмотра."""
+    if not user:
+        return False
+    # Суперадмин и админ — видят всё
+    if session.get('role') in ('admin', 'superadmin'):
+        return True
+    # Автор
+    if doc.author_id == user.id:
+        return True
+    # Ответственный
+    if doc.responsible_id and doc.responsible_id == user.id:
+        return True
+    # Согласующий в маршруте
+    for route in doc.approval_routes:
+        for step in route.steps:
+            if step.approver_id == user.id:
+                return True
+    # Своя организация
+    if doc.organization_id and user.organization_id == doc.organization_id:
+        return True
+    return False
+
+
+def can_edit_document(doc, user):
+    """Проверка прав редактирования."""
+    if not user:
+        return False
+    if session.get('role') in ('admin', 'superadmin'):
+        return True
+    if doc.author_id == user.id or (doc.responsible_id and doc.responsible_id == user.id):
+        # Редактировать можно только в статусе черновика или после отклонения
+        if doc.status in ('draft', 'rejected'):
+            return True
+    return False
+
+
+# ========== МАРШРУТЫ ==========
+
+@bluprint_documents.route('/')
+@login_required
+def index():
+    """Список документов с фильтрами."""
+    user = get_current_user()
+    role = session.get('role')
+
+    status = request.args.get('status', '')
+    category_id = request.args.get('category_id', type=int)
+    org_id = request.args.get('org_id', type=int)
+    search = request.args.get('q', '').strip()
+    my_only = request.args.get('my') == '1'
+    for_approval = request.args.get('for_approval') == '1'
+
+    query = Document.query
+
+    # Фильтр по видимости
+    if role not in ('admin', 'superadmin'):
+        # Документы автора, ответственного, своей организации или где я согласующий
+        subq = db.session.query(DocumentApprovalStep.route_id).join(
+            DocumentApprovalRoute,
+            DocumentApprovalStep.route_id == DocumentApprovalRoute.id
+        ).filter(DocumentApprovalStep.approver_id == user.id)
+
+        subq_docs = db.session.query(DocumentApprovalRoute.document_id).filter(
+            DocumentApprovalRoute.id.in_(subq)
+        )
+
+        query = query.filter(or_(
+            Document.author_id == user.id,
+            Document.responsible_id == user.id,
+            Document.organization_id == user.organization_id,
+            Document.id.in_(subq_docs),
+        ))
+
+    # Фильтры
+    if status:
+        query = query.filter(Document.status == status)
+    if category_id:
+        query = query.filter(Document.category_id == category_id)
+    if org_id:
+        query = query.filter(Document.organization_id == org_id)
+    if search:
+        search_pattern = f'%{search}%'
+        query = query.filter(or_(
+            Document.title.ilike(search_pattern),
+            Document.document_number.ilike(search_pattern),
+            Document.description.ilike(search_pattern),
+            Document.tags.ilike(search_pattern),
+        ))
+    if my_only:
+        query = query.filter(or_(
+            Document.author_id == user.id,
+            Document.responsible_id == user.id,
+        ))
+    if for_approval:
+        # Только те, где я должен согласовать и решение ещё не принято
+        subq = db.session.query(DocumentApprovalStep.route_id).filter(
+            DocumentApprovalStep.approver_id == user.id,
+            DocumentApprovalStep.status == 'pending',
+        )
+        subq_docs = db.session.query(DocumentApprovalRoute.document_id).filter(
+            DocumentApprovalRoute.id.in_(subq),
+            DocumentApprovalRoute.status == 'active',
+        )
+        query = query.filter(Document.id.in_(subq_docs), Document.status == 'on_approval')
+
+    documents = query.order_by(desc(Document.updated_at)).all()
+
+    categories = DocumentCategory.query.order_by(DocumentCategory.name).all()
+    organizations = Organization.query.order_by(Organization.name).all()
+
+    # Счётчики
+    counters = {
+        'total': Document.query.count(),
+        'on_approval': Document.query.filter_by(status='on_approval').count(),
+        'approved': Document.query.filter_by(status='approved').count(),
+        'my_drafts': Document.query.filter_by(author_id=user.id, status='draft').count(),
+    }
+
+    # Счётчик «ждут моего согласования»
+    my_pending = db.session.query(DocumentApprovalStep).join(
+        DocumentApprovalRoute,
+        DocumentApprovalStep.route_id == DocumentApprovalRoute.id
+    ).filter(
+        DocumentApprovalStep.approver_id == user.id,
+        DocumentApprovalStep.status == 'pending',
+        DocumentApprovalRoute.status == 'active',
+    ).count()
+    counters['for_me'] = my_pending
+
+    return render_template('documents/index.html',
+                           documents=documents,
+                           categories=categories,
+                           organizations=organizations,
+                           statuses=DOC_STATUSES,
+                           priorities=DOC_PRIORITIES,
+                           counters=counters,
+                           status_filter=status,
+                           category_id=category_id,
+                           org_id=org_id,
+                           search=search,
+                           my_only=my_only,
+                           for_approval=for_approval)
+
+
+@bluprint_documents.route('/create', methods=['GET', 'POST'])
+@login_required
+def create():
+    """Создание документа (с загрузкой первой версии)."""
+    user = get_current_user()
+
+    if request.method == 'POST':
+        title = request.form.get('title', '').strip()
+        if not title:
+            flash('Название обязательно', 'error')
+            return redirect(url_for('documents.create'))
+
+        if 'file' not in request.files or not request.files['file'].filename:
+            flash('Прикрепите файл документа', 'error')
+            return redirect(url_for('documents.create'))
+
+        try:
+            # Создаём документ
+            category_id = request.form.get('category_id')
+            org_id = request.form.get('organization_id')
+            responsible_id = request.form.get('responsible_id')
+
+            doc = Document(
+                title=title,
+                description=request.form.get('description', '').strip(),
+                category_id=int(category_id) if category_id and category_id.isdigit() else None,
+                organization_id=int(org_id) if org_id and org_id.isdigit() else None,
+                responsible_id=int(responsible_id) if responsible_id and responsible_id.isdigit() else None,
+                author_id=user.id,
+                status='draft',
+                document_number=request.form.get('document_number', '').strip(),
+                tags=request.form.get('tags', '').strip(),
+                priority=request.form.get('priority', 'normal'),
+            )
+            doc_date = request.form.get('document_date')
+            if doc_date:
+                doc.document_date = datetime.strptime(doc_date, '%Y-%m-%d').date()
+            valid_until = request.form.get('valid_until')
+            if valid_until:
+                doc.valid_until = datetime.strptime(valid_until, '%Y-%m-%d').date()
+
+            db.session.add(doc)
+            db.session.flush()  # получаем doc.id
+
+            # Сохраняем файл
+            info = save_file(request.files['file'], doc.id)
+            version = DocumentVersion(
+                document_id=doc.id,
+                version_number=1,
+                filename=info['filename'],
+                filepath=info['filepath'],
+                filesize=info['filesize'],
+                mime_type=info['mime_type'],
+                comment=request.form.get('version_comment', '').strip() or 'Первоначальная версия',
+                uploaded_by=user.id,
+            )
+            db.session.add(version)
+            db.session.flush()
+
+            doc.current_version_id = version.id
+
+            log_action(doc.id, 'created', f'Создан документ: {title}')
+
+            # Если выбрана опция «сразу на согласование» — создаём маршрут
+            if request.form.get('send_to_approval') == 'on':
+                approvers = request.form.getlist('approver_id')
+                approvers = [int(a) for a in approvers if a and a.isdigit()]
+                if approvers:
+                    route = DocumentApprovalRoute(
+                        document_id=doc.id,
+                        name='Основной маршрут',
+                        created_by=user.id,
+                    )
+                    db.session.add(route)
+                    db.session.flush()
+                    for idx, ap_id in enumerate(approvers):
+                        step = DocumentApprovalStep(
+                            route_id=route.id,
+                            order_index=idx,
+                            approver_id=ap_id,
+                            status='pending',
+                        )
+                        db.session.add(step)
+                    doc.status = 'on_approval'
+                    log_action(doc.id, 'sent_to_approval',
+                               f'Согласующие: {len(approvers)} чел.')
+
+            db.session.commit()
+            flash('Документ создан', 'success')
+            return redirect(url_for('documents.view', doc_id=doc.id))
+
+        except Exception as e:
+            db.session.rollback()
+            flash(f'Ошибка при создании: {str(e)}', 'error')
+            return redirect(url_for('documents.create'))
+
+    categories = DocumentCategory.query.order_by(DocumentCategory.name).all()
+    organizations = Organization.query.order_by(Organization.name).all()
+    users = User.query.filter_by(is_active=True).order_by(User.username).all()
+    return render_template('documents/create.html',
+                           categories=categories,
+                           organizations=organizations,
+                           users=users,
+                           priorities=DOC_PRIORITIES)
+
+
+@bluprint_documents.route('/view/<int:doc_id>')
+@login_required
+def view(doc_id):
+    """Карточка документа."""
+    doc = Document.query.get_or_404(doc_id)
+    user = get_current_user()
+
+    users = User.query.filter_by(is_active=True).order_by(User.username).all()
+    
+    if not can_view_document(doc, user):
+        flash('Нет доступа к этому документу', 'error')
+        return redirect(url_for('documents.index'))
+
+    versions = doc.versions.order_by(desc(DocumentVersion.version_number)).all()
+    comments = doc.comments.filter_by(parent_id=None).order_by(desc(DocumentComment.created_at)).all()
+    logs = DocumentLog.query.filter_by(document_id=doc.id)\
+        .order_by(desc(DocumentLog.created_at)).limit(50).all()
+
+    # Активный маршрут
+    active_route = doc.approval_routes.filter_by(status='active').first()
+    route_steps = []
+    if active_route:
+        route_steps = active_route.steps.order_by(DocumentApprovalStep.order_index).all()
+
+    # Могу ли я согласовать на текущем шаге
+    can_approve = False
+    if active_route and doc.status == 'on_approval':
+        current_step = next((s for s in route_steps if s.status == 'pending'), None)
+        if current_step and current_step.approver_id == user.id:
+            can_approve = True
+
+    can_edit = can_edit_document(doc, user)
+
+    return render_template('documents/view.html',
+                           doc=doc,
+                           versions=versions,
+                           comments=comments,
+                           logs=logs,
+                           route=active_route,
+                           route_steps=route_steps,
+                           can_approve=can_approve,
+                           can_edit=can_edit,
+                           statuses=DOC_STATUSES,
+                           priorities=DOC_PRIORITIES,
+                           users=users,
+                           actions=DOC_ACTIONS)
+
+
+@bluprint_documents.route('/view/<int:doc_id>/download/<int:version_id>')
+@login_required
+def download(doc_id, version_id):
+    """Скачивание версии документа."""
+    doc = Document.query.get_or_404(doc_id)
+    user = get_current_user()
+    if not can_view_document(doc, user):
+        flash('Нет доступа', 'error')
+        return redirect(url_for('documents.index'))
+
+    version = DocumentVersion.query.get_or_404(version_id)
+    if version.document_id != doc.id:
+        flash('Версия не принадлежит документу', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    full_path = os.path.join('static', version.file_path)
+    if not os.path.exists(full_path):
+        flash('Файл не найден на диске', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    return send_file(full_path, as_attachment=True, download_name=version.filename)
+
+
+@bluprint_documents.route('/view/<int:doc_id>/upload', methods=['POST'])
+@login_required
+def upload_version(doc_id):
+    """Загрузка новой версии."""
+    doc = Document.query.get_or_404(doc_id)
+    user = get_current_user()
+    if not can_edit_document(doc, user):
+        flash('Нет прав загружать версии', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    if 'file' not in request.files or not request.files['file'].filename:
+        flash('Выберите файл', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    try:
+        last_version = doc.versions.order_by(desc(DocumentVersion.version_number)).first()
+        next_num = (last_version.version_number + 1) if last_version else 1
+
+        info = save_file(request.files['file'], doc.id)
+        version = DocumentVersion(
+            document_id=doc.id,
+            version_number=next_num,
+            filename=info['filename'],
+            filepath=info['filepath'],
+            filesize=info['filesize'],
+            mime_type=info['mime_type'],
+            comment=request.form.get('version_comment', '').strip(),
+            uploaded_by=user.id,
+        )
+        db.session.add(version)
+        db.session.flush()
+
+        doc.current_version_id = version.id
+        log_action(doc.id, 'uploaded_version',
+                   f'Версия {next_num}: {info["filename"]}')
+
+        db.session.commit()
+        flash(f'Версия {next_num} загружена', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Ошибка: {str(e)}', 'error')
+
+    return redirect(url_for('documents.view', doc_id=doc_id))
+
+
+@bluprint_documents.route('/view/<int:doc_id>/comment', methods=['POST'])
+@login_required
+def add_comment(doc_id):
+    """Добавление комментария."""
+    doc = Document.query.get_or_404(doc_id)
+    user = get_current_user()
+    if not can_view_document(doc, user):
+        flash('Нет доступа', 'error')
+        return redirect(url_for('documents.index'))
+
+    text = request.form.get('text', '').strip()
+    if not text:
+        flash('Комментарий пуст', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    parent_id = request.form.get('parent_id')
+    parent_id = int(parent_id) if parent_id and parent_id.isdigit() else None
+
+    comment = DocumentComment(
+        document_id=doc.id,
+        user_id=user.id,
+        text=text,
+        parent_id=parent_id,
+    )
+    db.session.add(comment)
+    log_action(doc.id, 'commented', text[:100])
+    db.session.commit()
+
+    return redirect(url_for('documents.view', doc_id=doc_id))
+
+
+# ========== СОГЛАСОВАНИЕ ==========
+
+@bluprint_documents.route('/view/<int:doc_id>/approval/create', methods=['POST'])
+@login_required
+def create_approval_route(doc_id):
+    """Отправка документа на согласование."""
+    doc = Document.query.get_or_404(doc_id)
+    user = get_current_user()
+
+    if not can_edit_document(doc, user):
+        flash('Нет прав', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    if doc.status == 'on_approval':
+        flash('Документ уже на согласовании', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    approvers = request.form.getlist('approver_id')
+    approvers = [int(a) for a in approvers if a and a.isdigit()]
+
+    if not approvers:
+        flash('Выберите хотя бы одного согласующего', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    # Отменяем старые активные маршруты, если есть
+    old = DocumentApprovalRoute.query.filter_by(document_id=doc.id, status='active').all()
+    for r in old:
+        r.status = 'cancelled'
+
+    route = DocumentApprovalRoute(
+        document_id=doc.id,
+        name=request.form.get('route_name', 'Основной маршрут'),
+        created_by=user.id,
+        status='active',
+    )
+    db.session.add(route)
+    db.session.flush()
+
+    for idx, ap_id in enumerate(approvers):
+        db.session.add(DocumentApprovalStep(
+            route_id=route.id,
+            order_index=idx,
+            approver_id=ap_id,
+            status='pending',
+        ))
+
+    doc.status = 'on_approval'
+    log_action(doc.id, 'route_created',
+               f'Маршрут создан. Согласующих: {len(approvers)}')
+    log_action(doc.id, 'sent_to_approval')
+
+    db.session.commit()
+    flash(f'Документ отправлен на согласование ({len(approvers)} шагов)', 'success')
+    return redirect(url_for('documents.view', doc_id=doc_id))
+
+
+@bluprint_documents.route('/view/<int:doc_id>/step/<int:step_id>/decide', methods=['POST'])
+@login_required
+def decide_step(doc_id, step_id):
+    """Решение по шагу согласования (одобрить/отклонить)."""
+    doc = Document.query.get_or_404(doc_id)
+    step = DocumentApprovalStep.query.get_or_404(step_id)
+    user = get_current_user()
+
+    if step.route.document_id != doc.id:
+        flash('Шаг не относится к этому документу', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    if step.approver_id != user.id:
+        flash('Вы не являетесь согласующим этого шага', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    if step.status != 'pending':
+        flash('Решение уже принято', 'warning')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    decision = request.form.get('decision')
+    comment = request.form.get('comment', '').strip()
+
+    if decision not in ('approved', 'rejected'):
+        flash('Неверное решение', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    step.decision = decision
+    step.comment = comment
+    step.status = decision
+    step.decided_at = datetime.utcnow()
+
+    if decision == 'rejected':
+        # Отклонён — документ переходит в статус rejected, маршрут отменяется
+        doc.status = 'rejected'
+        step.route.status = 'cancelled'
+        # Остальные pending шаги пропускаем
+        DocumentApprovalStep.query.filter_by(route_id=step.route_id, status='pending')\
+            .update({'status': 'skipped'})
+        log_action(doc.id, 'rejected', f'{user.username}: {comment[:200]}')
+    else:
+        log_action(doc.id, 'approved', f'Шаг {step.order_index + 1}: {user.username}')
+        # Проверяем, все ли шаги пройдены
+        remaining = DocumentApprovalStep.query.filter_by(
+            route_id=step.route_id, status='pending'
+        ).count()
+        if remaining == 0:
+            doc.status = 'approved'
+            step.route.status = 'completed'
+            step.route.completed_at = datetime.utcnow()
+            log_action(doc.id, 'approved', 'Документ полностью согласован')
+
+    db.session.commit()
+    return redirect(url_for('documents.view', doc_id=doc_id))
+
+
+@bluprint_documents.route('/view/<int:doc_id>/archive', methods=['POST'])
+@login_required
+def archive(doc_id):
+    """Отправка документа в архив."""
+    doc = Document.query.get_or_404(doc_id)
+    user = get_current_user()
+    if not can_edit_document(doc, user):
+        flash('Нет прав', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    doc.status = 'archived'
+    log_action(doc.id, 'archived')
+    db.session.commit()
+    flash('Документ перемещён в архив', 'success')
+    return redirect(url_for('documents.view', doc_id=doc_id))
+
+
+@bluprint_documents.route('/view/<int:doc_id>/delete', methods=['POST'])
+@login_required
+def delete(doc_id):
+    """Удаление документа."""
+    doc = Document.query.get_or_404(doc_id)
+    user = get_current_user()
+
+    if session.get('role') not in ('admin', 'superadmin') and doc.author_id != user.id:
+        flash('Нет прав на удаление', 'error')
+        return redirect(url_for('documents.view', doc_id=doc_id))
+
+    # Удаляем файлы с диска
+    for v in doc.versions:
+        try:
+            full_path = os.path.join('static', v.file_path)
+            if os.path.exists(full_path):
+                os.remove(full_path)
+        except Exception:
+            pass
+
+    db.session.delete(doc)
+    db.session.commit()
+    flash('Документ удалён', 'success')
+    return redirect(url_for('documents.index'))
+
+
+# ========== МОИ ЗАДАЧИ ==========
+
+@bluprint_documents.route('/my-approvals')
+@login_required
+def my_approvals():
+    """Документы, ожидающие моего согласования."""
+    user = get_current_user()
+
+    steps = DocumentApprovalStep.query.filter_by(
+        approver_id=user.id, status='pending'
+    ).join(DocumentApprovalRoute).filter(
+        DocumentApprovalRoute.status == 'active'
+    ).order_by(DocumentApprovalStep.created_at).all()
+
+    return render_template('documents/my_approvals.html', steps=steps,
+                           statuses=DOC_STATUSES)

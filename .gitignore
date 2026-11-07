@@ -19,3 +19,9 @@ wheels/
 .installed.cfg
 *.egg
 MANIFEST
+docker-compose.yml
+dockerfile
+*.db
+*.7z
+*.json
+*.yaml

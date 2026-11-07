@@ -1,0 +1,317 @@
+{% extends "base/base.html" %}
+
+{% block title %}Учёт рабочего времени{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+
+    <!-- ========== ЗАГОЛОВОК И КНОПКИ ========== -->
+    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+        <div>
+            <h1><i class="bi bi-clock-history me-2"></i>Учёт рабочего времени</h1>
+            <p class="text-muted mb-0">
+                {% if target_date == today %}
+                    Сегодня, {{ target_date.strftime('%d.%m.%Y') }}
+                {% else %}
+                    {{ target_date.strftime('%d.%m.%Y') }}
+                {% endif %}
+            </p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <!-- Выбор даты -->
+            <form method="GET" class="d-flex gap-2">
+                <input type="date" name="date" class="form-control"
+                       value="{{ target_date.strftime('%Y-%m-%d') }}">
+                <button type="submit" class="btn btn-outline-primary">
+                    <i class="bi bi-search"></i>
+                </button>
+            </form>
+
+            <!-- Киоск отметки -->
+            <a href="{{ url_for('time_tracking.kiosk') }}" class="btn btn-primary" target="_blank">
+                <i class="bi bi-tablet"></i> Киоск отметки
+            </a>
+
+            <!-- Все записи -->
+            <a href="{{ url_for('time_tracking.records') }}" class="btn btn-outline-secondary">
+                <i class="bi bi-list-ul"></i> Все записи
+            </a>
+
+            <!-- Отсутствия -->
+            <a href="{{ url_for('time_tracking.absences_list') }}" class="btn btn-outline-warning">
+                <i class="bi bi-calendar-x"></i> Отсутствия
+            </a>
+
+            <!-- Экспорт табеля (Excel + PDF) -->
+            <div class="dropdown">
+                <button class="btn btn-success dropdown-toggle" data-bs-toggle="dropdown">
+                    <i class="bi bi-file-earmark-arrow-down"></i> Экспорт табеля
+                </button>
+                <div class="dropdown-menu p-3" style="min-width: 340px;">
+                    <form method="GET" action="{{ url_for('time_tracking.export_monthly') }}">
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label small mb-1">Год</label>
+                                <input type="number" name="year" class="form-control form-control-sm"
+                                       value="{{ today.year }}" min="2020" max="2100">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-1">Месяц</label>
+                                <select name="month" class="form-select form-select-sm">
+                                    {% for m in range(1, 13) %}
+                                    <option value="{{ m }}" {% if m == today.month %}selected{% endif %}>
+                                        {{ '%02d'|format(m) }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small mb-1">Площадка</label>
+                            <select name="site" class="form-select form-select-sm">
+                                <option value="">Все площадки</option>
+                                {% for site in grouped.keys() %}
+                                <option value="{{ site }}">{{ site }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small mb-1">Формат ячеек</label>
+                            <select name="format" class="form-select form-select-sm">
+                                <option value="hours">Часы (8.5)</option>
+                                <option value="time">Время (08:30–17:00)</option>
+                            </select>
+                        </div>
+                        <div class="d-grid gap-1">
+                            <button type="submit" class="btn btn-success btn-sm">
+                                <i class="bi bi-file-earmark-excel"></i> Скачать Excel
+                            </button>
+                            <button type="submit" class="btn btn-danger btn-sm"
+                                    formaction="{{ url_for('time_tracking.export_monthly_pdf') }}">
+                                <i class="bi bi-file-earmark-pdf"></i> Скачать PDF
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========== МЕТРИКИ ========== -->
+    <div class="row mb-4">
+        <div class="col-md-3 mb-3">
+            <div class="card text-center shadow-sm h-100 border-left-primary">
+                <div class="card-body">
+                    <h2 class="text-primary mb-0">{{ total }}</h2>
+                    <small class="text-muted">Отметились</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="card text-center shadow-sm h-100 border-left-success">
+                <div class="card-body">
+                    <h2 class="text-success mb-0">{{ at_work }}</h2>
+                    <small class="text-muted">Сейчас на работе</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="card text-center shadow-sm h-100 border-left-secondary">
+                <div class="card-body">
+                    <h2 class="text-secondary mb-0">{{ gone }}</h2>
+                    <small class="text-muted">Ушли домой</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 mb-3">
+            <div class="card text-center shadow-sm h-100 border-left-danger">
+                <div class="card-body">
+                    <h2 class="text-danger mb-0">{{ absent }}</h2>
+                    <small class="text-muted">Не отметились</small>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========== ЗАПИСИ ПО ПЛОЩАДКАМ ========== -->
+    {% if grouped %}
+        {% for site, recs in grouped.items() %}
+        <div class="card shadow-sm mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <h5 class="mb-0">
+                    <i class="bi bi-geo-alt me-2 text-primary"></i>{{ site }}
+                    <span class="badge bg-secondary ms-2">{{ recs|length }}</span>
+                </h5>
+                <div class="d-flex gap-2">
+                    <a href="{{ url_for('time_tracking.site_view', site_name=site) }}?date={{ target_date.strftime('%Y-%m-%d') }}"
+                       class="btn btn-sm btn-outline-primary">
+                        <i class="bi bi-box-arrow-up-right"></i> Открыть площадку
+                    </a>
+                    <a href="{{ url_for('time_tracking.export_monthly') }}?year={{ today.year }}&month={{ today.month }}&site={{ site }}"
+                       class="btn btn-sm btn-outline-success">
+                        <i class="bi bi-file-earmark-excel"></i> Табель площадки
+                    </a>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th width="60">Фото прихода</th>
+                                <th>Сотрудник</th>
+                                <th>Приход</th>
+                                <th width="60">Фото ухода</th>
+                                <th>Уход</th>
+                                <th>Отработано</th>
+                                <th>Статус</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for r in recs %}
+                            <tr>
+                                <td>
+                                    {% if r.check_in_photo %}
+                                    <img src="{{ url_for('static', filename=r.check_in_photo) }}"
+                                         class="rounded" style="width: 50px; height: 50px; object-fit: cover; cursor: pointer;"
+                                         onclick="showPhoto('{{ url_for('static', filename=r.check_in_photo) }}', 'Фото прихода — {{ r.employee.full_name }}')"
+                                         alt="Фото прихода">
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <strong>{{ r.employee.full_name }}</strong>
+                                    {% if r.employee.position %}
+                                    <br><small class="text-muted">{{ r.employee.position }}</small>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if r.check_in_at %}
+                                        <span class="badge bg-success">
+                                            {{ r.check_in_at.strftime('%H:%M:%S') }}
+                                        </span>
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if r.check_out_photo %}
+                                    <img src="{{ url_for('static', filename=r.check_out_photo) }}"
+                                         class="rounded" style="width: 50px; height: 50px; object-fit: cover; cursor: pointer;"
+                                         onclick="showPhoto('{{ url_for('static', filename=r.check_out_photo) }}', 'Фото ухода — {{ r.employee.full_name }}')"
+                                         alt="Фото ухода">
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if r.check_out_at %}
+                                        <span class="badge bg-secondary">
+                                            {{ r.check_out_at.strftime('%H:%M:%S') }}
+                                        </span>
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if r.check_in_at and r.check_out_at %}
+                                        {% set delta = r.check_out_at - r.check_in_at %}
+                                        {% set hours = delta.seconds // 3600 %}
+                                        {% set minutes = (delta.seconds % 3600) // 60 %}
+                                        {% set total_hours = delta.total_seconds() / 3600 %}
+                                        <strong class="{% if total_hours < 6 %}text-warning{% endif %}">
+                                            {{ hours }}ч {{ minutes }}м
+                                        </strong>
+                                    {% elif r.check_in_at %}
+                                        <small class="text-muted">в процессе</small>
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if r.status == 'at_work' %}
+                                        <span class="badge bg-success">На работе</span>
+                                    {% elif r.status == 'gone' %}
+                                        <span class="badge bg-secondary">Ушёл</span>
+                                    {% else %}
+                                        <span class="badge bg-warning">{{ r.status }}</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    {% else %}
+    <div class="alert alert-info text-center py-4">
+        <i class="bi bi-info-circle display-4 d-block mb-2"></i>
+        <h5>За {{ target_date.strftime('%d.%m.%Y') }} нет отметок</h5>
+        <p class="mb-3">Сотрудники ещё не отмечались. Проверьте, что киоск запущен и доступен.</p>
+        <a href="{{ url_for('time_tracking.kiosk') }}" class="btn btn-primary">
+            <i class="bi bi-tablet"></i> Открыть киоск
+        </a>
+    </div>
+    {% endif %}
+
+    <!-- ========== ЛЕГЕНДА ========== -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-body">
+            <h6 class="text-muted mb-2"><i class="bi bi-info-circle me-1"></i>Обозначения в табеле</h6>
+            <div class="d-flex flex-wrap gap-3 small">
+                <span><span class="badge bg-success">8.5</span> часы работы</span>
+                <span><span class="badge bg-warning text-dark">О</span> отпуск</span>
+                <span><span class="badge bg-warning text-dark">Б</span> больничный</span>
+                <span><span class="badge bg-danger">Н</span> неявка</span>
+                <span><span class="badge bg-primary">К</span> командировка</span>
+                <span><span class="badge bg-secondary">В</span> доп. выходной</span>
+                <span><span class="badge bg-light text-dark border">?</span> незавершённая отметка</span>
+                <span><span class="badge" style="background:#F8CBAD; color:#a03000;">&lt; 6ч</span> мало часов</span>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<!-- ========== МОДАЛЬНОЕ ОКНО ФОТО ========== -->
+<div class="modal fade" id="photoModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="photoTitle">Фото</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body text-center">
+                <img id="photoImg" src="" class="img-fluid rounded" style="max-height: 75vh;" alt="Фото">
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    .border-left-primary { border-left: 4px solid #4e73df !important; }
+    .border-left-success { border-left: 4px solid #1cc88a !important; }
+    .border-left-secondary { border-left: 4px solid #858796 !important; }
+    .border-left-danger { border-left: 4px solid #e74a3b !important; }
+
+    .table tbody tr:hover {
+        background-color: rgba(0,0,0,0.03);
+    }
+
+    [data-theme="dark"] .table tbody tr:hover {
+        background-color: rgba(255,255,255,0.05);
+    }
+</style>
+
+<script>
+function showPhoto(src, title) {
+    document.getElementById('photoImg').src = src;
+    document.getElementById('photoTitle').textContent = title;
+    const modal = new bootstrap.Modal(document.getElementById('photoModal'));
+    modal.show();
+}
+</script>
+{% endblock %}

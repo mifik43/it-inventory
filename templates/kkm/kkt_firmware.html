@@ -1,0 +1,200 @@
+{% extends "kkm/base.html" %}
+
+{% block content %}
+<div x-data="kktFirmwareApp()" x-init="init()" class="min-h-screen bg-gray-950 text-gray-100 p-4 md:p-6">
+    <div class="max-w-[98rem] mx-auto space-y-6">
+
+        <div class="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-gray-900 border border-gray-800 p-6 rounded-2xl shadow-xl">
+            <div class="flex items-center gap-4">
+                <a href="{{ url_for('kkm.index') }}" class="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition border border-gray-700 text-xs font-semibold flex items-center gap-1.5">
+                    <span>←</span> В Дашборд
+                </a>
+                <div>
+                    <h1 class="text-xl md:text-2xl font-black text-white flex items-center gap-3">
+                        <span>🔍</span> Кассовый Паспорт и Реестр ККТ
+                    </h1>
+                    <p class="text-xs text-gray-400 mt-1">Инвентаризация парка касс, прошивок и гарантий АТОЛ</p>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+                <button @click="exportForAtol()" class="px-3.5 py-2 bg-amber-950/80 hover:bg-amber-900 text-amber-300 border border-amber-600/50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition">
+                    <span>📄</span> Для гарантии АТОЛ
+                </button>
+                <button @click="copySerialsToClipboard()" class="px-3 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
+                    <span>📋</span> <span x-text="copied ? 'Скопировано!' : 'Скопировать ЗН'"></span>
+                </button>
+                <button @click="exportToCSV()" class="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 rounded-xl text-xs font-semibold flex items-center gap-2 transition">
+                    <span>📥</span> CSV
+                </button>
+                <button @click="fetchData(true)" :disabled="loading" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition disabled:opacity-50">
+                    <span :class="{'animate-spin': loading}">🔄</span>
+                    <span x-text="loading ? 'Опрос касс...' : 'Опросить все кассы'"></span>
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl">
+                <div class="text-xs text-gray-400 font-semibold uppercase">Всего касс</div>
+                <div class="text-2xl font-black text-white mt-1" x-text="items.length"></div>
+            </div>
+            <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl">
+                <div class="text-xs text-gray-400 font-semibold uppercase">Версий прошивок</div>
+                <div class="text-2xl font-black text-indigo-400 mt-1" x-text="uniqueFirmwaresCount"></div>
+            </div>
+            <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl">
+                <div class="text-xs text-gray-400 font-semibold uppercase">ФФД 1.2</div>
+                <div class="text-2xl font-black text-emerald-400 mt-1" x-text="ffd12Count"></div>
+            </div>
+            <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl">
+                <div class="text-xs text-gray-400 font-semibold uppercase">Подписка истекает в 2026</div>
+                <div class="text-2xl font-black text-amber-400 mt-1" x-text="expiringSoonCount"></div>
+            </div>
+        </div>
+
+        <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl flex flex-col md:flex-row items-center justify-between gap-4">
+            <input type="text" x-model="searchQuery" placeholder="Поиск по городу, ИП, адресу, заводскому номеру..."
+                   class="w-full md:w-96 bg-gray-950 border border-gray-700 text-gray-200 text-xs rounded-lg px-3.5 py-2.5 focus:outline-none focus:border-indigo-500">
+            <div class="flex items-center gap-2">
+                <span class="text-xs text-gray-500 font-semibold uppercase">Прошивка:</span>
+                <button @click="selectedFirmware = ''" class="px-2.5 py-1 rounded-lg text-xs font-semibold border"
+                        :class="selectedFirmware === '' ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-gray-800 text-gray-400 border-gray-700'">Все</button>
+                <template x-for="fw in uniqueFirmwares" :key="fw">
+                    <button @click="selectedFirmware = fw" class="px-2.5 py-1 rounded-lg text-xs font-semibold border"
+                            :class="selectedFirmware === fw ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-gray-800 text-gray-400 border-gray-700'"
+                            x-text="fw"></button>
+                </template>
+            </div>
+        </div>
+
+        <div class="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden shadow-2xl">
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs text-gray-300">
+                    <thead class="bg-gray-950 text-gray-400 font-bold uppercase border-b border-gray-800 text-[11px]">
+                        <tr>
+                            <th class="px-3.5 py-3.5 w-12 text-center">#</th>
+                            <th class="px-4 py-3.5">Юрлицо / Торговая точка</th>
+                            <th class="px-4 py-3.5">Адрес</th>
+                            <th class="px-4 py-3.5">Модель</th>
+                            <th class="px-4 py-3.5">Заводской №</th>
+                            <th class="px-4 py-3.5">Прошивка</th>
+                            <th class="px-4 py-3.5">№ ФН</th>
+                            <th class="px-4 py-3.5">Подписка</th>
+                            <th class="px-4 py-3.5 text-right">Статус</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-800/60 font-mono text-xs">
+                        <template x-if="filteredItems.length === 0">
+                            <tr><td colspan="9" class="text-center py-12 text-gray-500">Данные не найдены</td></tr>
+                        </template>
+                        <template x-for="(row, idx) in filteredItems" :key="row.obj_id + '_' + row.num_device">
+                            <tr class="hover:bg-gray-800/40 transition">
+                                <td class="px-3.5 py-3 text-gray-600 font-bold text-center" x-text="idx + 1"></td>
+                                <td class="px-4 py-3">
+                                    <div class="font-bold text-white text-xs" x-text="row.legal_entity"></div>
+                                    <div class="text-indigo-400 font-semibold text-[11px] mt-0.5" x-text="row.city + ' • ' + row.name"></div>
+                                </td>
+                                <td class="px-4 py-3 text-gray-300 text-[11px]" x-text="row.address"></td>
+                                <td class="px-4 py-3 font-sans">
+                                    <span class="font-bold text-gray-200" x-text="row.model"></span>
+                                    <span class="ml-1 text-[10px] px-1.5 py-0.5 bg-gray-800 rounded text-gray-400" x-text="'#' + row.num_device"></span>
+                                </td>
+                                <td class="px-4 py-3 font-bold text-amber-400" x-text="row.kkt_number"></td>
+                                <td class="px-4 py-3">
+                                    <span class="px-2 py-0.5 rounded text-xs font-bold border bg-indigo-950/80 text-indigo-300 border-indigo-700" x-text="row.firmware"></span>
+                                </td>
+                                <td class="px-4 py-3 text-gray-400 text-[11px]" x-text="row.fn_number"></td>
+                                <td class="px-4 py-3 font-sans">
+                                    <span class="text-gray-300 text-[11px]" x-text="row.atol_subscription"></span>
+                                </td>
+                                <td class="px-4 py-3 text-right">
+                                    <template x-if="row.status === 0">
+                                        <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800">В работе</span>
+                                    </template>
+                                    <template x-if="row.status !== 0">
+                                        <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-red-950 text-red-400 border border-red-800">Сбой</span>
+                                    </template>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function kktFirmwareApp() {
+    return {
+        items: [], loading: false, copied: false,
+        searchQuery: '', selectedFirmware: '',
+
+        async init() { await this.fetchData(false); },
+
+        async fetchData(forceRefresh = false) {
+            this.loading = true;
+            try {
+                const res = await fetch(`/kkm/api/kkt/firmware?refresh=${forceRefresh}`);
+                const data = await res.json();
+                if (data.success) this.items = data.items;
+            } catch (e) { console.error(e); }
+            finally { this.loading = false; }
+        },
+
+        get uniqueFirmwares() {
+            const fws = this.items.map(i => i.firmware).filter(f => f && f !== '—');
+            return [...new Set(fws)].sort();
+        },
+        get uniqueFirmwaresCount() { return this.uniqueFirmwares.length; },
+        get ffd12Count() { return this.items.filter(i => String(i.ffd_version).includes('1.2')).length; },
+        get expiringSoonCount() { return this.items.filter(i => String(i.atol_subscription).includes('2026')).length; },
+        get validSerialNumbers() {
+            const raw = this.items.map(i => String(i.kkt_number).trim());
+            return [...new Set(raw.filter(sn => sn && sn !== '—' && sn !== '-' && sn.length >= 8))];
+        },
+        get filteredItems() {
+            return this.items.filter(item => {
+                const q = this.searchQuery.toLowerCase();
+                const m = !q || item.city.toLowerCase().includes(q) ||
+                    item.name.toLowerCase().includes(q) ||
+                    item.legal_entity.toLowerCase().includes(q) ||
+                    String(item.kkt_number).toLowerCase().includes(q);
+                const f = !this.selectedFirmware || item.firmware === this.selectedFirmware;
+                return m && f;
+            });
+        },
+
+        exportForAtol() {
+            const serials = this.validSerialNumbers;
+            if (!serials.length) { alert('Нет серийников'); return; }
+            const blob = new Blob([serials.join('\r\n')], { type: 'text/plain;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `atol_serials_${serials.length}.txt`;
+            link.click();
+        },
+        async copySerialsToClipboard() {
+            try {
+                await navigator.clipboard.writeText(this.validSerialNumbers.join('\n'));
+                this.copied = true;
+                setTimeout(() => this.copied = false, 2000);
+            } catch (e) { console.error(e); }
+        },
+        exportToCSV() {
+            let csv = "Юрлицо;Город;Площадка;Адрес;Модель;Заводской №;Прошивка;№ ФН;Подписка;Статус\n";
+            this.filteredItems.forEach(r => {
+                const st = r.status === 0 ? "В работе" : `Ошибка: ${r.error}`;
+                csv += `"${r.legal_entity}";"${r.city}";"${r.name}";"${r.address}";"${r.model}";"${r.kkt_number}";"${r.firmware}";"${r.fn_number}";"${r.atol_subscription}";"${st}"\n`;
+            });
+            const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `kkt_registry_${new Date().toISOString().slice(0,10)}.csv`;
+            link.click();
+        }
+    };
+}
+</script>
+{% endblock %}
