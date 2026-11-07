@@ -45,7 +45,127 @@
                 </div>
             </div>
         </div>
+        <!-- ===== ККМ МЕТРИКИ (НОВЫЙ РЯД) ===== -->
+<div class="row mb-4">
+    <div class="col-12">
+        <h6 class="text-muted mb-2">
+            <i class="bi bi-hdd-network me-2"></i>ККМ-оборудование
+            <a href="{{ url_for('kkm.index') }}" class="btn btn-sm btn-outline-primary ms-2">
+                Открыть мониторинг <i class="bi bi-arrow-right"></i>
+            </a>
+        </h6>
+    </div>
 
+    <!-- Кассы -->
+    <div class="col-xl-3 col-md-6 mb-3">
+        <div class="card shadow h-100 border-start border-4 {% if kkm_stats.kkt_error > 0 %}border-danger{% else %}border-success{% endif %}">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <div class="text-xs font-weight-bold text-uppercase mb-1 text-muted">
+                            Кассы (АТОЛ)
+                        </div>
+                        <div class="h4 mb-0 font-weight-bold">
+                            {{ kkm_stats.kkt_ok }}<span class="text-muted small">/{{ kkm_stats.kkt_total }}</span>
+                        </div>
+                        {% if kkm_stats.kkt_error > 0 %}
+                        <small class="text-danger">
+                            <i class="bi bi-exclamation-triangle"></i>
+                            {{ kkm_stats.kkt_error }} с ошибкой
+                        </small>
+                        {% else %}
+                        <small class="text-success"><i class="bi bi-check-circle"></i> Все в норме</small>
+                        {% endif %}
+                    </div>
+                    <i class="bi bi-receipt fs-1 text-muted"></i>
+                </div>
+                {% if kkm_stats.sessions_open > 0 or kkm_stats.sessions_overdue > 0 %}
+                <hr class="my-2">
+                <div class="d-flex gap-3 small">
+                    {% if kkm_stats.sessions_open > 0 %}
+                    <span class="text-success"><i class="bi bi-unlock"></i> Открыто: {{ kkm_stats.sessions_open }}</span>
+                    {% endif %}
+                    {% if kkm_stats.sessions_overdue > 0 %}
+                    <span class="text-danger"><i class="bi bi-exclamation-octagon"></i> &gt;24ч: {{ kkm_stats.sessions_overdue }}</span>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Принтеры -->
+    <div class="col-xl-3 col-md-6 mb-3">
+        <div class="card shadow h-100 border-start border-4 {% if kkm_stats.printer_error > 0 %}border-danger{% else %}border-success{% endif %}">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <div class="text-xs font-weight-bold text-uppercase mb-1 text-muted">
+                            Принтеры чеков
+                        </div>
+                        <div class="h4 mb-0 font-weight-bold">
+                            {{ kkm_stats.printer_ok }}<span class="text-muted small">/{{ kkm_stats.printer_total }}</span>
+                        </div>
+                        {% if kkm_stats.printer_error > 0 %}
+                        <small class="text-danger"><i class="bi bi-exclamation-triangle"></i> {{ kkm_stats.printer_error }} с ошибкой</small>
+                        {% else %}
+                        <small class="text-success"><i class="bi bi-check-circle"></i> Все в норме</small>
+                        {% endif %}
+                    </div>
+                    <i class="bi bi-printer fs-1 text-muted"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Терминалы -->
+    <div class="col-xl-3 col-md-6 mb-3">
+        <div class="card shadow h-100 border-start border-4 {% if kkm_stats.terminal_error > 0 %}border-danger{% else %}border-success{% endif %}">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <div class="text-xs font-weight-bold text-uppercase mb-1 text-muted">
+                            Банковские терминалы
+                        </div>
+                        <div class="h4 mb-0 font-weight-bold">
+                            {{ kkm_stats.terminal_ok }}<span class="text-muted small">/{{ kkm_stats.terminal_total }}</span>
+                        </div>
+                        {% if kkm_stats.terminal_error > 0 %}
+                        <small class="text-danger"><i class="bi bi-exclamation-triangle"></i> {{ kkm_stats.terminal_error }} с ошибкой</small>
+                        {% else %}
+                        <small class="text-success"><i class="bi bi-check-circle"></i> Все в норме</small>
+                        {% endif %}
+                    </div>
+                    <i class="bi bi-credit-card fs-1 text-muted"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- KKM Server -->
+            <div class="col-xl-3 col-md-6 mb-3">
+                <div class="card shadow h-100 border-start border-4 {% if kkm_stats.offline_objects > 0 %}border-danger{% else %}border-success{% endif %}">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <div class="text-xs font-weight-bold text-uppercase mb-1 text-muted">
+                                    KKM Server (хосты)
+                                </div>
+                                <div class="h4 mb-0 font-weight-bold">
+                                    {{ kkm_stats.online_objects }}<span class="text-muted small">/{{ kkm_stats.total_objects }}</span>
+                                </div>
+                                {% if kkm_stats.offline_objects > 0 %}
+                                <small class="text-danger"><i class="bi bi-wifi-off"></i> {{ kkm_stats.offline_objects }} офлайн</small>
+                                {% else %}
+                                <small class="text-success"><i class="bi bi-check-circle"></i> Все онлайн</small>
+                                {% endif %}
+                            </div>
+                            <i class="bi bi-hdd-network fs-1 text-muted"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
         <!-- Провайдеры -->
         <div class="col-xl-2 col-md-4 mb-4">
             <div class="card border-left-success shadow h-100 py-2">
@@ -141,49 +261,154 @@
     </div>
 
     <!-- Ближайшие смены -->
-    <div class="row mb-4">
-        <div class="col-12">
-            <div class="card shadow">
-                <div class="card-header py-3 d-flex justify-content-between align-items-center">
-                    <h5 class="m-0 font-weight-bold text-primary"><i class="bi bi-calendar-week"></i> Ближайшие смены</h5>
-                    <a href="{{ url_for('shifts.shifts_list') }}" class="btn btn-sm btn-outline-primary">Все смены <i class="bi bi-arrow-right"></i></a>
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card shadow">
+            <div class="card-header py-3 d-flex justify-content-between align-items-center">
+                <h5 class="m-0 font-weight-bold text-primary">
+                    <i class="bi bi-calendar-week"></i> Ближайшие смены
+                </h5>
+                <a href="{{ url_for('shifts.shifts_list') }}" class="btn btn-sm btn-outline-primary">
+                    Все смены <i class="bi bi-arrow-right"></i>
+                </a>
+            </div>
+            <div class="card-body">
+                {% if upcoming_shifts %}
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead>
+                            <tr>
+                                <th>Сотрудник</th>
+                                <th>Дата</th>
+                                <th>Тип смены</th>
+                                <th>Время</th>
+                                <th>Часы</th>
+                                <th>Примечания</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for shift in upcoming_shifts %}
+                            <tr>
+                                <td>
+                                    <strong>
+                                        {% if shift.user %}
+                                            <i class="bi bi-person-circle text-primary"></i>
+                                            {{ shift.user.username }}
+                                        {% elif shift.employee_name %}
+                                            <i class="bi bi-person text-info"></i>
+                                            {{ shift.employee_name }}
+                                        {% else %}
+                                            <span class="text-muted">— не указан —</span>
+                                        {% endif %}
+                                    </strong>
+                                </td>
+                                <td>
+                                    {% if shift.shift_date == today %}
+                                        <span class="badge bg-success">Сегодня</span>
+                                    {% elif shift.shift_date == tomorrow %}
+                                        <span class="badge bg-warning">Завтра</span>
+                                    {% else %}
+                                        {{ shift.shift_date.strftime('%d.%m.%Y') }}
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <span class="badge
+                                        {% if shift.shift_type == 'Утро' %}bg-warning
+                                        {% elif shift.shift_type == 'День' %}bg-success
+                                        {% elif shift.shift_type == 'Вечер' %}bg-primary
+                                        {% else %}bg-dark{% endif %}">
+                                        {{ shift.shift_type }}
+                                    </span>
+                                </td>
+                                <td>
+                                    {% if shift.start_time and shift.end_time %}
+                                        {{ shift.start_time.strftime('%H:%M') }} –
+                                        {{ shift.end_time.strftime('%H:%M') }}
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if shift.hours %}
+                                        <strong>{{ shift.hours }}</strong> ч
+                                    {% else %}
+                                        <span class="text-muted">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <small>{{ shift.notes or '—' }}</small>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
                 </div>
-                <div class="card-body">
-                    {% if upcoming_shifts %}
-                    <div class="table-responsive">
-                        <table class="table table-sm table-hover">
-                            <thead>
-                                <tr><th>Сотрудник</th><th>Дата</th><th>Тип смены</th><th>Время</th><th>Примечания</th></tr>
-                            </thead>
-                            <tbody>
-                                {% for shift in upcoming_shifts %}
-                                <tr>
-                                    <td><strong>{{ shift.user.username }}</strong></td>
-                                    <td>
-                                        {% if shift.shift_date == today %}<span class="badge bg-success">Сегодня</span>
-                                        {% elif shift.shift_date == tomorrow %}<span class="badge bg-warning">Завтра</span>
-                                        {% else %}{{ shift.shift_date.strftime('%d.%m.%Y') }}{% endif %}
-                                    </td>
-                                    <td><span class="badge {% if shift.shift_type == 'Утро' %}bg-warning{% elif shift.shift_type == 'День' %}bg-success{% elif shift.shift_type == 'Вечер' %}bg-primary{% else %}bg-dark{% endif %}">{{ shift.shift_type }}</span></td>
-                                    <td>{% if shift.start_time and shift.end_time %}{{ shift.start_time.strftime('%H:%M') }} - {{ shift.end_time.strftime('%H:%M') }}{% else %}<span class="text-muted">Не указано</span>{% endif %}</td>
-                                    <td>{{ shift.notes or '-' }}</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                    {% else %}
-                    <div class="text-center py-3">
-                        <i class="bi bi-calendar-x display-1 text-muted"></i>
-                        <p class="text-muted mt-2">На ближайшие дни смен не запланировано</p>
-                        <a href="{{ url_for('shifts.add_shift') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-circle"></i> Добавить смену</a>
-                    </div>
-                    {% endif %}
+                {% else %}
+                <div class="text-center py-3">
+                    <i class="bi bi-calendar-x display-1 text-muted"></i>
+                    <p class="text-muted mt-2">На ближайшие дни смен не запланировано</p>
+                    <a href="{{ url_for('shifts.add_shift') }}" class="btn btn-primary btn-sm">
+                        <i class="bi bi-plus-circle"></i> Добавить смену
+                    </a>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+<!-- ===== ПРОБЛЕМЫ ККМ ===== -->
+{% if kkm_stats.has_data and kkm_stats.problems|length > 0 %}
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card shadow border-start border-4 border-danger">
+            <div class="card-header bg-danger bg-opacity-10 d-flex justify-content-between align-items-center">
+                <h6 class="mb-0 text-danger">
+                    <i class="bi bi-exclamation-triangle me-2"></i>
+                    Проблемы с ККМ-оборудованием
+                    <span class="badge bg-danger ms-2">{{ kkm_stats.problems|length }}</span>
+                </h6>
+                <a href="{{ url_for('kkm.index') }}" class="btn btn-sm btn-outline-danger">
+                    Подробнее <i class="bi bi-arrow-right"></i>
+                </a>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 25%;">Площадка</th>
+                                <th style="width: 15%;">Тип</th>
+                                <th>Ошибка</th>
+                                <th style="width: 15%;">Хост</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for p in kkm_stats.problems %}
+                            <tr>
+                                <td><strong>{{ p.city }}</strong> — {{ p.name }}</td>
+                                <td>
+                                    {% if p.type_class == 'kkt' %}
+                                        <span class="badge bg-primary">Касса</span>
+                                    {% elif p.type_class == 'printer' %}
+                                        <span class="badge bg-info text-dark">Принтер</span>
+                                    {% elif p.type_class == 'terminal' %}
+                                        <span class="badge bg-warning text-dark">Терминал</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary">{{ p.type }}</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-danger small">{{ p.error }}</td>
+                                <td class="font-monospace small text-muted">{{ p.host }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>
     </div>
-
+</div>
+{% endif %}
     <!-- Остальной контент -->
     <div class="row">
         <div class="col-lg-8">

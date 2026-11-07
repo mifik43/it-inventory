@@ -1,0 +1,624 @@
+{% extends "base/base.html" %}
+
+{% block title %}{{ 'Редактирование' if diagram else 'Новая' }} схема{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.js"></script>
+
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2>
+            <i class="bi bi-diagram-3 me-2"></i>
+            {{ 'Редактирование схемы' if diagram else 'Новая схема' }}
+        </h2>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('articles.diagrams_list') }}" class="btn btn-secondary">
+                <i class="bi bi-arrow-left"></i> К списку
+            </a>
+            {% if diagram %}
+            <a href="{{ url_for('articles.diagram_view', diagram_id=diagram.id) }}"
+               class="btn btn-outline-info">
+                <i class="bi bi-eye"></i> Просмотр
+            </a>
+            {% endif %}
+        </div>
+    </div>
+
+    <form method="POST" id="diagramForm">
+        <div class="row">
+            <!-- Левая колонка -->
+            <div class="col-lg-5 mb-3">
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">Параметры схемы</h6></div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label class="form-label">Название *</label>
+                            <input type="text" class="form-control" name="title" id="diagramTitle"
+                                   value="{{ diagram.title if diagram else '' }}" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Описание</label>
+                            <textarea class="form-control" name="description" rows="2">{{ diagram.description if diagram else '' }}</textarea>
+                        </div>
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">Категория</label>
+                                <select class="form-select" name="category">
+                                    {% for c in ['Общее', 'Локальная сеть', 'Инфраструктура', 'Процесс', 'Организационная структура'] %}
+                                    <option value="{{ c }}"
+                                        {% if diagram and diagram.category == c %}selected{% endif %}>
+                                        {{ c }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">Привязать к статье</label>
+                                <select class="form-select" name="article_id">
+                                    <option value="">— без статьи —</option>
+                                    {% for a in articles %}
+                                    <option value="{{ a.id }}"
+                                        {% if diagram and diagram.article_id == a.id %}selected{% endif %}>
+                                        {{ a.title[:60] }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Добавление узла -->
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">
+                        <i class="bi bi-plus-square"></i> Добавить узел
+                    </h6></div>
+                    <div class="card-body">
+                        <div class="row g-2">
+                            <div class="col-md-6">
+                                <input type="text" class="form-control form-control-sm"
+                                       id="nodeLabel" placeholder="Название">
+                            </div>
+                            <div class="col-md-6">
+                                <select class="form-select form-select-sm" id="nodeType">
+                                    <option value="router">Роутер</option>
+                                    <option value="switch">Коммутатор</option>
+                                    <option value="server">Сервер</option>
+                                    <option value="cloud">Интернет/Облако</option>
+                                    <option value="computer">ПК</option>
+                                    <option value="printer">Принтер</option>
+                                    <option value="firewall">Firewall</option>
+                                    <option value="other">Другое</option>
+                                </select>
+                            </div>
+                            <div class="col-12">
+                                <textarea class="form-control form-control-sm" id="nodeComment"
+                                          rows="2" placeholder="Комментарий"></textarea>
+                            </div>
+                            <div class="col-md-6">
+                                <input type="text" class="form-control form-control-sm"
+                                       id="nodeLogin" placeholder="Логин"
+                                       autocomplete="off">
+                            </div>
+                            <div class="col-md-6">
+                                <input type="password" class="form-control form-control-sm"
+                                       id="nodePassword" placeholder="Пароль"
+                                       autocomplete="new-password">
+                            </div>
+                            <div class="col-12">
+                                <button type="button" class="btn btn-sm btn-success w-100"
+                                        onclick="addNode()">
+                                    <i class="bi bi-plus-circle"></i> Добавить узел
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Добавление связи -->
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">
+                        <i class="bi bi-link-45deg"></i> Добавить связь
+                    </h6></div>
+                    <div class="card-body">
+                        <div class="row g-2">
+                            <div class="col-md-5">
+                                <select class="form-select form-select-sm" id="edgeFrom">
+                                    <option value="">— от узла —</option>
+                                </select>
+                            </div>
+                            <div class="col-md-5">
+                                <select class="form-select form-select-sm" id="edgeTo">
+                                    <option value="">— к узлу —</option>
+                                </select>
+                            </div>
+                            <div class="col-md-2">
+                                <input type="text" class="form-control form-control-sm"
+                                       id="edgeLabel" placeholder="Подпись">
+                            </div>
+                            <div class="col-12">
+                                <button type="button" class="btn btn-sm btn-info w-100"
+                                        onclick="addEdge()">
+                                    <i class="bi bi-plus-circle"></i> Добавить связь
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Список узлов и связей -->
+                <div class="card shadow-sm">
+                    <div class="card-header d-flex justify-content-between">
+                        <h6 class="mb-0">Содержимое</h6>
+                        <small class="text-muted" id="counters">0 узлов, 0 связей</small>
+                    </div>
+                    <div class="card-body" style="max-height: 400px; overflow-y: auto;">
+                        <div class="input-group input-group-sm mb-2">
+                            <span class="input-group-text"><i class="bi bi-search"></i></span>
+                            <input type="text" class="form-control form-control-sm"
+                                   id="nodeSearch" placeholder="Поиск по названию или комментарию..."
+                                   oninput="filterNodesList()">
+                        </div>
+                        <h6 class="text-muted small mb-2">Узлы:</h6>
+                        <div id="nodesList"></div>
+                        <hr>
+                        <h6 class="text-muted small mb-2">Связи:</h6>
+                        <div id="edgesList"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Правая колонка: предпросмотр -->
+            <div class="col-lg-7 mb-3">
+                <div class="card shadow-sm h-100">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h6 class="mb-0"><i class="bi bi-eye"></i> Предпросмотр</h6>
+                        <div class="d-flex gap-2 align-items-center">
+                            <small class="text-muted">
+                                <i class="bi bi-info-circle"></i>
+                                Клик по узлу — редактировать
+                            </small>
+                            <button type="button" class="btn btn-sm btn-outline-success"
+                                    onclick="exportPng()" title="Скачать PNG">
+                                <i class="bi bi-download"></i> PNG
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body p-0">
+                        <div id="network" style="height: 650px;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <input type="hidden" name="data" id="dataInput"
+               value="{{ diagram.data if diagram else '{"nodes":[],"edges":[]}' }}">
+
+        <div class="d-flex gap-2 mb-5">
+            <button type="submit" class="btn btn-primary">
+                <i class="bi bi-check-circle"></i> Сохранить
+            </button>
+            <a href="{{ url_for('articles.diagrams_list') }}" class="btn btn-secondary">Отмена</a>
+        </div>
+    </form>
+</div>
+
+<!-- Модалка редактирования узла -->
+<div class="modal fade" id="editNodeModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>Редактировать узел</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="editNodeId">
+                <div class="mb-3">
+                    <label class="form-label">Название</label>
+                    <input type="text" class="form-control" id="editNodeLabel">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Тип</label>
+                    <select class="form-select" id="editNodeType">
+                        <option value="router">Роутер</option>
+                        <option value="switch">Коммутатор</option>
+                        <option value="server">Сервер</option>
+                        <option value="cloud">Интернет/Облако</option>
+                        <option value="computer">ПК</option>
+                        <option value="printer">Принтер</option>
+                        <option value="firewall">Firewall</option>
+                        <option value="other">Другое</option>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Комментарий</label>
+                    <textarea class="form-control" id="editNodeComment" rows="3"
+                              placeholder="IP адрес, VLAN, описание..."></textarea>
+                </div>
+
+                <hr>
+                <h6 class="text-muted mb-2"><i class="bi bi-key"></i> Учётные данные (сохраняются в менеджере паролей)</h6>
+                <div class="row g-2">
+                    <div class="col-md-6">
+                        <label class="form-label">Логин</label>
+                        <input type="text" class="form-control" id="editNodeLogin"
+                               autocomplete="off">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label">Пароль</label>
+                        <input type="password" class="form-control" id="editNodePassword"
+                               autocomplete="new-password" placeholder="Оставьте пустым, чтобы не менять">
+                    </div>
+                </div>
+                <div class="form-text" id="editNodePasswordStatus"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-danger me-auto" onclick="deleteNodeFromModal()">
+                    <i class="bi bi-trash"></i> Удалить узел
+                </button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="button" class="btn btn-primary" onclick="saveEditNode()">
+                    <i class="bi bi-check-circle"></i> Сохранить
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка редактирования связи -->
+<div class="modal fade" id="editEdgeModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-info text-white">
+                <h5 class="modal-title"><i class="bi bi-link-45deg me-2"></i>Редактировать связь</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="editEdgeIndex">
+                <div class="mb-3">
+                    <label class="form-label">От узла</label>
+                    <input type="text" class="form-control" id="editEdgeFrom" disabled>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">К узлу</label>
+                    <input type="text" class="form-control" id="editEdgeTo" disabled>
+                </div>
+                <div class="mb-0">
+                    <label class="form-label">Подпись</label>
+                    <input type="text" class="form-control" id="editEdgeLabel">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-danger me-auto" onclick="deleteEdgeFromModal()">
+                    <i class="bi bi-trash"></i> Удалить связь
+                </button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="button" class="btn btn-primary" onclick="saveEditEdge()">
+                    <i class="bi bi-check-circle"></i> Сохранить
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+.icon-preview {
+    width: 24px; height: 24px; display: inline-flex;
+    align-items: center; justify-content: center;
+    border-radius: 4px; color: white; font-size: 14px;
+    margin-right: 6px;
+}
+.node-item, .edge-item {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    padding: 6px 8px; border-radius: 4px; margin-bottom: 3px;
+    background: #f8f9fa; font-size: 0.85rem; transition: background 0.15s;
+    gap: 6px;
+}
+.node-item:hover, .edge-item:hover { background: #e9ecef; }
+</style>
+
+<script>
+let diagramData = {{ (diagram.data if diagram else '{"nodes":[],"edges":[]}')|safe }};
+if (typeof diagramData === 'string') {
+    try { diagramData = JSON.parse(diagramData); } catch(e) { diagramData = {nodes:[],edges:[]}; }
+}
+if (!diagramData.nodes) diagramData.nodes = [];
+if (!diagramData.edges) diagramData.edges = [];
+
+const NODE_STYLES = {
+    router:    {color: '#0d6efd', shape: 'hexagon', icon: 'fa-network-wired'},
+    switch:    {color: '#198754', shape: 'box',     icon: 'fa-ethernet'},
+    server:    {color: '#dc3545', shape: 'database', icon: 'fa-server'},
+    cloud:     {color: '#6c757d', shape: 'cloud',   icon: 'fa-cloud'},
+    computer:  {color: '#6f42c1', shape: 'dot',     icon: 'fa-desktop'},
+    printer:   {color: '#fd7e14', shape: 'triangle', icon: 'fa-print'},
+    firewall:  {color: '#d63384', shape: 'diamond', icon: 'fa-shield-alt'},
+    other:     {color: '#20c997', shape: 'dot',     icon: 'fa-circle'},
+};
+
+let network = null;
+
+function renderNetwork() {
+    const container = document.getElementById('network');
+    const nodes = diagramData.nodes.map(n => {
+        const style = NODE_STYLES[n.type] || NODE_STYLES.other;
+        const tooltip = (n.label || '')
+            + ' (' + (n.type || '') + ')'
+            + (n.comment ? '\n\n' + n.comment : '')
+            + (n.login ? '\n\nЛогин: ' + n.login : '')
+            + '\n\nКликните для редактирования';
+        return {
+            id: n.id, label: n.label, shape: style.shape,
+            color: {background: style.color, border: style.color},
+            font: {color: '#ffffff', bold: true},
+            size: 25, title: tooltip,
+        };
+    });
+    const edges = diagramData.edges.map((e, idx) => ({
+        id: e.id || ('edge_' + idx),
+        from: e.from, to: e.to, label: e.label || '',
+        arrows: 'to', color: {color: '#666'}, font: {align: 'middle'},
+        title: 'Двойной клик — редактировать подпись',
+    }));
+
+    if (network) network.destroy();
+    network = new vis.Network(container, {nodes, edges}, {
+        physics: { enabled: true, stabilization: { iterations: 100 } },
+        interaction: { hover: true, dragNodes: true },
+    });
+
+    network.on('click', params => {
+        if (params.nodes.length === 1) openEditNode(params.nodes[0]);
+    });
+    network.on('doubleClick', params => {
+        if (params.edges.length === 1) {
+            const edgeId = params.edges[0];
+            const idx = diagramData.edges.findIndex((e, i) =>
+                (e.id || ('edge_' + i)) === edgeId);
+            if (idx >= 0) openEditEdge(idx);
+        }
+    });
+
+    updateLists();
+}
+
+function updateLists() {
+    const nodesList = document.getElementById('nodesList');
+    nodesList.innerHTML = '';
+    if (diagramData.nodes.length === 0) {
+        nodesList.innerHTML = '<small class="text-muted">Нет узлов</small>';
+    }
+    diagramData.nodes.forEach(n => {
+        const style = NODE_STYLES[n.type] || NODE_STYLES.other;
+        const loginHtml = n.login
+            ? `<br><small class="text-primary"><i class="bi bi-key"></i> ${escapeHtml(n.login)}</small>`
+            : '';
+        const commentHtml = n.comment
+            ? `<br><small class="text-muted" title="${escapeHtml(n.comment)}">
+                 <i class="bi bi-chat-left-text"></i> ${escapeHtml(n.comment.slice(0, 60))}${n.comment.length > 60 ? '…' : ''}
+               </small>`
+            : '';
+        const el = document.createElement('div');
+        el.className = 'node-item';
+        el.innerHTML = `
+            <span style="cursor:pointer; flex-grow:1; min-width:0;" onclick="openEditNode('${n.id}')">
+                <span class="icon-preview" style="background:${style.color}">
+                    <i class="fas ${style.icon}"></i>
+                </span>
+                ${escapeHtml(n.label)}
+                <small class="text-muted">(${n.type})</small>
+                ${loginHtml}${commentHtml}
+            </span>
+            <div class="btn-group btn-group-sm flex-shrink-0">
+                <button type="button" class="btn btn-outline-primary"
+                        onclick="openEditNode('${n.id}')" title="Редактировать">
+                    <i class="bi bi-pencil"></i>
+                </button>
+                <button type="button" class="btn btn-outline-danger"
+                        onclick="removeNode('${n.id}')" title="Удалить">
+                    <i class="bi bi-x"></i>
+                </button>
+            </div>`;
+        nodesList.appendChild(el);
+    });
+
+    const edgesList = document.getElementById('edgesList');
+    edgesList.innerHTML = '';
+    if (diagramData.edges.length === 0) {
+        edgesList.innerHTML = '<small class="text-muted">Нет связей</small>';
+    }
+    diagramData.edges.forEach((e, idx) => {
+        const fromNode = diagramData.nodes.find(n => n.id === e.from);
+        const toNode = diagramData.nodes.find(n => n.id === e.to);
+        const el = document.createElement('div');
+        el.className = 'edge-item';
+        el.innerHTML = `
+            <span style="cursor:pointer; flex-grow:1;" onclick="openEditEdge(${idx})">
+                ${escapeHtml(fromNode ? fromNode.label : e.from)}
+                <i class="bi bi-arrow-right"></i>
+                ${escapeHtml(toNode ? toNode.label : e.to)}
+                ${e.label ? `<span class="badge bg-secondary ms-1">${escapeHtml(e.label)}</span>` : ''}
+            </span>
+            <div class="btn-group btn-group-sm flex-shrink-0">
+                <button type="button" class="btn btn-outline-info"
+                        onclick="openEditEdge(${idx})"><i class="bi bi-pencil"></i></button>
+                <button type="button" class="btn btn-outline-danger"
+                        onclick="removeEdge(${idx})"><i class="bi bi-x"></i></button>
+            </div>`;
+        edgesList.appendChild(el);
+    });
+
+    document.getElementById('counters').textContent =
+        `${diagramData.nodes.length} узлов, ${diagramData.edges.length} связей`;
+
+    updateSelects();
+    document.getElementById('dataInput').value = JSON.stringify(diagramData);
+}
+
+function updateSelects() {
+    const fromSel = document.getElementById('edgeFrom');
+    const toSel = document.getElementById('edgeTo');
+    const fromVal = fromSel.value, toVal = toSel.value;
+    fromSel.innerHTML = '<option value="">— от узла —</option>';
+    toSel.innerHTML = '<option value="">— к узлу —</option>';
+    diagramData.nodes.forEach(n => {
+        fromSel.innerHTML += `<option value="${n.id}">${escapeHtml(n.label)}</option>`;
+        toSel.innerHTML += `<option value="${n.id}">${escapeHtml(n.label)}</option>`;
+    });
+    fromSel.value = fromVal;
+    toSel.value = toVal;
+}
+
+function filterNodesList() {
+    const q = document.getElementById('nodeSearch').value.toLowerCase().trim();
+    document.querySelectorAll('.node-item').forEach(el => {
+        const text = el.textContent.toLowerCase();
+        el.style.display = !q || text.includes(q) ? '' : 'none';
+    });
+}
+
+// ---------- УЗЛЫ ----------
+
+function addNode() {
+    const label = document.getElementById('nodeLabel').value.trim();
+    const type = document.getElementById('nodeType').value;
+    const comment = document.getElementById('nodeComment').value.trim();
+    const login = document.getElementById('nodeLogin').value.trim();
+    const password = document.getElementById('nodePassword').value;
+    if (!label) { alert('Введите название узла'); return; }
+    const id = 'n' + Date.now() + Math.floor(Math.random() * 1000);
+    diagramData.nodes.push({id, label, type, comment, login, password});
+    document.getElementById('nodeLabel').value = '';
+    document.getElementById('nodeComment').value = '';
+    document.getElementById('nodeLogin').value = '';
+    document.getElementById('nodePassword').value = '';
+    renderNetwork();
+}
+
+function removeNode(nodeId) {
+    if (!confirm('Удалить узел и все его связи?')) return;
+    diagramData.nodes = diagramData.nodes.filter(n => n.id !== nodeId);
+    diagramData.edges = diagramData.edges.filter(e => e.from !== nodeId && e.to !== nodeId);
+    renderNetwork();
+}
+
+function openEditNode(nodeId) {
+    const node = diagramData.nodes.find(n => n.id === nodeId);
+    if (!node) return;
+    document.getElementById('editNodeId').value = nodeId;
+    document.getElementById('editNodeLabel').value = node.label || '';
+    document.getElementById('editNodeType').value = node.type || 'other';
+    document.getElementById('editNodeComment').value = node.comment || '';
+    document.getElementById('editNodeLogin').value = node.login || '';
+    document.getElementById('editNodePassword').value = '';
+
+    const status = document.getElementById('editNodePasswordStatus');
+    if (node.password_entry_id) {
+        status.innerHTML = '<i class="bi bi-check-circle text-success"></i> Пароль сохранён в менеджере паролей. Введите новый, чтобы изменить.';
+    } else {
+        status.innerHTML = '<i class="bi bi-info-circle text-muted"></i> Пароль не задан. При вводе будет сохранён в менеджере паролей.';
+    }
+
+    new bootstrap.Modal(document.getElementById('editNodeModal')).show();
+}
+
+function saveEditNode() {
+    const nodeId = document.getElementById('editNodeId').value;
+    const label = document.getElementById('editNodeLabel').value.trim();
+    const type = document.getElementById('editNodeType').value;
+    const comment = document.getElementById('editNodeComment').value.trim();
+    const login = document.getElementById('editNodeLogin').value.trim();
+    const password = document.getElementById('editNodePassword').value;
+
+    if (!label) { alert('Название не может быть пустым'); return; }
+
+    const node = diagramData.nodes.find(n => n.id === nodeId);
+    if (!node) return;
+
+    node.label = label;
+    node.type = type;
+    node.comment = comment;
+    node.login = login;
+    if (password) {
+        node.password = password;
+    }
+
+    bootstrap.Modal.getInstance(document.getElementById('editNodeModal')).hide();
+    renderNetwork();
+}
+
+function deleteNodeFromModal() {
+    const nodeId = document.getElementById('editNodeId').value;
+    bootstrap.Modal.getInstance(document.getElementById('editNodeModal')).hide();
+    removeNode(nodeId);
+}
+
+// ---------- СВЯЗИ ----------
+
+function addEdge() {
+    const from = document.getElementById('edgeFrom').value;
+    const to = document.getElementById('edgeTo').value;
+    const label = document.getElementById('edgeLabel').value.trim();
+    if (!from || !to) { alert('Выберите оба узла'); return; }
+    if (from === to) { alert('Нельзя связать узел с самим собой'); return; }
+    diagramData.edges.push({from, to, label});
+    document.getElementById('edgeLabel').value = '';
+    renderNetwork();
+}
+
+function removeEdge(idx) {
+    if (!confirm('Удалить связь?')) return;
+    diagramData.edges.splice(idx, 1);
+    renderNetwork();
+}
+
+function openEditEdge(idx) {
+    const e = diagramData.edges[idx];
+    if (!e) return;
+    const fromNode = diagramData.nodes.find(n => n.id === e.from);
+    const toNode = diagramData.nodes.find(n => n.id === e.to);
+    document.getElementById('editEdgeIndex').value = idx;
+    document.getElementById('editEdgeFrom').value = fromNode ? fromNode.label : e.from;
+    document.getElementById('editEdgeTo').value = toNode ? toNode.label : e.to;
+    document.getElementById('editEdgeLabel').value = e.label || '';
+    new bootstrap.Modal(document.getElementById('editEdgeModal')).show();
+}
+
+function saveEditEdge() {
+    const idx = parseInt(document.getElementById('editEdgeIndex').value, 10);
+    const label = document.getElementById('editEdgeLabel').value.trim();
+    if (isNaN(idx) || !diagramData.edges[idx]) return;
+    diagramData.edges[idx].label = label;
+    bootstrap.Modal.getInstance(document.getElementById('editEdgeModal')).hide();
+    renderNetwork();
+}
+
+function deleteEdgeFromModal() {
+    const idx = parseInt(document.getElementById('editEdgeIndex').value, 10);
+    bootstrap.Modal.getInstance(document.getElementById('editEdgeModal')).hide();
+    removeEdge(idx);
+}
+
+function exportPng() {
+    if (!network) return;
+    const canvas = document.querySelector('#network canvas');
+    if (!canvas) { alert('Нет графа для экспорта'); return; }
+    const dataUrl = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = 'diagram_' + new Date().toISOString().slice(0, 10) + '.png';
+    a.click();
+}
+
+function escapeHtml(s) {
+    const div = document.createElement('div');
+    div.textContent = s || '';
+    return div.innerHTML;
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    renderNetwork();
+});
+</script>
+{% endblock %}

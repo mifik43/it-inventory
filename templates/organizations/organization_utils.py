@@ -1,22 +1,34 @@
+from flask import g
 from models import Organization
+from templates.base.requirements import get_current_user_permissions
+from templates.roles.permissions import Permissions
 
 ALL_ORGANIZATIONS = 'all'
 
+
 def get_user_visible_organizations(user):
-    """
-    Возвращает список организаций, доступных пользователю.
-    """
-    print(f"[DEBUG] get_user_visible_organizations called for user: {user.username}, org_id: {user.organization_id}")
+    # кэш на время запроса
+    if hasattr(g, '_cached_visible_orgs'):
+        return g._cached_visible_orgs
 
-    # Обычный пользователь
-    if user.organization_id:
-        org = Organization.query.get(user.organization_id)
-        if org:
-            print("[DEBUG] user: found 1 org")
-            return [org]
-    print("[DEBUG] user: no org")
-    return []
+    user_permissions = get_current_user_permissions()  # кэшируется
 
+    if Permissions.organizations_manage_all in user_permissions:
+        orgs = Organization.query.all()
+        result = [{'id': ALL_ORGANIZATIONS, 'name': 'Все организации'}] + orgs
+        g._cached_visible_orgs = result
+        return result
+
+    orgs = set()
+    main_org = Organization.query.get(user.organization_id)
+    if main_org:
+        orgs.add(main_org)
+        if Permissions.organizations_manage_children in user_permissions:
+            orgs.update(get_all_children(main_org))
+
+    result = list(orgs)
+    g._cached_visible_orgs = result
+    return result
 def get_all_children(org):
     result = []
     for child in org.children:

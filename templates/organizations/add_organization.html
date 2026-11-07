@@ -2,82 +2,216 @@
 
 {% block content %}
 <div class="row justify-content-center">
-    <div class="col-md-8">
-        <h2>Добавить новую организацию</h2>
-        
+    <div class="col-md-11">
+        <h2><i class="bi bi-building-add me-2"></i>Добавить новую организацию</h2>
+
         <form method="POST">
-            <div class="row">
-                <div class="col-md-6">
-                    <div class="mb-3">
-                        <label for="name" class="form-label">Название организации *</label>
-                        <input type="text" class="form-control" id="name" name="name" required>
+            <!-- ========== ОСНОВНЫЕ ДАННЫЕ ========== -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Основные данные</h6></div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-8">
+                            <div class="mb-3">
+                                <label for="name" class="form-label">Краткое название *</label>
+                                <input type="text" class="form-control" id="name" name="name" required
+                                       placeholder="ООО «Ромашка»">
+                                <div class="form-text">Используется в интерфейсе и выпадающих списках.</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label for="type" class="form-label">Тип *</label>
+                                <select class="form-select" id="type" name="type" required>
+                                    <option value="ООО">ООО</option>
+                                    <option value="ИП">ИП</option>
+                                    <option value="Самозанятый">Самозанятый</option>
+                                    <option value="АО">АО</option>
+                                    <option value="ПАО">ПАО</option>
+                                    <option value="Другое">Другое</option>
+                                </select>
+                            </div>
+                        </div>
                     </div>
-                </div>
-                <div class="col-md-6">
+
                     <div class="mb-3">
-                        <label for="type" class="form-label">Тип организации *</label>
-                        <select class="form-select" id="type" name="type" required>
-                            <option value="ООО">ООО</option>
-                            <option value="ИП">ИП</option>
-                            <option value="Самозанятый">Самозанятый</option>
-                        </select>
+                        <label for="full_name" class="form-label">Полное наименование</label>
+                        <input type="text" class="form-control" id="full_name" name="full_name"
+                               placeholder="Общество с ограниченной ответственностью «Ромашка»">
+                        <div class="form-text">Для документов и договоров. Если не указано — будет использовано краткое.</div>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="parent_id" class="form-label">Родительская организация</label>
+                                <select class="form-select" id="parent_id" name="parent_id">
+                                    <option value="">Нет (корневая организация)</option>
+                                    {% for org in organizations %}
+                                    <option value="{{ org.id }}">{{ org.name }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
 
-            <div class="row">
-                <div class="col-md-6">
-                    <div class="mb-3">
-                        <label for="inn" class="form-label">ИНН</label>
-                        <input type="text" class="form-control" id="inn" name="inn">
+            <!-- ========== РЕКВИЗИТЫ ========== -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Реквизиты</h6></div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-3">
+                            <div class="mb-3">
+                                <label for="inn" class="form-label">ИНН *</label>
+                                <input type="text" class="form-control" id="inn" name="inn" required
+                                       placeholder="10 или 12 цифр" pattern="\d{10,12}" maxlength="12">
+                                <div class="form-text">10 — юрлицо, 12 — ИП.</div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="mb-3">
+                                <label for="ogrn" class="form-label">ОГРН</label>
+                                <input type="text" class="form-control" id="ogrn" name="ogrn"
+                                       placeholder="13 или 15 цифр" maxlength="15">
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="mb-3">
+                                <label for="kpp" class="form-label">КПП</label>
+                                <input type="text" class="form-control" id="kpp" name="kpp"
+                                       placeholder="9 цифр" maxlength="9">
+                                <div class="form-text">Только для юрлиц.</div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="mb-3">
+                                <label for="okpo" class="form-label">ОКПО</label>
+                                <input type="text" class="form-control" id="okpo" name="okpo"
+                                       placeholder="8 или 10 цифр">
+                            </div>
+                        </div>
                     </div>
-                </div>
-                <div class="col-md-6">
+
                     <div class="mb-3">
-                        <label for="contact_person" class="form-label">Контактное лицо</label>
-                        <input type="text" class="form-control" id="contact_person" name="contact_person">
+                        <label for="okved" class="form-label">ОКВЭД</label>
+                        <input type="text" class="form-control" id="okved" name="okved"
+                               placeholder="Основной вид деятельности">
                     </div>
                 </div>
             </div>
 
-            <div class="row">
-                <div class="col-md-6">
-                    <div class="mb-3">
-                        <label for="phone" class="form-label">Телефон</label>
-                        <input type="tel" class="form-control" id="phone" name="phone">
+            <!-- ========== КОНТАКТЫ ========== -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Контакты</h6></div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="email" class="form-label">Email *</label>
+                                <input type="email" class="form-control" id="email" name="email" required
+                                       placeholder="info@example.com">
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="phone" class="form-label">Телефон</label>
+                                <input type="tel" class="form-control" id="phone" name="phone"
+                                       placeholder="+7 (999) 123-45-67">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="contact_person" class="form-label">Контактное лицо</label>
+                                <input type="text" class="form-control" id="contact_person" name="contact_person"
+                                       placeholder="Иванов Иван Иванович">
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="website" class="form-label">Сайт</label>
+                                <input type="url" class="form-control" id="website" name="website"
+                                       placeholder="https://example.com">
+                            </div>
+                        </div>
                     </div>
                 </div>
-                <div class="col-md-6">
+            </div>
+
+            <!-- ========== АДРЕСА ========== -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Адреса</h6></div>
+                <div class="card-body">
                     <div class="mb-3">
-                        <label for="email" class="form-label">Email</label>
-                        <input type="email" class="form-control" id="email" name="email">
+                        <label for="address" class="form-label">Юридический адрес</label>
+                        <textarea class="form-control" id="address" name="address" rows="2"
+                                  placeholder="г. Москва, ул. Примерная, д. 1, офис 10"></textarea>
+                    </div>
+                    <div class="mb-0">
+                        <label for="actual_address" class="form-label">Фактический адрес</label>
+                        <textarea class="form-control" id="actual_address" name="actual_address" rows="2"
+                                  placeholder="Если отличается от юридического"></textarea>
                     </div>
                 </div>
             </div>
 
-            <div class="mb-3">
-                <label for="address" class="form-label">Адрес</label>
-                <textarea class="form-control" id="address" name="address" rows="2"></textarea>
+            <!-- ========== БАНКОВСКИЕ РЕКВИЗИТЫ ========== -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Банковские реквизиты</h6></div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label for="bank_name" class="form-label">Наименование банка</label>
+                        <input type="text" class="form-control" id="bank_name" name="bank_name"
+                               placeholder="ПАО «Сбербанк России»">
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label for="bank_bik" class="form-label">БИК</label>
+                                <input type="text" class="form-control" id="bank_bik" name="bank_bik"
+                                       placeholder="9 цифр" maxlength="9">
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label for="bank_account" class="form-label">Расчётный счёт</label>
+                                <input type="text" class="form-control" id="bank_account" name="bank_account"
+                                       placeholder="20 цифр" maxlength="20">
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="mb-3">
+                                <label for="bank_corr_account" class="form-label">Корр. счёт</label>
+                                <input type="text" class="form-control" id="bank_corr_account" name="bank_corr_account"
+                                       placeholder="20 цифр" maxlength="20">
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
 
-            <div class="mb-3">
-                <label for="parent_id" class="form-label">Родительская организация</label>
-                <select class="form-select" id="parent_id" name="parent_id">
-                    <option value="">Нет (корневая организация)</option>
-                    {% for org in organizations %}
-                    <option value="{{ org.id }}">{{ org.name }}</option>
-                    {% endfor %}
-                </select>
-                <div class="form-text">Выберите родительскую организацию, если данная организация является дочерней.</div>
+            <!-- ========== ЗАМЕТКИ ========== -->
+            <div class="card shadow-sm mb-3">
+                <div class="card-header"><h6 class="mb-0">Примечания</h6></div>
+                <div class="card-body">
+                    <textarea class="form-control" id="notes" name="notes" rows="3"
+                              placeholder="Дополнительная информация об организации..."></textarea>
+                </div>
             </div>
 
-            <div class="mb-3">
-                <label for="notes" class="form-label">Примечания</label>
-                <textarea class="form-control" id="notes" name="notes" rows="3"></textarea>
+            <div class="d-flex justify-content-between mb-5">
+                <div>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-check-circle"></i> Создать организацию
+                    </button>
+                    <a href="{{ url_for('organizations.organizations') }}" class="btn btn-secondary">Отмена</a>
+                </div>
             </div>
-            
-            <button type="submit" class="btn btn-primary">Создать организацию</button>
-            <a href="{{ url_for('organizations.organizations') }}" class="btn btn-secondary">Отмена</a>
         </form>
     </div>
 </div>

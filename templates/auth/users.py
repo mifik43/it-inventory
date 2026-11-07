@@ -6,7 +6,9 @@ from templates.base.requirements import login_required, get_current_user, permis
 from templates.roles.permissions import Permissions, Role as PermRole
 from templates.roles.database_roles import read_roles_for_user
 from logger import logger
-
+from templates.base.settings_utils import (
+    is_registration_enabled, is_registration_requires_approval, get_setting
+)
 bluprint_user_routes = Blueprint('users', __name__, url_prefix='/users')
 
 def update_effective_permissions():
@@ -211,3 +213,43 @@ def toggle_user_active(user_id):
     db.session.commit()
     flash(f'Пользователь {user.username} {"активирован" if user.is_active else "деактивирован"}', 'success')
     return redirect(url_for('users.admin_panel'))
+
+@bluprint_user_routes.route('/register', methods=['GET', 'POST'])
+def register():
+    if not is_registration_enabled():
+        flash('Регистрация новых пользователей отключена', 'warning')
+        return redirect(url_for('users.login'))
+
+    if request.method == 'POST':
+        username = request.form.get('username')
+        password = request.form.get('password')
+        email = request.form.get('email', '')
+
+        if User.query.filter_by(username=username).first():
+            flash('Пользователь с таким именем уже существует', 'error')
+        else:
+            # Определяем активность в зависимости от настройки подтверждения
+            is_active = not is_registration_requires_approval()
+            role = get_setting('default_role_on_register', 'user')
+            org_id = get_setting('default_organization_on_register', '')
+            org_id = int(org_id) if org_id and org_id.isdigit() else None
+
+            user = User(
+                username=username,
+                password_hash=generate_password_hash(password),
+                email=email,
+                role=role,
+                is_active=is_active,
+                organization_id=org_id
+            )
+            db.session.add(user)
+            db.session.commit()
+
+            if is_active:
+                flash('Регистрация успешна! Войдите в систему.', 'success')
+                return redirect(url_for('users.login'))
+            else:
+                flash('Регистрация успешна! Ожидайте подтверждения администратора.', 'info')
+                return redirect(url_for('users.login'))
+
+    return render_template('auth/register.html')

@@ -1,0 +1,276 @@
+{% extends "base/base.html" %}
+
+{% block title %}{{ diagram.title }}{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.js"></script>
+
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-start mb-3">
+        <div>
+            <h1><i class="bi bi-diagram-3 me-2"></i>{{ diagram.title }}</h1>
+            <p class="text-muted mb-0">
+                {{ diagram.description or '' }}
+                <span class="badge bg-secondary ms-2">{{ diagram.category }}</span>
+                {% if diagram.article %}
+                <a href="{{ url_for('articles.view_article', article_id=diagram.article.id) }}"
+                   class="badge bg-info text-decoration-none">
+                    <i class="bi bi-journal-text"></i> {{ diagram.article.title[:50] }}
+                </a>
+                {% endif %}
+            </p>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('articles.diagrams_list') }}" class="btn btn-secondary">
+                <i class="bi bi-arrow-left"></i> К списку
+            </a>
+            <a href="{{ url_for('articles.diagram_edit', diagram_id=diagram.id) }}"
+               class="btn btn-outline-primary">
+                <i class="bi bi-pencil"></i> Редактировать
+            </a>
+        </div>
+    </div>
+
+    <div class="card shadow">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span class="small text-muted">
+                <i class="bi bi-info-circle"></i>
+                Клик по узлу — посмотреть подробности и учётные данные
+            </span>
+            <button type="button" class="btn btn-sm btn-outline-success"
+                    onclick="exportPng()">
+                <i class="bi bi-download"></i> PNG
+            </button>
+        </div>
+        <div class="card-body p-0">
+            <div id="network" style="height: 700px;"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка просмотра узла -->
+<div class="modal fade" id="viewNodeModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">
+                    <span id="viewNodeTitle"></span>
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2">
+                    <span class="badge" id="viewNodeType"></span>
+                </p>
+
+                <div id="viewNodeComment" class="text-muted mb-3"></div>
+
+                <!-- Учётные данные -->
+                <div id="viewNodeCredentials" style="display:none;">
+                    <hr>
+                    <h6 class="text-muted mb-2"><i class="bi bi-key"></i> Учётные данные</h6>
+                    <table class="table table-sm">
+                        <tr>
+                            <th width="35%">Логин</th>
+                            <td>
+                                <span id="viewNodeLogin"></span>
+                                <button type="button" class="btn btn-sm btn-link p-0 ms-2"
+                                        onclick="copyText(document.getElementById('viewNodeLogin').textContent)"
+                                        title="Скопировать логин">
+                                    <i class="bi bi-clipboard"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Пароль</th>
+                            <td>
+                                <span id="viewNodePassword">••••••••</span>
+                                <button type="button" class="btn btn-sm btn-outline-secondary ms-2"
+                                        onclick="togglePassword()" id="togglePwBtn">
+                                    <i class="bi bi-eye"></i> Показать
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-primary ms-1"
+                                        onclick="copyText(document.getElementById('viewNodePassword').textContent)"
+                                        title="Скопировать пароль">
+                                    <i class="bi bi-clipboard"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    </table>
+                    <small class="text-muted">
+                        <i class="bi bi-shield-lock"></i>
+                        Пароль хранится в зашифрованном виде в менеджере паролей.
+                    </small>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const NODE_STYLES = {
+    router:    {color: '#0d6efd', shape: 'hexagon'},
+    switch:    {color: '#198754', shape: 'box'},
+    server:    {color: '#dc3545', shape: 'database'},
+    cloud:     {color: '#6c757d', shape: 'cloud'},
+    computer:  {color: '#6f42c1', shape: 'dot'},
+    printer:   {color: '#fd7e14', shape: 'triangle'},
+    firewall:  {color: '#d63384', shape: 'diamond'},
+    other:     {color: '#20c997', shape: 'dot'},
+};
+
+const rawData = {{ diagram.data|safe }};
+const data = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+const DIAGRAM_ID = {{ diagram.id }};
+
+const nodes = (data.nodes || []).map(n => {
+    const s = NODE_STYLES[n.type] || NODE_STYLES.other;
+    const tooltip = (n.label || '')
+        + ' (' + (n.type || '') + ')'
+        + (n.comment ? '\n\n' + n.comment : '')
+        + (n.login ? '\n\nЛогин: ' + n.login : '')
+        + '\n\nКликните для подробностей';
+    return {
+        id: n.id, label: n.label, shape: s.shape,
+        color: {background: s.color, border: s.color},
+        font: {color: '#ffffff', bold: true},
+        size: 25, title: tooltip,
+    };
+});
+const edges = (data.edges || []).map((e, idx) => ({
+    id: e.id || ('edge_' + idx),
+    from: e.from, to: e.to, label: e.label || '',
+    arrows: 'to', color: {color: '#666'}, font: {align: 'middle'},
+}));
+
+const network = new vis.Network(document.getElementById('network'),
+    {nodes, edges}, {
+    physics: { enabled: true, stabilization: { iterations: 100 } },
+    interaction: { hover: true },
+});
+
+// Состояние для текущего узла
+let currentNode = null;
+let passwordVisible = false;
+let cachedPassword = '';
+
+network.on('click', function (params) {
+    if (params.nodes.length !== 1) return;
+    const nodeId = params.nodes[0];
+    const node = (data.nodes || []).find(n => n.id === nodeId);
+    if (!node) return;
+
+    currentNode = node;
+    passwordVisible = false;
+    cachedPassword = '';
+
+    document.getElementById('viewNodeTitle').textContent = node.label || '—';
+
+    const typeBadge = document.getElementById('viewNodeType');
+    typeBadge.textContent = node.type || 'other';
+    const style = NODE_STYLES[node.type] || NODE_STYLES.other;
+    typeBadge.style.background = style.color;
+
+    const commentDiv = document.getElementById('viewNodeComment');
+    if (node.comment && node.comment.trim()) {
+        commentDiv.innerHTML = '<i class="bi bi-chat-left-text me-1"></i>'
+            + escapeHtml(node.comment).replace(/\n/g, '<br>');
+        commentDiv.className = 'text-body mb-3';
+    } else {
+        commentDiv.innerHTML = '<small>Комментарий не указан</small>';
+        commentDiv.className = 'text-muted mb-3';
+    }
+
+    // Учётные данные
+    const credsDiv = document.getElementById('viewNodeCredentials');
+    if (node.login || node.password_entry_id) {
+        credsDiv.style.display = 'block';
+        document.getElementById('viewNodeLogin').textContent = node.login || '—';
+        document.getElementById('viewNodePassword').textContent = '••••••••';
+        document.getElementById('togglePwBtn').innerHTML =
+            '<i class="bi bi-eye"></i> Показать';
+    } else {
+        credsDiv.style.display = 'none';
+    }
+
+    new bootstrap.Modal(document.getElementById('viewNodeModal')).show();
+});
+
+async function togglePassword() {
+    if (!currentNode) return;
+
+    const pwSpan = document.getElementById('viewNodePassword');
+    const btn = document.getElementById('togglePwBtn');
+
+    if (passwordVisible) {
+        pwSpan.textContent = '••••••••';
+        btn.innerHTML = '<i class="bi bi-eye"></i> Показать';
+        passwordVisible = false;
+        return;
+    }
+
+    // Загружаем, если ещё не загружали
+    if (!cachedPassword) {
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Загрузка...';
+        btn.disabled = true;
+        try {
+            const url = `/articles/diagrams/${DIAGRAM_ID}/node/${encodeURIComponent(currentNode.id)}/password`;
+            const res = await fetch(url);
+            const result = await res.json();
+            if (result.success) {
+                cachedPassword = result.password || '';
+                if (!document.getElementById('viewNodeLogin').textContent.trim() ||
+                    document.getElementById('viewNodeLogin').textContent === '—') {
+                    document.getElementById('viewNodeLogin').textContent =
+                        result.login || '—';
+                }
+            } else {
+                alert(result.error || 'Не удалось загрузить пароль');
+                btn.innerHTML = '<i class="bi bi-eye"></i> Показать';
+                btn.disabled = false;
+                return;
+            }
+        } catch (e) {
+            alert('Ошибка загрузки пароля: ' + e.message);
+            btn.innerHTML = '<i class="bi bi-eye"></i> Показать';
+            btn.disabled = false;
+            return;
+        }
+        btn.disabled = false;
+    }
+
+    pwSpan.textContent = cachedPassword || '—';
+    btn.innerHTML = '<i class="bi bi-eye-slash"></i> Скрыть';
+    passwordVisible = true;
+}
+
+function copyText(text) {
+    if (!text) return;
+    navigator.clipboard.writeText(text).then(() => {
+        const alert = document.createElement('div');
+        alert.className = 'alert alert-success position-fixed top-0 start-50 translate-middle-x mt-3';
+        alert.style.zIndex = '9999';
+        alert.textContent = 'Скопировано в буфер обмена';
+        document.body.appendChild(alert);
+        setTimeout(() => alert.remove(), 1500);
+    }).catch(() => {});
+}
+
+function exportPng() {
+    const canvas = document.querySelector('#network canvas');
+    if (!canvas) { alert('Нет графа для экспорта'); return; }
+    const dataUrl = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = 'diagram_' + new Date().toISOString().slice(0, 10) + '.png';
+    a.click();
+}
+
+function escapeHtml(s) {
+    const div = document.createElement('div');
+    div.textContent = s || '';
+    return div.innerHTML;
+}
+</script>
+{% endblock %}

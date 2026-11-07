@@ -8,15 +8,17 @@
         <div class="col-md-8">
             <div class="card">
                 <div class="card-header">
-                    <h4 class="mb-0"><i class="bi bi-plus-circle me-2"></i> Добавить задачу в чек-лист</h4>
+                    <h4 class="mb-0">
+                        <i class="bi bi-plus-circle me-2"></i>Добавить задачу в чек-лист
+                    </h4>
                 </div>
                 <div class="card-body">
                     <form method="POST" action="{{ url_for('checklist.add_checklist_task') }}">
                         <div class="row mb-3">
                             <div class="col-md-6">
                                 <label for="task_number" class="form-label">Номер задачи</label>
-                                <input type="text" class="form-control" id="task_number" name="task_number" 
-                                       placeholder="Например: 1.1">
+                                <input type="text" class="form-control" id="task_number"
+                                       name="task_number" placeholder="Например: 1.1">
                             </div>
                             <div class="col-md-6">
                                 <label for="stage" class="form-label">Этап</label>
@@ -30,12 +32,22 @@
                                 </select>
                             </div>
                         </div>
-                        
+
                         <div class="row mb-3">
                             <div class="col-md-6">
                                 <label for="category" class="form-label">Категория</label>
-                                <input type="text" class="form-control" id="category" name="category" 
-                                       placeholder="Например: Интернет, Закупка">
+                                <select class="form-select" id="category" name="category"
+                                        onchange="toggleCustomCategory(this)">
+                                    <option value="">— не выбрана —</option>
+                                    {% for cat in categories %}
+                                    <option value="{{ cat }}">{{ cat }}</option>
+                                    {% endfor %}
+                                    <option value="__custom__">— Ввести своё —</option>
+                                </select>
+                                <input type="text" class="form-control mt-2" id="category_custom"
+                                    name="category_custom" style="display: none;"
+                                    placeholder="Введите категорию"
+                                    oninput="syncCustomCategory(this)">
                             </div>
                             <div class="col-md-6">
                                 <label for="status" class="form-label">Статус</label>
@@ -46,37 +58,53 @@
                                 </select>
                             </div>
                         </div>
-                        
+
                         <div class="mb-3">
                             <label for="task_description" class="form-label">Описание задачи</label>
-                            <textarea class="form-control" id="task_description" name="task_description" 
-                                      rows="3" required placeholder="Подробное описание задачи"></textarea>
+                            <textarea class="form-control" id="task_description"
+                                      name="task_description" rows="3" required
+                                      placeholder="Подробное описание задачи"></textarea>
                         </div>
-                        
+
                         <div class="mb-3">
                             <label for="comment" class="form-label">Комментарий</label>
-                            <textarea class="form-control" id="comment" name="comment" 
+                            <textarea class="form-control" id="comment" name="comment"
                                       rows="2" placeholder="Дополнительные заметки"></textarea>
                         </div>
-                        
+
                         <div class="row mb-3">
                             <div class="col-md-6">
                                 <label for="planned_date" class="form-label">Плановая дата</label>
-                                <input type="date" class="form-control" id="planned_date" name="planned_date">
+                                <input type="date" class="form-control" id="planned_date"
+                                       name="planned_date">
                             </div>
                             <div class="col-md-6">
                                 <label for="responsible" class="form-label">Ответственный</label>
-                                <input type="text" class="form-control" id="responsible" name="responsible" 
-                                       placeholder="ФИО ответственного">
+                                <select class="form-select" id="responsible" name="responsible"
+                                        onchange="toggleCustomResponsible(this)">
+                                    <option value="">— не выбран —</option>
+                                    {% for emp in employees %}
+                                    <option value="{{ emp.value }}">{{ emp.label }}</option>
+                                    {% endfor %}
+                                    <option value="__custom__">— Ввести своё имя —</option>
+                                </select>
+                                <input type="text" class="form-control mt-2" id="responsible_custom"
+                                       name="responsible_custom" style="display: none;"
+                                       placeholder="Введите имя ответственного"
+                                       oninput="syncCustomResponsible(this)">
+                                <div class="form-text">
+                                    Список сотрудников берётся из зарегистрированных пользователей
+                                    и графика смен.
+                                </div>
                             </div>
                         </div>
-                        
+
                         <div class="d-grid gap-2">
                             <button type="submit" class="btn btn-primary">
-                                <i class="bi bi-check-circle me-2"></i> Сохранить задачу
+                                <i class="bi bi-check-circle me-2"></i>Сохранить задачу
                             </button>
                             <a href="{{ url_for('checklist.checklist') }}" class="btn btn-secondary">
-                                <i class="bi bi-x-circle me-2"></i> Отмена
+                                <i class="bi bi-x-circle me-2"></i>Отмена
                             </a>
                         </div>
                     </form>
@@ -85,4 +113,49 @@
         </div>
     </div>
 </div>
+
+<script>
+function toggleCustomResponsible(select) {
+    const custom = document.getElementById('responsible_custom');
+    if (select.value === '__custom__') {
+        custom.style.display = 'block';
+        custom.focus();
+        // очищаем сам select, чтобы не пришло "__custom__" на сервер
+        select.name = 'responsible_select_hidden';
+        custom.name = 'responsible';
+    } else {
+        custom.style.display = 'none';
+        custom.value = '';
+        select.name = 'responsible';
+    }
+}
+
+function syncCustomResponsible(input) {
+    // Опционально: можно очищать select при вводе своего имени
+    const select = document.getElementById('responsible');
+    if (input.value.trim()) {
+        select.value = '__custom__';
+    }
+}
+function toggleCustomCategory(select) {
+    const custom = document.getElementById('category_custom');
+    if (select.value === '__custom__') {
+        custom.style.display = 'block';
+        custom.focus();
+        select.name = 'category_select_hidden';
+        custom.name = 'category';
+    } else {
+        custom.style.display = 'none';
+        custom.value = '';
+        select.name = 'category';
+    }
+}
+
+function syncCustomCategory(input) {
+    const select = document.getElementById('category');
+    if (input.value.trim()) {
+        select.value = '__custom__';
+    }
+}
+</script>
 {% endblock %}

@@ -6,6 +6,7 @@ from templates.base.requirements import permissions_required, login_required, ge
 from templates.roles.permissions import Permissions
 from models import Organization, User, Log, Todo
 from templates.base.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS
+from templates.organizations.history_utils import (log_organization_create, log_organization_delete, log_organization_changes, get_organization_snapshot,)
 
 bluprint_organizations_routes = Blueprint("organizations", __name__)
 
@@ -29,46 +30,87 @@ def organizations():
 @permissions_required([Permissions.organizations_manage])
 def add_organization():
     if request.method == 'POST':
-        name = request.form.get('name')
-        org_type = request.form.get('type')
-        inn = request.form.get('inn', '')
-        contact_person = request.form.get('contact_person', '')
-        phone = request.form.get('phone', '')
-        email = request.form.get('email', '')
-        address = request.form.get('address', '')
-        notes = request.form.get('notes', '')
-        parent_id = request.form.get('parent_id')
-        if parent_id and parent_id.isdigit():
-            parent_id = int(parent_id)
-        else:
-            parent_id = None
+        name = (request.form.get('name') or '').strip()
+        full_name = (request.form.get('full_name') or '').strip()
 
+        org_type = request.form.get('type', 'ООО')
+        inn = (request.form.get('inn') or '').strip()
+        ogrn = (request.form.get('ogrn') or '').strip()
+        kpp = (request.form.get('kpp') or '').strip()
+        okpo = (request.form.get('okpo') or '').strip()
+        okved = (request.form.get('okved') or '').strip()
+        contact_person = (request.form.get('contact_person') or '').strip()
+        phone = (request.form.get('phone') or '').strip()
+        email = (request.form.get('email') or '').strip()
+        website = (request.form.get('website') or '').strip()
+        address = (request.form.get('address') or '').strip()
+        actual_address = (request.form.get('actual_address') or '').strip()
+        bank_name = (request.form.get('bank_name') or '').strip()
+        bank_bik = (request.form.get('bank_bik') or '').strip()
+        bank_account = (request.form.get('bank_account') or '').strip()
+        bank_corr_account = (request.form.get('bank_corr_account') or '').strip()
+        notes = (request.form.get('notes') or '').strip()
+
+        parent_id = request.form.get('parent_id')
+        parent_id = int(parent_id) if parent_id and parent_id.isdigit() else None
+
+        # Валидация
+        errors = []
         if not name:
-            flash('Название организации обязательно для заполнения', 'error')
-            return render_template('organizations/add_organization.html')
+            errors.append('Краткое название обязательно')
+        if not inn or not (inn.isdigit() and len(inn) in (10, 12)):
+            errors.append('ИНН должен содержать 10 или 12 цифр')
+        if not email or '@' not in email:
+            errors.append('Корректный email обязателен')
+        if ogrn and not ogrn.isdigit():
+            errors.append('ОГРН должен содержать только цифры')
+        if kpp and (not kpp.isdigit() or len(kpp) != 9):
+            errors.append('КПП должен содержать 9 цифр')
+        if bank_bik and (not bank_bik.isdigit() or len(bank_bik) != 9):
+            errors.append('БИК должен содержать 9 цифр')
+
+        if errors:
+            for e in errors:
+                flash(e, 'error')
+            all_orgs = Organization.query.order_by(Organization.name).all()
+            return render_template('organizations/add_organization.html',
+                                   organizations=all_orgs)
 
         try:
             org = Organization(
                 name=name,
+                full_name=full_name or None,
                 type=org_type,
                 inn=inn,
-                contact_person=contact_person,
-                phone=phone,
+                ogrn=ogrn or None,
+                kpp=kpp or None,
+                okpo=okpo or None,
+                okved=okved or None,
+                contact_person=contact_person or None,
+                phone=phone or None,
                 email=email,
-                address=address,
-                notes=notes,
-                parent_id=parent_id
+                website=website or None,
+                address=address or None,
+                actual_address=actual_address or None,
+                bank_name=bank_name or None,
+                bank_bik=bank_bik or None,
+                bank_account=bank_account or None,
+                bank_corr_account=bank_corr_account or None,
+                notes=notes or None,
+                parent_id=parent_id,
             )
             db.session.add(org)
             db.session.commit()
             flash('Организация успешно добавлена!', 'success')
             return redirect(url_for('organizations.organizations'))
-        except Exception as e:
-            flash(f'Ошибка при добавлении организации: {str(e)}', 'error')
 
-    # Для GET запроса – список всех организаций для выбора родителя
+        except Exception as e:
+            db.session.rollback()
+            flash(f'Ошибка при добавлении: {e}', 'error')
+
     all_orgs = Organization.query.order_by(Organization.name).all()
-    return render_template('organizations/add_organization.html', organizations=all_orgs)
+    return render_template('organizations/add_organization.html',
+                           organizations=all_orgs)
 
 @bluprint_organizations_routes.route('/edit_organization/<int:org_id>', methods=['GET', 'POST'])
 @permissions_required([Permissions.organizations_manage])
@@ -76,30 +118,49 @@ def edit_organization(org_id):
     org = Organization.query.get_or_404(org_id)
 
     if request.method == 'POST':
-        org.name = request.form.get('name')
-        org.type = request.form.get('type')
-        org.inn = request.form.get('inn', '')
-        org.contact_person = request.form.get('contact_person', '')
-        org.phone = request.form.get('phone', '')
-        org.email = request.form.get('email', '')
-        org.address = request.form.get('address', '')
-        org.notes = request.form.get('notes', '')
+        old_snapshot = get_organization_snapshot(org)
+        org.name = request.form.get('name', '').strip()
+        org.full_name = request.form.get('full_name', '').strip()
+        org.type = request.form.get('type', 'ООО')
+        org.inn = request.form.get('inn', '').strip()
+        org.ogrn = request.form.get('ogrn', '').strip()
+        org.kpp = request.form.get('kpp', '').strip()
+        org.okpo = request.form.get('okpo', '').strip()
+        org.okved = request.form.get('okved', '').strip()
+        org.contact_person = request.form.get('contact_person', '').strip()
+        org.phone = request.form.get('phone', '').strip()
+        org.email = request.form.get('email', '').strip()
+        org.website = request.form.get('website', '').strip()
+        org.address = request.form.get('address', '').strip()
+        org.actual_address = request.form.get('actual_address', '').strip()
+        org.bank_name = request.form.get('bank_name', '').strip()
+        org.bank_bik = request.form.get('bank_bik', '').strip()
+        org.bank_account = request.form.get('bank_account', '').strip()
+        org.bank_corr_account = request.form.get('bank_corr_account', '').strip()
+        org.notes = request.form.get('notes', '').strip()
+
         parent_id = request.form.get('parent_id')
         if parent_id and parent_id.isdigit():
-            org.parent_id = int(parent_id)
+            pid = int(parent_id)
+            if pid != org.id:  # защита от самоссылки
+                org.parent_id = pid
         else:
             org.parent_id = None
 
         if not org.name:
-            flash('Название организации обязательно для заполнения', 'error')
-            return render_template('organizations/edit_organization.html', org=org)
-
-        try:
-            db.session.commit()
-            flash('Данные организации успешно обновлены!', 'success')
-            return redirect(url_for('organizations.organizations'))
-        except Exception as e:
-            flash(f'Ошибка при обновлении организации: {str(e)}', 'error')
+            flash('Краткое название обязательно', 'error')
+        elif not org.inn or not (org.inn.isdigit() and len(org.inn) in (10, 12)):
+            flash('ИНН должен содержать 10 или 12 цифр', 'error')
+        elif not org.email or '@' not in org.email:
+            flash('Корректный email обязателен', 'error')
+        else:
+            try:
+                db.session.commit()
+                flash('Данные организации обновлены!', 'success')
+                return redirect(url_for('organizations.organizations'))
+            except Exception as e:
+                db.session.rollback()
+                flash(f'Ошибка при обновлении: {str(e)}', 'error')
 
     all_orgs = Organization.query.filter(Organization.id != org_id).order_by(Organization.name).all()
     return render_template('organizations/edit_organization.html', org=org, organizations=all_orgs)

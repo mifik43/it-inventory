@@ -1,0 +1,193 @@
+{% extends "base/base.html" %}
+
+{% block title %}Новый документ{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="row justify-content-center">
+        <div class="col-md-10">
+            <h1 class="h3 mb-4"><i class="bi bi-file-earmark-plus me-2"></i>Новый документ</h1>
+
+            <form method="POST" enctype="multipart/form-data">
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">Основные данные</h6></div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label for="title" class="form-label">Название *</label>
+                            <input type="text" class="form-control" id="title" name="title" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="description" class="form-label">Описание</label>
+                            <textarea class="form-control" id="description" name="description" rows="2"></textarea>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">Категория</label>
+                                <select name="category_id" class="form-select">
+                                    <option value="">—</option>
+                                    {% for c in categories %}
+                                    <option value="{{ c.id }}">{{ c.name }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">Организация</label>
+                                <select name="organization_id" class="form-select">
+                                    <option value="">—</option>
+                                    {% for org in organizations %}
+                                    <option value="{{ org.id }}">{{ org.name }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Номер документа</label>
+                                <input type="text" name="document_number" class="form-control"
+                                       placeholder="например, Д-2025/01">
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Дата документа</label>
+                                <input type="date" name="document_date" class="form-control">
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Действителен до</label>
+                                <input type="date" name="valid_until" class="form-control">
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">Ответственный</label>
+                                <select name="responsible_id" class="form-select">
+                                    <option value="">— Автор документа —</option>
+                                    {% for u in users %}
+                                    <option value="{{ u.id }}">{{ u.username }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">Приоритет</label>
+                                <select name="priority" class="form-select">
+                                    {% for key, p in priorities.items() %}
+                                    <option value="{{ key }}" {% if key == 'normal' %}selected{% endif %}>{{ p.label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Теги</label>
+                            <input type="text" name="tags" class="form-control"
+                                   placeholder="договор, 2025, отдел-продаж">
+                            <small class="text-muted">Разделяйте запятыми.</small>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Файл -->
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">Файл документа</h6></div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label for="file" class="form-label">Файл *</label>
+                            <input type="file" class="form-control" id="file" name="file" required>
+                            <small class="text-muted">
+                                Поддерживаются PDF, DOC, XLS, PPT, изображения, архивы (макс. 50 МБ)
+                            </small>
+                        </div>
+                        <div class="mb-0">
+                            <label for="version_comment" class="form-label">Комментарий к версии</label>
+                            <input type="text" name="version_comment" class="form-control"
+                                   placeholder="Первоначальная версия">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Согласование -->
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox"
+                                   id="send_to_approval" name="send_to_approval">
+                            <label class="form-check-label" for="send_to_approval">
+                                <strong>Сразу отправить на согласование</strong>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="card-body" id="approversBlock" style="display: none;">
+                        <label class="form-label">Согласующие (в порядке очереди)</label>
+                        <p class="text-muted small">Выберите сотрудников. Документ должен пройти согласование у каждого по очереди.</p>
+                        <div id="approversList">
+                            <div class="input-group mb-2 approver-row">
+                                <span class="input-group-text">1</span>
+                                <select name="approver_id" class="form-select">
+                                    <option value="">Выберите согласующего</option>
+                                    {% for u in users %}
+                                    <option value="{{ u.id }}">{{ u.username }}</option>
+                                    {% endfor %}
+                                </select>
+                                <button type="button" class="btn btn-outline-danger" onclick="removeApprover(this)">
+                                    <i class="bi bi-x"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-outline-primary btn-sm" onclick="addApprover()">
+                            <i class="bi bi-plus-circle"></i> Добавить согласующего
+                        </button>
+                    </div>
+                </div>
+
+                <div class="d-flex justify-content-between mb-5">
+                    <div>
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-check-circle"></i> Создать документ
+                        </button>
+                        <a href="{{ url_for('documents.index') }}" class="btn btn-secondary">Отмена</a>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.getElementById('send_to_approval').addEventListener('change', function() {
+    document.getElementById('approversBlock').style.display = this.checked ? 'block' : 'none';
+});
+
+function addApprover() {
+    const list = document.getElementById('approversList');
+    const idx = list.children.length + 1;
+    const html = `
+        <div class="input-group mb-2 approver-row">
+            <span class="input-group-text">${idx}</span>
+            <select name="approver_id" class="form-select">
+                <option value="">Выберите согласующего</option>
+                {% for u in users %}
+                <option value="{{ u.id }}">{{ u.username }}</option>
+                {% endfor %}
+            </select>
+            <button type="button" class="btn btn-outline-danger" onclick="removeApprover(this)">
+                <i class="bi bi-x"></i>
+            </button>
+        </div>`;
+    list.insertAdjacentHTML('beforeend', html);
+}
+
+function removeApprover(btn) {
+    const list = document.getElementById('approversList');
+    if (list.children.length <= 1) {
+        alert('Должен быть хотя бы один согласующий');
+        return;
+    }
+    btn.closest('.approver-row').remove();
+    // Перенумеровываем
+    [...list.children].forEach((row, i) => {
+        row.querySelector('.input-group-text').textContent = i + 1;
+    });
+}
+</script>
+{% endblock %}

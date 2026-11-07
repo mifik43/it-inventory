@@ -77,7 +77,9 @@ def add_device():
 def edit_device(device_id):
     user = get_current_user()
     device = Device.query.get_or_404(device_id)
-    organizations = filter_by_organization(user)
+    user_role = session.get('role')
+    user_role = session.get('role')
+    organizations = Organization.query.order_by(Organization.name).all() if user_role in ('admin', 'superadmin') else []
 
     if request.method == 'POST':
         device.name = request.form['name']

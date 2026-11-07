@@ -19,6 +19,10 @@
     transform: scale(1.02);
 }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<script>
+    mermaid.initialize({ startOnLoad: true, theme: 'default' });
+</script>
 {% endblock %}
 
 {% block content %}
@@ -166,4 +170,47 @@ if (screenshotModal) {
     });
 }
 </script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    // Находим все <pre><code class="language-mermaid">
+    const blocks = document.querySelectorAll('pre code.language-mermaid');
+    blocks.forEach((code, idx) => {
+        const pre = code.parentElement;
+        const content = code.textContent;
+        const container = document.createElement('div');
+        container.className = 'mermaid';
+        container.style.background = '#f8f9fa';
+        container.style.padding = '16px';
+        container.style.borderRadius = '8px';
+        container.style.marginBottom = '16px';
+        container.textContent = content;
+        pre.replaceWith(container);
+    });
+    if (typeof mermaid !== 'undefined') {
+        mermaid.init(undefined, document.querySelectorAll('.mermaid'));
+    }
+});
+</script>
+{% if article.diagrams %}
+<div class="card shadow-sm mt-4">
+    <div class="card-header">
+        <h5 class="mb-0">
+            <i class="bi bi-diagram-3 me-2"></i>Схемы по теме
+        </h5>
+    </div>
+    <div class="card-body">
+        <div class="row">
+            {% for d in article.diagrams %}
+            <div class="col-md-6 mb-2">
+                <a href="{{ url_for('articles.diagram_view', diagram_id=d.id) }}"
+                   class="btn btn-outline-primary w-100 text-start">
+                    <i class="bi bi-diagram-2 me-2"></i>{{ d.title }}
+                </a>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endif %}
+
 {% endblock %}

@@ -4,7 +4,7 @@ from logger import setup_logger
 from templates.base.database_helper import db, init_db, get_db
 
 #from templates.social.scheduler import SocialScheduler
-
+from sqlalchemy import or_
 import socket
 from datetime import datetime, timedelta
 from sqlalchemy import func
@@ -32,6 +32,14 @@ from templates.base.organization_utils import get_user_visible_organizations, AL
 from templates.admin.module_routes import bluprint_admin_modules
 from templates.monitoring.monitoring import bluprint_monitoring_routes
 from templates.monitoring.db_monitoring import bluprint_db_monitoring
+from templates.admin.settings_routes import bluprint_admin_settings
+from templates.time_tracking.time_tracking import bluprint_time_tracking
+from templates.documents.documents import bluprint_documents
+from templates.kkm.kkm_routes import bluprint_kkm
+from templates.kkm.kkm_service import start_background_poller as start_kkm_poller
+
+#from logger import logger
+
 
 from excel_utils import (
     export_any_type_to_exel, import_from_excel
@@ -93,17 +101,26 @@ app.register_blueprint(bluprint_help_routes)
 app.register_blueprint(bluprint_admin_modules)
 app.register_blueprint(bluprint_monitoring_routes)
 app.register_blueprint(bluprint_db_monitoring)
+app.register_blueprint(bluprint_admin_settings)
+app.register_blueprint(bluprint_time_tracking)
+app.register_blueprint(bluprint_documents)
+app.register_blueprint(bluprint_kkm)
 
 # Инициализация БД при запуске приложения
 with app.app_context():
     db.init_app(app)
     db.create_all()
     init_db(app)
-    
+    start_kkm_poller()
     from templates.checklist.checklist import init_checklist_db, import_initial_checklist_data
     init_checklist_db()
     import_initial_checklist_data()
 
+    from templates.base.settings_utils import ensure_default_settings
+    ensure_default_settings()
+    
+    from templates.help.help_data import init_help_db
+    init_help_db()
 # ========== ОСНОВНЫЕ МАРШРУТЫ ==========
 
 @app.context_processor
@@ -156,119 +173,295 @@ def inject_help_context():
 def from_json_filter(value):
     return json.loads(value) if value else []
 
+def _collect_kkm_stats():
+    """
+    Собирает статистику по ККМ-оборудованию:
+    кассы, принтеры чеков, эквайринговые терминалы.
+    Использует кэш опроса, чтобы не тормозить страницу.
+    """
+    from templates.kkm.kkm_service import STATUS_CACHE, get_cached_or_fetch_status
+    from templates.kkm.kkm_config import load_objects
+
+    stats = {
+        'total_objects': 0,
+        'online_objects': 0,
+        'offline_objects': 0,
+        'kkt_total': 0, 'kkt_ok': 0, 'kkt_error': 0,
+        'printer_total': 0, 'printer_ok': 0, 'printer_error': 0,
+        'terminal_total': 0, 'terminal_ok': 0, 'terminal_error': 0,
+        'sessions_open': 0, 'sessions_overdue': 0,
+        'problems': [],
+        'has_data': False,
+    }
+
+    try:
+        kkm_objects = load_objects()
+    except Exception as e:
+        logger.warning(f"[KKM] Не удалось загрузить objects.json: {e}")
+        return stats
+
+    stats['total_objects'] = len(kkm_objects)
+    if not kkm_objects:
+        return stats
+
+    now_ts = time.time() if 'time' in globals() else __import__('time').time()
+
+    for kkm_obj in kkm_objects:
+        obj_id = kkm_obj.get('id')
+        if not obj_id:
+            continue
+
+        # Берём из кэша или опрашиваем (если кэш устарел)
+        data = None
+        cached = STATUS_CACHE.get(obj_id)
+        if cached and (now_ts - cached['timestamp']) < 600:
+            data = cached['data']
+        else:
+            try:
+                data = get_cached_or_fetch_status(kkm_obj, force=False, is_background_poll=False)
+            except Exception as e:
+                logger.debug(f"[KKM] Ошибка опроса {obj_id}: {e}")
+                data = {
+                    'online': False,
+                    'devices': [],
+                    'city': kkm_obj.get('city', '—'),
+                    'name': kkm_obj.get('name', '—'),
+                    'host': kkm_obj.get('host', '—'),
+                }
+
+        if not data:
+            continue
+
+        stats['has_data'] = True
+        is_online = data.get('online', False)
+
+        if is_online:
+            stats['online_objects'] += 1
+        else:
+            stats['offline_objects'] += 1
+            stats['problems'].append({
+                'city': data.get('city', '—'),
+                'name': data.get('name', '—'),
+                'type': 'KKM Server',
+                'type_class': 'offline',
+                'error': 'Сервер выключен / нет связи',
+                'host': data.get('host', ''),
+            })
+            continue
+
+        for dev in data.get('devices', []):
+            dtype = dev.get('TypeDevice', '')
+            status = dev.get('Status', 0)
+            err = (dev.get('Error') or '').strip()
+            session_state = str(dev.get('SessionState', ''))
+            has_err = (status == 2) or bool(err)
+
+            if dtype == 'Фискальный регистратор':
+                stats['kkt_total'] += 1
+                if has_err:
+                    stats['kkt_error'] += 1
+                    stats['problems'].append({
+                        'city': data.get('city', '—'),
+                        'name': data.get('name', '—'),
+                        'type': 'Касса',
+                        'type_class': 'kkt',
+                        'error': err or 'Ошибка ККТ',
+                        'host': data.get('host', ''),
+                    })
+                else:
+                    stats['kkt_ok'] += 1
+                    if session_state == '2':
+                        stats['sessions_open'] += 1
+                    elif session_state == '3':
+                        stats['sessions_overdue'] += 1
+                        stats['problems'].append({
+                            'city': data.get('city', '—'),
+                            'name': data.get('name', '—'),
+                            'type': 'Касса',
+                            'type_class': 'kkt',
+                            'error': 'Смена открыта более 24 часов',
+                            'host': data.get('host', ''),
+                        })
+
+            elif dtype == 'Принтер чеков':
+                stats['printer_total'] += 1
+                if has_err:
+                    stats['printer_error'] += 1
+                    stats['problems'].append({
+                        'city': data.get('city', '—'),
+                        'name': data.get('name', '—'),
+                        'type': 'Принтер',
+                        'type_class': 'printer',
+                        'error': err or 'Ошибка принтера',
+                        'host': data.get('host', ''),
+                    })
+                else:
+                    stats['printer_ok'] += 1
+
+            elif dtype == 'Эквайринговый терминал':
+                stats['terminal_total'] += 1
+                if has_err:
+                    stats['terminal_error'] += 1
+                    stats['problems'].append({
+                        'city': data.get('city', '—'),
+                        'name': data.get('name', '—'),
+                        'type': 'Терминал',
+                        'type_class': 'terminal',
+                        'error': err or 'Ошибка терминала',
+                        'host': data.get('host', ''),
+                    })
+                else:
+                    stats['terminal_ok'] += 1
+
+    return stats
+
 @app.route('/')
 def index():
-
-    user = get_current_user()
-    if user is None:
-        return render_template('auth/login.html')
-
-    # Если передан параметр org, сохраняем в сессию и перенаправляем без параметра
-    org_param = request.args.get('org')
-    if org_param:
-        session['current_org_id'] = org_param
-        session.modified = True
-        return redirect(url_for('index'))
-
-    # Если в сессии нет org_id, устанавливаем первую доступную организацию
-    if 'current_org_id' not in session:
-        first_org = Organization.query.first()
-        if first_org:
-            session['current_org_id'] = str(first_org.id)
-            session.modified = True
-
+    import time as _time
 
     if get_current_user() is None:
         logger.info("Перенаправляем на страницу входа")
         return render_template('auth/login.html')
-    
-    # Основная статистика
+
+    # ========== Основные метрики (как было) ==========
     devices_count = Device.query.count()
     active_providers_count = Provider.query.filter_by(status="Активен").count()
-    total_monthly_cost = db.session.query(func.sum(Provider.price)).filter_by(status="Активен").scalar() or 0
+
+    # Сумма с защитой от NULL
+    total_monthly_cost = db.session.query(
+        func.coalesce(func.sum(Provider.price), 0)
+    ).filter(Provider.status == "Активен").scalar() or 0
+    total_monthly_cost = float(total_monthly_cost)
+
+    # Сумма кубов — тоже без NULL
+    total_cubes_price = db.session.query(
+        func.coalesce(func.sum(SoftwareCube.price), 0)
+    ).scalar() or 0
+    total_cubes_price = float(total_cubes_price)
+
+    # Общая сумма сразу в Python
+    total_all_cost = total_monthly_cost + total_cubes_price
     users_count = User.query.count()
 
-    # Статистика по статьям и заметкам
     articles_count = Article.query.filter_by(is_published=True).count()
     notes_count = Note.query.count()
-    
+
     # Ближайшие смены (на сегодня и завтра)
     today = datetime.now().date()
     tomorrow = today + timedelta(days=1)
-    
-    upcoming_shifts = db.session.query(Shift, User).join(User).filter(
-        Shift.shift_date.between(today, tomorrow)
-    ).order_by(Shift.shift_date, Shift.shift_type).limit(10).all()
 
-    # Статистика по устройствам
+    # ⬇⬇⬇ НОВЫЙ БЛОК С ФИЛЬТРОМ ПО ОРГАНИЗАЦИИ ⬇⬇⬇
+    current_org_id = session.get('current_org_id')
+    q = db.session.query(Shift).outerjoin(User, Shift.user_id == User.id)
+    if current_org_id and current_org_id != 'all':
+        q = q.filter(Shift.organization_id == current_org_id)
+    upcoming_shifts = q.filter(
+        Shift.shift_date.between(today, tomorrow)
+    ).order_by(Shift.shift_date, Shift.start_time).limit(10).all()
+    # ⬆⬆⬆ КОНЕЦ НОВОГО БЛОКА ⬆⬆⬆
+
+    upcoming_shifts = (
+    db.session.query(Shift)
+        .outerjoin(User, Shift.user_id == User.id)   # ← outerjoin, не join
+        .filter(Shift.shift_date.between(today, tomorrow))
+        .order_by(Shift.shift_date, Shift.start_time)
+        .limit(10)
+        .all()
+    )
+
     devices_by_type = db.session.query(
         Device.type, func.count(Device.id).label('count')
     ).group_by(Device.type).order_by(func.count(Device.id).desc()).all()
-    
+
     devices_by_status = db.session.query(
         Device.status, func.count(Device.id).label('count')
     ).group_by(Device.status).order_by(func.count(Device.id).desc()).all()
-    
-    # Последние добавленные устройства
+
     recent_devices = Device.query.order_by(Device.created_at.desc()).limit(5).all()
-    
-    # Активные провайдеры
     active_providers = Provider.query.filter_by(status="Активен").order_by(Provider.created_at.desc()).limit(5).all()
-    
-    # Статистика по провайдерам по городам
+
     providers_by_city = db.session.query(
         Provider.city, func.count(Provider.id).label('count')
     ).group_by(Provider.city).order_by(func.count(Provider.id).desc()).all()
-    
-    # Стоимость по типам услуг
+
     cost_by_service = db.session.query(
-        Provider.service_type, func.sum(Provider.price).label('total_cost')
-    ).filter_by(status="Активен").group_by(Provider.service_type).order_by(func.sum(Provider.price).desc()).all()
+        Provider.service_type,
+        func.coalesce(func.sum(Provider.price), 0).label('total_cost')
+    ).filter(Provider.status == "Активен")\
+    .group_by(Provider.service_type)\
+    .order_by(func.coalesce(func.sum(Provider.price), 0).desc()).all()
+    cost_by_service = [
+        {
+            'service_type': row.service_type,
+            'total_cost': float(row.total_cost or 0),
+        }
+        for row in cost_by_service
+    ]
 
     cubes_list = get_cubes()
+    logger.debug("get cub")
 
     total_cubes_price = 0
     for c in cubes_list:
-        total_cubes_price += c.price
+        logger.debug("process cube")
+        total_cubes_price += (c.price if c.price is not None else 0)
+        logger.debug("process cube done")
+    logger.debug("all cubes processed")
+    
+        
+        
 
-    # Статистика по WiFi
+    # total_cubes_price = sum(
+    #     (c.price if c.price is not None else 0) for c in cubes_list
+    # )
+    logger.debug("list cub")
     total_wifi_count = GuestWifi.query.count()
+    logger.debug("wifi")
     active_wifi_count = GuestWifi.query.filter_by(status='Активен').count()
+    logger.debug("wifi gu"  )
     wifi_cities_count = db.session.query(GuestWifi.city).distinct().count()
+    logger.debug("wifi cities")
     recent_wifi = GuestWifi.query.order_by(GuestWifi.created_at.desc()).limit(5).all()
+    logger.debug("resent wifi")
     wifi_by_city = db.session.query(
         GuestWifi.city,
         func.count(GuestWifi.id).label('count'),
         func.sum(GuestWifi.price).label('total_price')
     ).group_by(GuestWifi.city).order_by(func.count(GuestWifi.id).desc()).all()
-
+    logger.debug("city by wif")
+    # ========== ККМ СТАТИСТИКА (НОВОЕ) ==========
+    kkm_stats = { "kkt_error" : 0, "sessions_open" : 0, "sessions_overdue" : 0, "kkt_ok":0, "printer_ok":0, "printer_error":0, "terminal_ok":0, "terminal_error":0, "online_objects":0,"offline_objects":0, "has_data":0, "problems":[]}#_collect_kkm_stats()
+    logger.debug("kkm")
     current_user = get_current_user()
-
-    return render_template('dashboard/index.html',
-                        devices_count=devices_count,
-                        active_providers_count=active_providers_count,
-                        total_monthly_cost=total_monthly_cost,
-                        users_count=users_count,
-                        articles_count=articles_count,
-                        notes_count=notes_count,
-                        upcoming_shifts=upcoming_shifts,
-                        devices_by_type=devices_by_type,
-                        devices_by_status=devices_by_status,
-                        recent_devices=recent_devices,
-                        active_providers=active_providers,
-                        providers_by_city=providers_by_city,
-                        cost_by_service=cost_by_service,
-                        cubes_list=cubes_list,
-                        total_cubes_price=total_cubes_price,
-                        today=today,
-                        tomorrow=tomorrow,
-                        current_user=current_user,
-                        total_wifi_count=total_wifi_count,
-                        active_wifi_count=active_wifi_count,
-                        wifi_cities_count=wifi_cities_count,
-                        recent_wifi=recent_wifi,
-                        wifi_by_city=wifi_by_city
-    )  
+    logger.debug("Index doindexen")
+    return render_template(
+        'dashboard/index.html',
+        devices_count=devices_count,
+        active_providers_count=active_providers_count,
+        total_monthly_cost=total_monthly_cost,
+        users_count=users_count,
+        articles_count=articles_count,
+        notes_count=notes_count,
+        upcoming_shifts=upcoming_shifts,
+        devices_by_type=devices_by_type,
+        devices_by_status=devices_by_status,
+        recent_devices=recent_devices,
+        active_providers=active_providers,
+        providers_by_city=providers_by_city,
+        cost_by_service=cost_by_service,
+        cubes_list=cubes_list,
+        total_cubes_price=total_cubes_price,
+        today=today,
+        tomorrow=tomorrow,
+        current_user=current_user,
+        total_wifi_count=total_wifi_count,
+        active_wifi_count=active_wifi_count,
+        wifi_cities_count=wifi_cities_count,
+        recent_wifi=recent_wifi,
+        wifi_by_city=wifi_by_city,
+        kkm_stats=kkm_stats,    
+        total_all_cost=total_all_cost,
+    )
 
 # ========== МАРШРУТЫ ДЛЯ ЭКСПОРТА/ИМПОРТА EXCEL ==========
 

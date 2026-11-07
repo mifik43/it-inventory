@@ -1,0 +1,401 @@
+{% extends "base/base.html" %}
+
+{% block title %}{{ doc.title }}{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-start mb-4 flex-wrap gap-2">
+        <div>
+            <h1><i class="bi bi-file-earmark-text me-2"></i>{{ doc.title }}</h1>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+                {% set s = statuses.get(doc.status, statuses['draft']) %}
+                <span class="badge bg-{{ s.color }}"><i class="bi {{ s.icon }} me-1"></i>{{ s.label }}</span>
+                {% set p = priorities.get(doc.priority, priorities['normal']) %}
+                <span class="badge bg-{{ p.color }}">Приоритет: {{ p.label }}</span>
+                {% if doc.category %}
+                <span class="badge" style="background: {{ doc.category.color }};">{{ doc.category.name }}</span>
+                {% endif %}
+                {% if doc.document_number %}
+                <span class="badge bg-light text-dark border">№ {{ doc.document_number }}</span>
+                {% endif %}
+            </div>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('documents.index') }}" class="btn btn-secondary">
+                <i class="bi bi-arrow-left"></i> К списку
+            </a>
+            {% if can_edit %}
+            <button class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#deleteModal">
+                <i class="bi bi-trash"></i>
+            </button>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="row">
+        <!-- ЛЕВАЯ КОЛОНКА -->
+        <div class="col-lg-8">
+            <!-- Информация -->
+            <div class="card shadow-sm mb-4">
+                <div class="card-header"><h6 class="mb-0">Информация</h6></div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6">
+                            <table class="table table-sm mb-0">
+                                <tr><th width="40%">Автор</th><td>{{ doc.author.username if doc.author else '—' }}</td></tr>
+                                <tr><th>Ответственный</th><td>{{ doc.responsible.username if doc.responsible else '—' }}</td></tr>
+                                <tr><th>Организация</th><td>{{ doc.organization.name if doc.organization else '—' }}</td></tr>
+                            </table>
+                        </div>
+                        <div class="col-md-6">
+                            <table class="table table-sm mb-0">
+                                <tr><th width="40%">Дата документа</th><td>{{ doc.document_date.strftime('%d.%m.%Y') if doc.document_date else '—' }}</td></tr>
+                                <tr><th>Действителен до</th><td>{{ doc.valid_until.strftime('%d.%m.%Y') if doc.valid_until else '—' }}</td></tr>
+                                <tr><th>Обновлён</th><td>{{ doc.updated_at.strftime('%d.%m.%Y %H:%M') }}</td></tr>
+                            </table>
+                        </div>
+                    </div>
+                    {% if doc.description %}
+                    <hr>
+                    <p class="mb-0">{{ doc.description }}</p>
+                    {% endif %}
+                    {% if doc.tags %}
+                    <hr>
+                    {% for tag in doc.tags.split(',') %}
+                    <span class="badge bg-light text-dark border me-1">{{ tag.strip() }}</span>
+                    {% endfor %}
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Версии -->
+            <div class="card shadow-sm mb-4">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h6 class="mb-0"><i class="bi bi-layers me-2"></i>Версии ({{ versions|length }})</h6>
+                    {% if can_edit %}
+                    <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#uploadVersionModal">
+                        <i class="bi bi-upload"></i> Загрузить новую
+                    </button>
+                    {% endif %}
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th width="60">Вер.</th>
+                                    <th>Файл</th>
+                                    <th>Комментарий</th>
+                                    <th>Загрузил</th>
+                                    <th>Дата</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for v in versions %}
+                                <tr {% if v.id == doc.current_version_id %}class="table-success"{% endif %}>
+                                    <td>
+                                        <strong>v{{ v.version_number }}</strong>
+                                        {% if v.id == doc.current_version_id %}
+                                        <br><span class="badge bg-success" style="font-size:0.6em;">актуальная</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        <i class="bi bi-file-earmark"></i>
+                                        {{ v.filename }}
+                                        <br><small class="text-muted">{{ (v.file_size / 1024)|round(1) }} КБ</small>
+                                    </td>
+                                    <td><small>{{ v.comment or '—' }}</small></td>
+                                    <td><small>{{ v.uploader.username if v.uploader else '—' }}</small></td>
+                                    <td><small>{{ v.uploaded_at.strftime('%d.%m.%Y %H:%M') }}</small></td>
+                                    <td>
+                                        <a href="{{ url_for('documents.download', doc_id=doc.id, version_id=v.id) }}"
+                                           class="btn btn-sm btn-outline-primary" title="Скачать">
+                                            <i class="bi bi-download"></i>
+                                        </a>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Комментарии -->
+            <div class="card shadow-sm mb-4">
+                <div class="card-header"><h6 class="mb-0"><i class="bi bi-chat-left-text me-2"></i>Комментарии</h6></div>
+                <div class="card-body">
+                    <form method="POST" action="{{ url_for('documents.add_comment', doc_id=doc.id) }}" class="mb-3">
+                        <textarea name="text" class="form-control mb-2" rows="2"
+                                  placeholder="Написать комментарий..." required></textarea>
+                        <button type="submit" class="btn btn-primary btn-sm">
+                            <i class="bi bi-send"></i> Отправить
+                        </button>
+                    </form>
+
+                    {% if comments %}
+                    {% for c in comments %}
+                    <div class="border-top pt-3 mb-3">
+                        <div class="d-flex justify-content-between">
+                            <strong><i class="bi bi-person-circle me-1"></i>{{ c.user.username }}</strong>
+                            <small class="text-muted">{{ c.created_at.strftime('%d.%m.%Y %H:%M') }}</small>
+                        </div>
+                        <p class="mb-1 mt-2">{{ c.text }}</p>
+                        {% for r in c.replies %}
+                        <div class="ms-4 border-start ps-3 mt-2">
+                            <strong><i class="bi bi-person-circle me-1"></i>{{ r.user.username }}</strong>
+                            <small class="text-muted ms-2">{{ r.created_at.strftime('%d.%m.%Y %H:%M') }}</small>
+                            <p class="mb-0 mt-1">{{ r.text }}</p>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% endfor %}
+                    {% else %}
+                    <p class="text-muted mb-0">Пока нет комментариев</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Журнал -->
+            <div class="card shadow-sm">
+                <div class="card-header"><h6 class="mb-0"><i class="bi bi-clock-history me-2"></i>Журнал действий</h6></div>
+                <div class="card-body">
+                    {% for log in logs %}
+                    <div class="d-flex justify-content-between small border-bottom py-1">
+                        <span>
+                            <i class="bi bi-circle-fill" style="font-size: 6px; vertical-align: middle;"></i>
+                            <strong>{{ log.user.username if log.user else 'Система' }}</strong> —
+                            {{ actions.get(log.action, log.action) }}
+                            {% if log.details %}<span class="text-muted">— {{ log.details[:80] }}</span>{% endif %}
+                        </span>
+                        <span class="text-muted">{{ log.created_at.strftime('%d.%m.%Y %H:%M') }}</span>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <!-- ПРАВАЯ КОЛОНКА -->
+        <div class="col-lg-4">
+            <!-- Маршрут согласования -->
+            <div class="card shadow-sm mb-4">
+                <div class="card-header">
+                    <h6 class="mb-0"><i class="bi bi-diagram-3 me-2"></i>Согласование</h6>
+                </div>
+                <div class="card-body">
+                    {% if route %}
+                        <p class="small text-muted mb-2">
+                            Маршрут: <strong>{{ route.name }}</strong>
+                            {% if route.status == 'completed' %}
+                                <span class="badge bg-success ms-1">Завершён</span>
+                            {% elif route.status == 'cancelled' %}
+                                <span class="badge bg-secondary ms-1">Отменён</span>
+                            {% else %}
+                                <span class="badge bg-warning ms-1">Активен</span>
+                            {% endif %}
+                        </p>
+
+                        {% for step in route_steps %}
+                        <div class="d-flex align-items-start mb-3 p-2 rounded
+                                    {% if step.status == 'pending' and doc.status == 'on_approval' %}bg-warning bg-opacity-10{% endif %}">
+                            <div class="me-2">
+                                {% if step.status == 'approved' %}
+                                <i class="bi bi-check-circle-fill text-success fs-4"></i>
+                                {% elif step.status == 'rejected' %}
+                                <i class="bi bi-x-circle-fill text-danger fs-4"></i>
+                                {% elif step.status == 'skipped' %}
+                                <i class="bi bi-dash-circle text-muted fs-4"></i>
+                                {% else %}
+                                <i class="bi bi-hourglass-split text-warning fs-4"></i>
+                                {% endif %}
+                            </div>
+                            <div class="flex-grow-1">
+                                <strong>{{ step.order_index + 1 }}. {{ step.approver.username if step.approver else '?' }}</strong>
+                                <br>
+                                <small class="text-muted">
+                                    {% if step.status == 'approved' %}
+                                        Согласовано {{ step.decided_at.strftime('%d.%m.%Y %H:%M') if step.decided_at else '' }}
+                                    {% elif step.status == 'rejected' %}
+                                        Отклонено {{ step.decided_at.strftime('%d.%m.%Y %H:%M') if step.decided_at else '' }}
+                                    {% elif step.status == 'skipped' %}
+                                        Пропущен
+                                    {% else %}
+                                        Ожидает решения
+                                    {% endif %}
+                                </small>
+                                {% if step.comment %}
+                                <br><small class="text-body">{{ step.comment }}</small>
+                                {% endif %}
+                            </div>
+                        </div>
+                        {% endfor %}
+
+                        {% if can_approve %}
+                        <hr>
+                        <h6 class="mb-2">Ваше решение</h6>
+                        <form method="POST" action="{{ url_for('documents.decide_step', doc_id=doc.id, step_id=route_steps|selectattr('status', 'equalto', 'pending')|first|attr('id')) }}">
+                            <textarea name="comment" class="form-control mb-2" rows="2"
+                                      placeholder="Комментарий (необязательно)"></textarea>
+                            <div class="d-grid gap-2">
+                                <button type="submit" name="decision" value="approved" class="btn btn-success">
+                                    <i class="bi bi-check-circle"></i> Согласовать
+                                </button>
+                                <button type="submit" name="decision" value="rejected" class="btn btn-danger">
+                                    <i class="bi bi-x-circle"></i> Отклонить
+                                </button>
+                            </div>
+                        </form>
+                        {% endif %}
+
+                    {% else %}
+                        <p class="text-muted small mb-3">Маршрут согласования не создан.</p>
+                    {% endif %}
+
+                    {% if can_edit and doc.status in ('draft', 'rejected') %}
+                    <button class="btn btn-warning w-100 mt-2" data-bs-toggle="modal" data-bs-target="#approvalModal">
+                        <i class="bi bi-send"></i> Отправить на согласование
+                    </button>
+                    {% endif %}
+
+                    {% if can_edit and doc.status == 'approved' %}
+                    <form method="POST" action="{{ url_for('documents.archive', doc_id=doc.id) }}" class="mt-2">
+                        <button class="btn btn-outline-dark w-100">
+                            <i class="bi bi-archive"></i> Отправить в архив
+                        </button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка удаления -->
+{% if can_edit %}
+<div class="modal fade" id="deleteModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">Удалить документ?</h5></div>
+            <div class="modal-body">
+                <p>Все версии и файлы будут удалены безвозвратно.</p>
+                <p><strong>{{ doc.title }}</strong></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                <form method="POST" action="{{ url_for('documents.delete', doc_id=doc.id) }}" style="display:inline;">
+                    <button type="submit" class="btn btn-danger">Удалить</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка загрузки версии -->
+<div class="modal fade" id="uploadVersionModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form method="POST" action="{{ url_for('documents.upload_version', doc_id=doc.id) }}"
+                  enctype="multipart/form-data">
+                <div class="modal-header"><h5 class="modal-title">Новая версия</h5></div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">Файл *</label>
+                        <input type="file" name="file" class="form-control" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Что изменилось?</label>
+                        <input type="text" name="version_comment" class="form-control">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                    <button type="submit" class="btn btn-primary">Загрузить</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка создания маршрута согласования -->
+<div class="modal fade" id="approvalModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form method="POST" action="{{ url_for('documents.create_approval_route', doc_id=doc.id) }}">
+                <div class="modal-header">
+                    <h5 class="modal-title">Отправить на согласование</h5>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">Название маршрута</label>
+                        <input type="text" name="route_name" class="form-control" value="Основной маршрут">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Согласующие (в порядке очереди)</label>
+                        <div id="approversList2">
+                            <div class="input-group mb-2 approver-row2">
+                                <span class="input-group-text">1</span>
+                                <select name="approver_id" class="form-select">
+                                    <option value="">Выберите сотрудника</option>
+                                    {% for u in users if not users is not defined %}
+                                    <option value="{{ u.id }}">{{ u.username }}</option>
+                                    {% endfor %}
+                                </select>
+                                <button type="button" class="btn btn-outline-danger" onclick="removeApprover2(this)">
+                                    <i class="bi bi-x"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-outline-primary btn-sm" onclick="addApprover2()">
+                            <i class="bi bi-plus-circle"></i> Добавить
+                        </button>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                    <button type="submit" class="btn btn-warning">Отправить</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+const allUsers = [
+    {% for u in users if users is defined %}
+    { id: {{ u.id }}, name: "{{ u.username }}" },
+    {% endfor %}
+];
+
+function usersOptionsHtml() {
+    return allUsers.map(u => `<option value="${u.id}">${u.name}</option>`).join('');
+}
+
+function addApprover2() {
+    const list = document.getElementById('approversList2');
+    const idx = list.children.length + 1;
+    const html = `
+        <div class="input-group mb-2 approver-row2">
+            <span class="input-group-text">${idx}</span>
+            <select name="approver_id" class="form-select">
+                <option value="">Выберите сотрудника</option>
+                ${usersOptionsHtml()}
+            </select>
+            <button type="button" class="btn btn-outline-danger" onclick="removeApprover2(this)">
+                <i class="bi bi-x"></i>
+            </button>
+        </div>`;
+    list.insertAdjacentHTML('beforeend', html);
+}
+
+function removeApprover2(btn) {
+    const list = document.getElementById('approversList2');
+    if (list.children.length <= 1) return;
+    btn.closest('.approver-row2').remove();
+    [...list.children].forEach((row, i) => {
+        row.querySelector('.input-group-text').textContent = i + 1;
+    });
+}
+</script>
+{% endif %}
+{% endblock %}

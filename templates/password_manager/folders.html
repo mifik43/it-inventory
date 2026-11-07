@@ -6,45 +6,246 @@
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h1><i class="bi bi-folder me-2"></i>Папки паролей</h1>
-        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addFolderModal">
-            <i class="bi bi-plus-circle"></i> Новая папка
-        </button>
-    </div>
-
-    <div class="row mb-3">
-        <div class="col-md-6">
-            <input type="text" class="form-control" id="folderSearch" placeholder="Поиск папок..." oninput="filterFolders()">
+        <div class="d-flex gap-2">
+            <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#importBearPassModal">
+                <i class="bi bi-upload"></i> Импорт из BearPass
+            </button>
+            <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addFolderModal">
+                <i class="bi bi-plus-circle"></i> Новая папка
+            </button>
         </div>
     </div>
 
+    <!-- Панель поиска и массовых операций -->
+    <div class="row mb-3">
+        <div class="col-md-5">
+            <input type="text" class="form-control" id="folderSearch"
+                   placeholder="Поиск папок..." oninput="filterFolders()">
+        </div>
+        {% if session.role in ('admin', 'superadmin') %}
+        <div class="col-md-7 d-flex gap-2 justify-content-end">
+            <div class="form-check form-check-inline align-self-center">
+                <input class="form-check-input" type="checkbox" id="selectAll"
+                       onchange="toggleSelectAll(this)">
+                <label class="form-check-label" for="selectAll">
+                    Выбрать все
+                </label>
+            </div>
+            <button type="button" class="btn btn-outline-danger" id="bulkDeleteBtn"
+                    onclick="confirmBulkDelete()" disabled>
+                <i class="bi bi-trash"></i> Удалить выбранные (<span id="selectedCount">0</span>)
+            </button>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Скрытая форма для массового удаления -->
+    {% if session.role in ('admin', 'superadmin') %}
+    <form method="POST" action="{{ url_for('password_manager.bulk_delete_folders') }}"
+          id="bulkDeleteForm" style="display:none;"></form>
+    {% endif %}
+
+    <!-- Сетка папок -->
     <div class="row" id="folderList">
         {% for folder in folders %}
         <div class="col-md-4 col-lg-3 mb-3 folder-card" data-name="{{ folder.name.lower() }}">
             <div class="card shadow-sm h-100">
+                {% if session.role in ('admin', 'superadmin') %}
+                <div class="card-header py-1 d-flex justify-content-between align-items-center bg-light">
+                    <div class="form-check">
+                        <input class="form-check-input folder-checkbox" type="checkbox"
+                               id="check_{{ folder.id }}" value="{{ folder.id }}"
+                               onchange="updateBulkDeleteState()">
+                        <label class="form-check-label small text-muted" for="check_{{ folder.id }}">
+                            ID {{ folder.id }}
+                        </label>
+                    </div>
+                </div>
+                {% endif %}
                 <div class="card-body d-flex flex-column">
                     <h5 class="card-title">
                         <i class="bi bi-folder text-warning"></i> {{ folder.name }}
                     </h5>
-                    <p class="card-text text-muted small">
-                        Организация: {{ folder.organization.name if folder.organization else 'Общая' }}
+                    <p class="card-text text-muted small flex-grow-1">
+                        Организация:
+                        {% if folder.organization %}
+                            <span class="badge bg-info text-dark">{{ folder.organization.name }}</span>
+                        {% else %}
+                            <span class="badge bg-secondary">Общая</span>
+                        {% endif %}
+                        {% if folder.parent %}
+                        <br><small class="text-muted">
+                            <i class="bi bi-corner-right-down"></i> в папке «{{ folder.parent.name }}»
+                        </small>
+                        {% endif %}
                     </p>
-                    <div class="mt-auto">
-                        <a href="{{ url_for('password_manager.folder_entries', folder_id=folder.id) }}" class="btn btn-outline-primary btn-sm">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <a href="{{ url_for('password_manager.folder_entries', folder_id=folder.id) }}"
+                           class="btn btn-sm btn-outline-primary">
                             <i class="bi bi-key"></i> Открыть
                         </a>
-                        <span class="badge bg-secondary float-end mt-1">{{ folder.entries.count() }} записей</span>
+                        <span class="badge bg-secondary">{{ folder.entries.count() }} записей</span>
                     </div>
+
+                    {% if session.role in ('admin', 'superadmin') %}
+                    <hr class="my-2">
+                    <div class="btn-group btn-group-sm w-100">
+                        <button type="button" class="btn btn-outline-info"
+                                data-bs-toggle="modal"
+                                data-bs-target="#renameFolderModal{{ folder.id }}"
+                                title="Переименовать">
+                            <i class="bi bi-pencil"></i> Переименовать
+                        </button>
+                        <button type="button" class="btn btn-outline-warning"
+                                data-bs-toggle="modal"
+                                data-bs-target="#moveFolderModal{{ folder.id }}"
+                                title="Перенести">
+                            <i class="bi bi-arrow-left-right"></i>
+                        </button>
+                        <button type="button" class="btn btn-outline-danger"
+                                data-bs-toggle="modal"
+                                data-bs-target="#deleteFolderModal{{ folder.id }}"
+                                title="Удалить">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </div>
+                    {% endif %}
                 </div>
             </div>
         </div>
-        {% else %}
-        <div class="col-12">
-            <div class="alert alert-info">Нет папок. Создайте первую папку для хранения паролей.</div>
+
+        {% if session.role in ('admin', 'superadmin') %}
+        <!-- Модалка переименования -->
+        <div class="modal fade" id="renameFolderModal{{ folder.id }}" tabindex="-1">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <form method="POST"
+                          action="{{ url_for('password_manager.rename_folder', folder_id=folder.id) }}">
+                        <div class="modal-header bg-info text-white">
+                            <h5 class="modal-title">
+                                <i class="bi bi-pencil me-2"></i>Переименовать папку
+                            </h5>
+                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="mb-3">
+                                <label class="form-label">Текущее название</label>
+                                <input type="text" class="form-control" value="{{ folder.name }}" disabled>
+                            </div>
+                            <div class="mb-0">
+                                <label class="form-label">Новое название *</label>
+                                <input type="text" class="form-control" name="name"
+                                       value="{{ folder.name }}" required autofocus>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                            <button type="submit" class="btn btn-primary">
+                                <i class="bi bi-check-circle"></i> Сохранить
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
         </div>
+
+        <!-- Модалка удаления -->
+        <div class="modal fade" id="deleteFolderModal{{ folder.id }}" tabindex="-1">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <form method="POST"
+                          action="{{ url_for('password_manager.delete_folder', folder_id=folder.id) }}">
+                        <div class="modal-header bg-danger text-white">
+                            <h5 class="modal-title">
+                                <i class="bi bi-exclamation-triangle me-2"></i>
+                                Удалить папку «{{ folder.name }}»?
+                            </h5>
+                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                        </div>
+                        <div class="modal-body">
+                            {% set entries_count = folder.entries.count() %}
+                            {% set children_count = folder.children|length if folder.children is defined else 0 %}
+                            {% if entries_count > 0 or children_count > 0 %}
+                            <div class="alert alert-warning small">
+                                <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                                <strong>Внимание!</strong> В папке:
+                                <ul class="mb-0 mt-1">
+                                    {% if entries_count > 0 %}
+                                    <li>{{ entries_count }} записей паролей</li>
+                                    {% endif %}
+                                    {% if children_count > 0 %}
+                                    <li>{{ children_count }} вложенных папок</li>
+                                    {% endif %}
+                                </ul>
+                                Всё содержимое будет удалено безвозвратно.
+                            </div>
+                            <input type="hidden" name="force" value="1">
+                            {% else %}
+                            <p>Папка пуста. Удалить её?</p>
+                            {% endif %}
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                            <button type="submit" class="btn btn-danger">
+                                <i class="bi bi-trash"></i> Удалить
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Модалка переноса -->
+        <div class="modal fade" id="moveFolderModal{{ folder.id }}" tabindex="-1">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <form method="POST"
+                          action="{{ url_for('password_manager.move_folder', folder_id=folder.id) }}">
+                        <div class="modal-header bg-primary text-white">
+                            <h5 class="modal-title">
+                                <i class="bi bi-arrow-left-right me-2"></i>
+                                Перенести папку «{{ folder.name }}»
+                            </h5>
+                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="mb-3">
+                                <label class="form-label">Новая организация</label>
+                                <select name="organization_id" class="form-select">
+                                    <option value="">Без организации (общая)</option>
+                                    {% for org in organizations %}
+                                    <option value="{{ org.id }}"
+                                            {% if folder.organization_id == org.id %}selected{% endif %}>
+                                        {{ org.name }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="form-check">
+                                <input type="checkbox" class="form-check-input"
+                                       id="moveChildren{{ folder.id }}"
+                                       name="move_children" value="1" checked>
+                                <label class="form-check-label" for="moveChildren{{ folder.id }}">
+                                    Перенести и вложенные папки
+                                </label>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                            <button type="submit" class="btn btn-primary">
+                                <i class="bi bi-arrow-left-right"></i> Перенести
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+        {% endif %}
         {% endfor %}
     </div>
 </div>
 
+<!-- Модалка создания папки -->
 <div class="modal fade" id="addFolderModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -77,18 +278,130 @@
     </div>
 </div>
 
+<!-- Модалка импорта BearPass -->
+<div class="modal fade" id="importBearPassModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form method="POST" action="{{ url_for('password_manager.import_bearpass') }}"
+                  enctype="multipart/form-data">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title"><i class="bi bi-shield-lock me-2"></i>Импорт из BearPass</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-info small">
+                        <i class="bi bi-info-circle me-1"></i>
+                        В BearPass: <strong>Экспорт → Выгрузить в JSON</strong>.
+                        Загрузите полученный файл.
+                    </div>
+                    <div class="mb-3">
+                        <label for="bearpass_file" class="form-label">JSON-файл BearPass</label>
+                        <input type="file" class="form-control" id="bearpass_file" name="file"
+                               accept=".json" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-upload"></i> Импортировать
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка подтверждения массового удаления -->
+{% if session.role in ('admin', 'superadmin') %}
+<div class="modal fade" id="bulkDeleteModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-danger text-white">
+                <h5 class="modal-title">
+                    <i class="bi bi-exclamation-triangle me-2"></i>Массовое удаление
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p>Вы уверены, что хотите удалить <strong id="bulkDeleteCount">0</strong> папок?</p>
+                <div class="alert alert-danger small mb-0">
+                    <i class="bi bi-exclamation-triangle-fill"></i>
+                    <strong>Все записи паролей</strong>, вложенные папки и прикреплённые файлы
+                    из выбранных папок будут <strong>удалены безвозвратно</strong>.
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="button" class="btn btn-danger" onclick="submitBulkDelete()">
+                    <i class="bi bi-trash"></i> Да, удалить
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <script>
+// ---------- ПОИСК ----------
 function filterFolders() {
-    const query = document.getElementById('folderSearch').value.toLowerCase();
-    const cards = document.querySelectorAll('.folder-card');
-    cards.forEach(card => {
-        const name = card.getAttribute('data-name');
-        if (name.includes(query)) {
-            card.style.display = '';
-        } else {
-            card.style.display = 'none';
-        }
+    const query = document.getElementById('folderSearch').value.toLowerCase().trim();
+    document.querySelectorAll('.folder-card').forEach(card => {
+        const name = card.getAttribute('data-name') || '';
+        card.style.display = !query || name.includes(query) ? '' : 'none';
     });
 }
+
+// ---------- ВЫДЕЛЕНИЕ ПАПОК ----------
+function toggleSelectAll(checkbox) {
+    document.querySelectorAll('.folder-checkbox').forEach(cb => {
+        const card = cb.closest('.folder-card');
+        if (card && card.style.display !== 'none') {
+            cb.checked = checkbox.checked;
+        }
+    });
+    updateBulkDeleteState();
+}
+
+function updateBulkDeleteState() {
+    const checked = document.querySelectorAll('.folder-checkbox:checked');
+    const btn = document.getElementById('bulkDeleteBtn');
+    const count = document.getElementById('selectedCount');
+    if (count) count.textContent = checked.length;
+    if (btn) btn.disabled = checked.length === 0;
+
+    // Синхронизируем "Выбрать все"
+    const all = document.querySelectorAll('.folder-checkbox');
+    const allCb = document.getElementById('selectAll');
+    if (allCb) {
+        allCb.checked = all.length > 0 && checked.length === all.length;
+        allCb.indeterminate = checked.length > 0 && checked.length < all.length;
+    }
+}
+
+// ---------- МАССОВОЕ УДАЛЕНИЕ ----------
+function confirmBulkDelete() {
+    const checked = document.querySelectorAll('.folder-checkbox:checked');
+    if (checked.length === 0) return;
+    document.getElementById('bulkDeleteCount').textContent = checked.length;
+    new bootstrap.Modal(document.getElementById('bulkDeleteModal')).show();
+}
+
+function submitBulkDelete() {
+    const form = document.getElementById('bulkDeleteForm');
+    form.innerHTML = '';
+    document.querySelectorAll('.folder-checkbox:checked').forEach(cb => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'folder_ids';
+        input.value = cb.value;
+        form.appendChild(input);
+    });
+    form.submit();
+}
+
+// ---------- ИНИЦИАЛИЗАЦИЯ ----------
+document.addEventListener('DOMContentLoaded', function () {
+    updateBulkDeleteState();
+});
 </script>
 {% endblock %}

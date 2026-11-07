@@ -31,3 +31,6 @@ alembic
 pytest
 cryptography
 psutil
+weasyprint
+httpx 
+httpcore
