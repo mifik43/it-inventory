@@ -31,7 +31,6 @@ psutil
 weasyprint
 httpx 
 httpcore
-qunicorn
 flask-socketio
 redis
 DoubleRatchet
