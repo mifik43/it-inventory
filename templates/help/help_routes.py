@@ -1,9 +1,9 @@
-from flask import Blueprint, render_template, request, jsonify
+from flask import Blueprint, render_template, request, jsonify, redirect, url_for
 from templates.base.database_helper import db
 from templates.base.requirements import login_required, permissions_required, get_current_user
 from templates.roles.permissions import Permissions
 from models import HelpSection, HelpBlock
-from .help_data import get_help_for_endpoint, HELP_CONTENT
+from .help_data import get_help_for_endpoint
 
 bluprint_help_routes = Blueprint('help', __name__, url_prefix='/help')
 

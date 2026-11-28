@@ -81,7 +81,7 @@
                                     <a href="{{ url_for('password_manager.edit_entry', entry_id=entry.id) }}" class="btn btn-outline-warning" title="Редактировать">
                                         <i class="bi bi-pencil"></i>
                                     </a>
-                                    <form method="POST" action="{{ url_for('password_manager.delete_entry', entry_id=entry.id) }}" style="display:inline;">
+                                    <form method="POST" action="{{ url_for('password_manager.delete_entry', entry_id=entry.id) }}" data-ui="display-inline">
                                         <button type="submit" class="btn btn-outline-danger" onclick="return confirm('Удалить запись?')" title="Удалить">
                                             <i class="bi bi-trash"></i>
                                         </button>

@@ -21,6 +21,7 @@
                     <h6><i class="bi bi-info-circle"></i> Инструкция по импорту:</h6>
                     <ul class="mb-0">
                         <li>Файл должен быть в формате Excel (.xlsx или .xls)</li>
+                        <li>Для записей без organization_id используется выбранная организация. В режиме «Все» заполните organization_id в каждой строке. Для импорта организаций используется parent_id.</li>
                         <li>Столбцы должны соответствовать структуре таблицы</li>
                         <li>Для примера вы можете сначала <a href="{{ url_for('export_data', data_type=data_type) }}" class="alert-link">экспортировать данные</a> и посмотреть структуру файла</li>
                         <li>Существующие записи с одинаковыми данными могут быть продублированы</li>
@@ -113,7 +114,7 @@
                                 <tr><td>email</td><td>text</td><td>нет</td><td>Email</td></tr>
                                 <tr><td>address</td><td>text</td><td>нет</td><td>Адрес</td></tr>
                                 <tr><td>notes</td><td>text</td><td>нет</td><td>Примечания</td></tr>
-                            {% elif simple_data_type == 'todos' %}
+                            {% elif simple_data_type == 'todo' %}
                                 <tr><td>title</td><td>text</td><td>да</td><td>Название задачи</td></tr>
                                 <tr><td>description</td><td>text</td><td>нет</td><td>Описание</td></tr>
                                 <tr><td>status</td><td>text</td><td>да</td><td>Статус</td></tr>

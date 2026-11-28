@@ -44,7 +44,7 @@
             </button>
         </div>
         <div class="card-body p-0">
-            <div id="network" style="height: 700px;"></div>
+            <div id="network" data-ui="height-700px"></div>
         </div>
     </div>
 </div>
@@ -67,7 +67,7 @@
                 <div id="viewNodeComment" class="text-muted mb-3"></div>
 
                 <!-- Учётные данные -->
-                <div id="viewNodeCredentials" style="display:none;">
+                <div id="viewNodeCredentials" data-ui="display-none">
                     <hr>
                     <h6 class="text-muted mb-2"><i class="bi bi-key"></i> Учётные данные</h6>
                     <table class="table table-sm">
@@ -122,7 +122,7 @@ const NODE_STYLES = {
 
 const rawData = {{ diagram.data|safe }};
 const data = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
-const DIAGRAM_ID = {{ diagram.id }};
+const revealURL = {{ url_for('articles.diagram_node_password', diagram_id=diagram.id, node_id='__NODE__')|tojson }};
 
 const nodes = (data.nodes || []).map(n => {
     const s = NODE_STYLES[n.type] || NODE_STYLES.other;
@@ -215,8 +215,8 @@ async function togglePassword() {
         btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Загрузка...';
         btn.disabled = true;
         try {
-            const url = `/articles/diagrams/${DIAGRAM_ID}/node/${encodeURIComponent(currentNode.id)}/password`;
-            const res = await fetch(url);
+            const url = revealURL.replace('__NODE__', encodeURIComponent(currentNode.id));
+            const res = await fetch(url, {method: 'POST', headers: {'X-Vault-Action': 'reveal'}, cache: 'no-store'});
             const result = await res.json();
             if (result.success) {
                 cachedPassword = result.password || '';

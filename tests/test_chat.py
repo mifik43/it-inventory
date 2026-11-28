@@ -1,0 +1,308 @@
+"""Chat-only app: does not import app.py, open the inventory DB or start pollers."""
+
+import base64
+import os
+import subprocess
+import uuid
+from sqlalchemy.engine import URL
+from pathlib import Path
+
+from templates.auth.session_security import credential_stamp
+import pytest
+from flask import Flask
+from flask_socketio import SocketIO
+from nacl.public import Box, PrivateKey
+from nacl.secret import SecretBox
+from nacl.utils import random
+
+from models import Organization, User
+from templates.base.database_helper import db
+from templates.chat.chat_models import ChatMessage
+from templates.chat.chat_events import register_chat_handlers
+from templates.chat.chat_routes import bluprint_chat_routes
+
+
+def chat_app():
+    root = Path(__file__).resolve().parents[1]
+    app = Flask("chat-test", root_path=str(root))
+    uri = "sqlite://"
+    pg_socket = os.getenv("CHAT_TEST_PG_SOCKET")
+    if pg_socket:
+        # Only a private Unix socket explicitly supplied by the test runner.
+        if not Path(pg_socket).is_absolute() or Path(pg_socket).stat().st_mode & 0o077:
+            raise ValueError("Expected a private PostgreSQL test socket directory")
+        name = "chat_test_" + uuid.uuid4().hex
+        subprocess.run(
+            ["createdb", "-h", pg_socket, "-p", "55432", "-U", "chat_test", name],
+            check=True,
+        )
+        uri = URL.create(
+            "postgresql+psycopg2",
+            username="chat_test",
+            database=name,
+            query={"host": pg_socket, "port": "55432"},
+        )
+    app.config.update(TESTING=True, SECRET_KEY="test-only", SQLALCHEMY_DATABASE_URI=uri)
+    db.init_app(app)
+    app.register_blueprint(bluprint_chat_routes)
+    socket = SocketIO(app, async_mode="threading")
+    register_chat_handlers(socket)
+    with app.app_context():
+        db.create_all()
+        db.session.add_all([Organization(id=i, name=str(i)) for i in [1, 2]])
+        db.session.add_all(
+            [
+                User(
+                    id=i,
+                    username=f"u{i}",
+                    password_hash="unused",
+                    organization_id=2 if i == 3 else 1,
+                )
+                for i in (1, 2, 3)
+            ]
+        )
+        db.session.commit()
+    return app, socket
+
+
+def signed_in(app, uid):
+    c = app.test_client()
+    with app.app_context(), c.session_transaction() as sess:
+        sess["credential_stamp"] = credential_stamp(db.session.get(User, uid))
+        sess["user_id"] = uid
+    c.environ_base["HTTP_X_CHAT_USER"] = str(uid)
+    return c
+
+
+@pytest.fixture
+def chat():
+    return chat_app()
+
+
+def test_isolation(chat):
+    app, socket = chat
+    a, b, outsider = [signed_in(app, i) for i in (1, 2, 3)]
+    assert not socket.test_client(app).is_connected()
+    assert app.test_client().get("/chat/").status_code == 401
+    assert a.get("/chat/").status_code == 200
+    assert (
+        a.post("/chat/api/rooms", json={"name": "x", "organization_id": 2}).status_code
+        == 403
+    )
+    assert a.get("/chat/api/rooms", headers={"X-Chat-User": "2"}).status_code == 403
+    a.set_cookie("current_org_id", "2")
+    assert a.post("/chat/api/rooms", json={"name": "x"}).status_code == 403
+    a.delete_cookie("current_org_id")
+    assert a.post("/chat/api/dm/3").status_code == 403
+    rid = a.post("/chat/api/rooms", json={"name": "private", "is_private": True}).json[
+        "id"
+    ]
+    for c in (b, outsider):
+        assert not c.get("/chat/api/rooms").json
+        assert c.get(f"/chat/api/rooms/{rid}/messages").status_code == 403
+        assert c.get(f"/chat/api/rooms/{rid}/members").status_code == 403
+
+
+def test_encrypted_delivery(chat):
+    app, socket = chat
+    a, b = [signed_in(app, i) for i in (1, 2)]
+    sub = socket.test_client(app, flask_test_client=b)
+    keys = [PrivateKey.generate(), PrivateKey.generate()]
+    b64 = lambda v: base64.b64encode(v).decode()
+    pubs = {str(i): b64(bytes(k.public_key)) for i, k in enumerate(keys, 1)}
+    for i, c in enumerate((a, b), 1):
+        assert (
+            c.post("/chat/api/me/key", json={"public_key": pubs[str(i)]}).status_code
+            == 200
+        )
+    assert b.post("/chat/api/me/key", json={"public_key": pubs["1"]}).status_code == 409
+    rid = a.post("/chat/api/dm/2").json["id"]
+    url = f"/chat/api/rooms/{rid}/messages"
+    key = random(32)
+    text = b"test message"
+    encrypted = SecretBox(key).encrypt(text)
+    packet = dict(
+        keys=pubs,
+        envelopes={
+            str(i): b64(Box(keys[0], k.public_key).encrypt(key))
+            for i, k in enumerate(keys, 1)
+        },
+        ciphertext=b64(encrypted),
+        message_type="text",
+    )
+    assert a.post(url, json=packet).status_code == 201
+    assert any(e["name"] == "chat_refresh" for e in sub.get_received())
+    for c, k in zip((a, b), keys):
+        msg = c.get(url).json[0]
+        unwrapped = Box(k, keys[0].public_key).decrypt(
+            base64.b64decode(msg["envelope"])
+        )
+        assert SecretBox(unwrapped).decrypt(base64.b64decode(msg["ciphertext"])) == text
+    with app.app_context():
+        assert text.decode() not in ChatMessage.query.one().ciphertext
+    assert a.delete(f"/chat/api/rooms/{rid}/members/2").status_code == 200
+    assert b.get(url).status_code == 403
+    assert a.post(url, json=packet).status_code == 409
+
+
+def test_pairing_mailbox(chat):
+    from templates.chat.pairing import ChatPairing
+    from nacl.public import SealedBox
+
+    app, _ = chat
+    trusted, phone, other = [signed_in(app, i) for i in (1, 1, 2)]
+    root = "/chat/api/pairing"
+    key, ephemeral = PrivateKey.generate(), PrivateKey.generate()
+
+    def b64(data):
+        return base64.b64encode(bytes(data)).decode()
+
+    assert (
+        trusted.post(
+            "/chat/api/me/key", json={"public_key": b64(key.public_key)}
+        ).status_code
+        == 200
+    )
+
+    def create():
+        return phone.post(root, json={"public_key": b64(ephemeral.public_key)})
+
+    r = create().json
+    path = f"{root}/{r['id']}"
+    claim = {"claim": r["claim"]}
+    assert phone.post(path + "/receive", json=claim).json == {"envelope": None}
+    assert other.get(root).json == []
+    assert other.post(path + "/receive", json=claim).status_code == 404
+    assert trusted.post(path + "/receive", json={"claim": "x" * 43}).status_code == 403
+    assert "claim" not in trusted.get(root).json[0]
+    env = {"envelope": b64(SealedBox(ephemeral.public_key).encrypt(bytes(key)))}
+    assert other.post(path + "/approve", json=env).status_code == 404
+    assert trusted.post(path + "/approve", json=env).status_code == 200
+    assert trusted.post(path + "/approve", json=env).status_code == 409
+    assert SealedBox(ephemeral).decrypt(
+        base64.b64decode(phone.post(path + "/receive", json=claim).json["envelope"])
+    ) == bytes(key)
+    assert phone.delete(path).status_code == 200
+    assert phone.post(path + "/receive", json=claim).status_code == 404
+    rows = [create().json for _ in range(3)]
+    assert create().status_code == 429
+    with app.app_context():
+        db.session.get(ChatPairing, rows[0]["id"]).expires = 0
+        db.session.commit()
+    assert (
+        phone.post(
+            f"{root}/{rows[0]['id']}/receive", json={"claim": rows[0]["claim"]}
+        ).status_code
+        == 404
+    )
+    assert create().status_code == 201
+
+
+def test_superadmin_lists_users_and_creates_room(chat):
+    from templates.roles.database_roles import save_role, save_roles_to_user_by_id
+    from templates.roles.permissions import create_full_access_role
+
+    app, _ = chat
+    with app.app_context():
+        role = create_full_access_role()
+        save_role(role, db=db.session)
+        save_roles_to_user_by_id(1, [role.id], db=db.session)
+    admin = signed_in(app, 1)
+    admin.set_cookie('current_org_id', 'all')
+    response = admin.get('/chat/api/users')
+    assert response.status_code == 200
+    assert {u['id'] for u in response.json} == {1, 2, 3}
+    assert admin.get('/chat/api/rooms').json == []
+    assert admin.get('/chat/api/contacts').status_code == 200
+    admin.set_cookie('current_org_id', '2')
+    result = admin.post('/chat/api/rooms', json={'name':'Команда', 'member_ids':[3], 'is_private':True})
+    assert result.status_code == 201
+    assert signed_in(app, 3).get('/chat/api/rooms').json[0]['id'] == result.json['id']
+    assert signed_in(app, 2).get('/chat/api/rooms').json == []
+
+
+@pytest.mark.parametrize('social_enabled', [False, True])
+def test_chat_menu_without_role(chat, social_enabled):
+    from flask import session
+    from templates.base.navigation import create_social_menu
+    from models import ModuleSettings
+
+    app, _ = chat
+    with app.app_context():
+        db.session.add(ModuleSettings(module_key='social', display_name='Соцсети', is_enabled=social_enabled))
+        db.session.get(User, 2).organization_id = None
+        db.session.commit()
+    with app.test_request_context('/'):
+        assert create_social_menu().draw('index') == ''
+    with app.test_request_context('/chat/'):
+        session['credential_stamp'] = credential_stamp(db.session.get(User, 2))
+        session['user_id'] = 2
+        menu = create_social_menu().draw('chat.chat_page')
+        assert 'href="/chat/"' in menu and 'Чат' in menu
+        assert 'Настройки платформ' not in menu and 'История публикаций' not in menu
+    assert signed_in(app, 2).get('/chat/').status_code == 200
+    assert app.test_client().get('/chat/').status_code == 401
+
+
+def grant_broadcast(app, uid=1):
+    from templates.roles.database_roles import save_role, save_roles_to_user_by_id
+    from templates.roles.permissions import Role, Permissions
+    with app.app_context():
+        role = Role(None, 'Рассылка', permissions={Permissions.organizations_manage_all})
+        save_role(role, db=db.session)
+        save_roles_to_user_by_id(uid, [role.id], db=db.session)
+
+
+def test_broadcast_privacy_and_scope(chat):
+    app, _ = chat
+    grant_broadcast(app)
+    admin, bob, eve = [signed_in(app,i) for i in (1,2,3)]
+    url='/chat/api/broadcast/audience'
+    assert bob.get(url).status_code == 403
+    assert admin.get(url).json == []
+    assert admin.post('/chat/api/contacts',json={'user_id':2}).status_code == 200
+    assert [p['id'] for p in admin.get(url).json]==[2]
+    assert admin.get(url+'?scope=contacts&organization_id=2').json==[]
+    assert [p['id'] for p in admin.get(url+'?scope=employees&organization_id=2').json]==[3]
+    assert not any(p['ready'] for p in admin.get(url+'?scope=employees').json)
+    clients={1:admin,2:bob,3:eve}; keys={uid:PrivateKey.generate() for uid in clients}
+    def b64(data):return base64.b64encode(bytes(data)).decode()
+    for uid,c in clients.items():assert c.post('/chat/api/me/key',json={'public_key':b64(keys[uid].public_key)}).status_code==200
+    room_ids=[]
+    for uid in (2,3):
+        rid=admin.post(f'/chat/api/dm/{uid}').json['id'];room_ids.append(rid)
+        assert admin.post(f'/chat/api/dm/{uid}').json['id']==rid
+        msgkey=random(32); msgurl=f'/chat/api/rooms/{rid}/messages'
+        packet=dict(keys={str(i):b64(keys[i].public_key) for i in (1,uid)},envelopes={str(i):b64(Box(keys[1],keys[i].public_key).encrypt(msgkey)) for i in (1,uid)},message_type='text',ciphertext=b64(SecretBox(msgkey).encrypt(b'encrypted notice')),broadcast={'scope':'employees','organization_id':3,'peer_id':uid})
+        assert admin.post(msgurl,json=packet).status_code==409
+        packet['broadcast']['organization_id']=None
+        assert clients[uid].post(msgurl,json=packet).status_code==403
+        if uid==3:
+            packet['broadcast']['scope']='contacts';assert admin.post(msgurl,json=packet).status_code==409
+            packet['broadcast']['scope']='employees'
+        assert admin.post(msgurl,json=packet).status_code==201
+        data=clients[uid].get(msgurl).json[0]
+        assert 'envelopes' not in data and SecretBox(Box(keys[uid],keys[1].public_key).decrypt(base64.b64decode(data['envelope']))).decrypt(base64.b64decode(data['ciphertext']))==b'encrypted notice'
+        assert clients[5-uid].get(msgurl).status_code==403
+        assert clients[uid].get('/chat/api/rooms').json[0]['name']=='u1'
+    assert len(set(room_ids))==2
+
+
+def test_invite_across_sites_and_without_site(chat):
+    app, _ = chat
+    grant_broadcast(app)
+    with app.app_context():
+        db.session.get(User, 2).organization_id = None
+        db.session.commit()
+    admin, invited, outside = [signed_in(app, uid) for uid in (1, 2, 3)]
+    room = admin.post('/chat/api/rooms', json=dict(name='Отдел', is_private=True, is_group=True, organization_id=1, member_ids=[3])).json['id']
+    root = f'/chat/api/rooms/{room}'
+    assert invited.get(root+'/members').status_code == 403
+    assert [u['id'] for u in admin.get(f'/chat/api/users?room_id={room}').json] == [2]
+    assert outside.post(root+'/members', json={'user_id':2}).status_code == 403
+    assert admin.post(root+'/members', json={'user_id':2}).status_code == 200
+    assert {u['user_id'] for u in invited.get(root+'/members').json} == {1,2,3}
+    assert room in [r['id'] for r in invited.get('/chat/api/rooms').json]
+    assert admin.delete(root+'/members/2').status_code == 200
+    assert invited.get(root+'/messages').status_code == 403
+    assert invited.get('/chat/api/broadcast/organizations').status_code == 403

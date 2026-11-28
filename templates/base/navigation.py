@@ -1,6 +1,5 @@
-from .requirements import get_current_user
-from templates.roles.permissions import Permissions, Role
-from templates.roles.database_roles import read_roles_for_user
+from .requirements import get_current_user, get_current_user_permissions
+from templates.roles.permissions import Permissions
 from flask import url_for
 from .module_registry import is_module_enabled
 
@@ -40,8 +39,7 @@ class MenuItem(DrawableMenuItem):
             return False
         if len(self.permissions) == 0:
             return True
-        user_roles = read_roles_for_user(user.id)
-        user_permissions = Role.get_effective_permissions(user_roles)
+        user_permissions = get_current_user_permissions()
         for p in self.permissions:
             if p in user_permissions:
                 return True
@@ -443,26 +441,37 @@ def create_security_menu():
 # ========== СОЦСЕТИ (тест) ==========
 
 def create_social_menu():
-    menu = DropDownMenu(name="Соцсети (тест)", icon="bi-share", module_key="social")
+    menu = DropDownMenu(name="Соцсети", icon="bi-share")
+
+    menu.add_item(MenuItem(
+        button_class="dropdown-item", icon="bi-chat-dots", name="Чат",
+        url="chat.chat_page",
+        urls_to_be_active=['chat.chat_page'],
+        permissions=[],
+    ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-clock-history", name="История публикаций",
         url="social.social_history",
+        module_key="social",
         urls_to_be_active=['social.social_history'],
         permissions=[Permissions.social_read, Permissions.social_manage],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-calendar-event", name="Запланированные",
         url="social.scheduled_posts",
+        module_key="social",
         urls_to_be_active=['social.scheduled_posts'],
         permissions=[Permissions.social_read, Permissions.social_manage],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-gear", name="Настройки платформ",
         url="social.social_platforms",
+        module_key="social",
         urls_to_be_active=['social.social_platforms'],
         permissions=[Permissions.social_manage],
     ))
-    return menu
+
+    return menu    
 
 
 # ========== ЧЕК-ЛИСТ ==========
@@ -504,6 +513,9 @@ def create_main_menu():
 
     # Организации
     menu.add_item(create_organizations_menu())
+    menu.add_item(MenuItem('bi-receipt', 'Внутренние расходы', 'expenses.report',
+                           ['expenses.report'], [Permissions.expenses_view, Permissions.expenses_manage],
+                           module_key='expenses'))
 
     # База знаний (со схемами и графом связей)
     menu.add_item(create_knowledge_base_menu())

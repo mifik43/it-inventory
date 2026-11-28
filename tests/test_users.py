@@ -15,7 +15,7 @@ def test_login_post_success(client):
     """Тест успешного POST /login"""
     response = client.post('/users/login', data={
         'username': 'admin',
-        'password': 'admin123'
+        'password': 'test-admin-password'
     })
     assert response.status_code == 302
     # Проверяем, что сессия установлена
@@ -42,7 +42,7 @@ def test_logout(logged_in_admin):
     with logged_in_admin.session_transaction() as sess:
         assert 'user_id' in sess
 
-    response = logged_in_admin.get('/users/logout', follow_redirects=True)
+    response = logged_in_admin.post('/users/logout', follow_redirects=True)
     assert response.status_code == 200
 
     with logged_in_admin.session_transaction() as sess:
@@ -66,9 +66,9 @@ def test_change_password(logged_in_admin):
     db.session.remove()
 
     response = logged_in_admin.post('/users/change_password', data={
-        'old_password': 'admin123',
-        'new_password': 'newpass123',
-        'confirm_password': 'newpass123'
+        'old_password': 'test-admin-password',
+        'new_password': 'new-test-password',
+        'confirm_password': 'new-test-password'
     }, follow_redirects=True)
     assert response.status_code == 200
 
@@ -94,7 +94,7 @@ def test_create_user(logged_in_admin):
     """Тест создания пользователя"""
     response = logged_in_admin.post('/users/admin/create', data={
         'username': 'newuser',
-        'password': 'newpass',
+        'password': 'new-test-password',
         'role': 'user',
         'email': 'new@test.com',
         'full_name': 'New User'

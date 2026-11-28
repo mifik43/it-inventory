@@ -66,8 +66,8 @@
                 <td>{{ device.organization.name if device.organization else 'Без организации' }}</td>
                 <td>
                     <a href="{{ url_for('devices.edit_device', device_id=device.id) }}" class="btn btn-sm btn-outline-primary">Редактировать</a>
-                    <a href="{{ url_for('devices.delete_device', device_id=device.id) }}" class="btn btn-sm btn-outline-danger" 
-                       onclick="return confirm('Удалить устройство?')">Удалить</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('devices.equipment', device_id=device.id) }}">Оборудование</a>
+                    <form method="post" class="d-inline" action="{{ url_for('devices.delete_device', device_id=device.id) }}" onsubmit="return confirm('Удалить устройство и его оборудование?')"><button class="btn btn-sm btn-outline-danger">Удалить</button></form>
                 </td>
             </tr>
             {% else %}

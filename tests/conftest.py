@@ -13,6 +13,8 @@ from templates.roles.database_roles import (
 @pytest.fixture(autouse=True)
 def test_env(monkeypatch):
     """Автоматически применяется для всех тестов в файле"""
+    monkeypatch.setenv("INITIAL_ADMIN_PASSWORD", "test-admin-password")
+    monkeypatch.setattr(config, "SECRET_KEY", "test-only")
     monkeypatch.setenv("POSTGRES_HOST", "localhost")
     monkeypatch.setenv("POSTGRES_PORT", "5432")
     monkeypatch.setenv("POSTGRES_DB", "test_db")
@@ -23,12 +25,17 @@ def test_env(monkeypatch):
 @pytest.fixture()
 def app_and_db():
     print("Init new db")
+    monkey_uri = get_connection_string()
+    if config.SQLALCHEMY_DATABASE_URI != monkey_uri:
+        pytest.skip("Для интеграционных тестов задайте параметры отдельной PostgreSQL test_db до запуска pytest")
     from app import app
     #app = Flask("Test")
     #app.config.from_object(config)
     with app.app_context():
         #db.init_app(app)
         print("Drop all data before test")
+        if db.engine.url.database != 'test_db':
+            pytest.fail('Отказ от очистки нетестовой базы')
         db.drop_all()
         print("Create new tables")
         db.create_all()
@@ -58,14 +65,16 @@ def app_and_db():
 @pytest.fixture()
 def client(app_and_db):
     app, session = app_and_db
-    yield app.test_client()
+    client = app.test_client()
+    client.environ_base['HTTP_ORIGIN'] = 'http://localhost'
+    yield client
 
 @pytest.fixture()
 def logged_in_admin(client):
     """Тест успешного POST /login"""
     response = client.post('/users/login', data={
         'username': 'admin',
-        'password': 'admin123'
+        'password': 'test-admin-password'
     })
     assert response.status_code == 302
     # Проверяем, что сессия установлена

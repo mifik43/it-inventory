@@ -7,7 +7,8 @@
     <title>KKM Server Central Dashboard</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
-    <style>[x-cloak] { display: none !important; }</style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/kkm/base.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen font-sans" x-data="dashboard()">
     {% block content %}{% endblock %}

@@ -1,4 +1,4 @@
-import os
+from pathlib import Path
 import uuid
 from datetime import datetime
 from flask import (Blueprint, render_template, request, redirect, url_for,
@@ -16,8 +16,19 @@ from models import (Document, DocumentCategory, DocumentVersion, DocumentApprova
 
 bluprint_documents = Blueprint('documents', __name__, url_prefix='/documents')
 
-UPLOAD_FOLDER = 'static/uploads/documents'
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+def document_path(key):
+    """Only resolve flat document keys, including pre-migration records."""
+    path = Path(key)
+    if path.parent == Path('uploads/documents'):
+        root = Path(current_app.static_folder) / 'uploads/documents'
+    elif path.parent == Path('documents'):
+        root = Path(current_app.instance_path) / 'documents'
+    else:
+        raise ValueError('Недопустимый путь к документу')
+    candidate = root / path.name
+    if candidate.resolve().parent != root.absolute():
+        raise ValueError('Недопустимый путь к документу')
+    return candidate
 
 ALLOWED_EXTENSIONS = {
     'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
@@ -52,11 +63,13 @@ def save_file(file, doc_id):
     original = secure_filename(file.filename)
     ext = original.rsplit('.', 1)[1].lower() if '.' in original else 'bin'
     unique = f"{doc_id}_{uuid.uuid4().hex[:12]}.{ext}"
-    filepath = os.path.join(UPLOAD_FOLDER, unique)
+    key = f'documents/{unique}'
+    filepath = document_path(key)
+    filepath.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     file.save(filepath)
 
     return {
-        'filepath': f"uploads/documents/{unique}",
+        'filepath': key,
         'filename': original,
         'filesize': size,
         'mime_type': file.mimetype,
@@ -145,7 +158,7 @@ def index():
         query = query.filter(or_(
             Document.author_id == user.id,
             Document.responsible_id == user.id,
-            Document.organization_id == user.organization_id,
+            and_(Document.organization_id.isnot(None), Document.organization_id == user.organization_id),
             Document.id.in_(subq_docs),
         ))
 
@@ -389,8 +402,8 @@ def download(doc_id, version_id):
         flash('Версия не принадлежит документу', 'error')
         return redirect(url_for('documents.view', doc_id=doc_id))
 
-    full_path = os.path.join('static', version.file_path)
-    if not os.path.exists(full_path):
+    full_path = document_path(version.filepath)
+    if not full_path.is_file():
         flash('Файл не найден на диске', 'error')
         return redirect(url_for('documents.view', doc_id=doc_id))
 
@@ -616,9 +629,7 @@ def delete(doc_id):
     # Удаляем файлы с диска
     for v in doc.versions:
         try:
-            full_path = os.path.join('static', v.file_path)
-            if os.path.exists(full_path):
-                os.remove(full_path)
+            document_path(v.filepath).unlink(missing_ok=True)
         except Exception:
             pass
 

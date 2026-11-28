@@ -4,7 +4,8 @@ from flask import (Blueprint, render_template, request, redirect,
                    url_for, flash, jsonify, send_file)
 
 from templates.base.database_helper import db
-from templates.base.requirements import login_required as req_login_required
+from templates.base.requirements import login_required as req_login_required, permissions_required
+from templates.roles.permissions import Permissions
 from models import ChecklistTask, ChecklistHistory, User, Shift, WorkPattern
 from sqlalchemy import func, desc
 
@@ -449,40 +450,13 @@ def checklist_stats():
 
 @bluprint_checklist_routes.route('/checklist/export')
 @req_login_required
+@permissions_required(Permissions.checklist_export)
 def export_checklist():
-    """Экспорт чек-листа в Excel."""
-    try:
-        from excel_utils import export_checklist_to_excel
-        filename, excel_file = export_checklist_to_excel()
-        return send_file(
-            excel_file,
-            download_name=filename,
-            as_attachment=True,
-            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        )
-    except Exception as e:
-        flash(f'Ошибка при экспорте: {str(e)}', 'error')
-        return redirect(url_for('checklist.checklist'))
+    return redirect(url_for('export_data', data_type='checklist.checklist'))
 
 
 @bluprint_checklist_routes.route('/checklist/import', methods=['GET', 'POST'])
 @req_login_required
+@permissions_required(Permissions.checklist_manage)
 def import_checklist():
-    """Импорт чек-листа из Excel."""
-    if request.method == 'POST':
-        if 'excel_file' not in request.files:
-            flash('Файл не выбран', 'error')
-            return redirect(request.url)
-        file = request.files['excel_file']
-        if file.filename == '':
-            flash('Файл не выбран', 'error')
-            return redirect(request.url)
-        try:
-            from excel_utils import import_checklist_from_excel
-            success, message = import_checklist_from_excel(file)
-            flash(message, 'success' if success else 'error')
-            return redirect(url_for('checklist.checklist'))
-        except Exception as e:
-            flash(f'Ошибка при импорте: {str(e)}', 'error')
-            return redirect(request.url)
-    return render_template('checklist/import.html')
+    return redirect(url_for('import_data', data_type='checklist.checklist'), code=307)

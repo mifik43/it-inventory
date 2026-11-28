@@ -153,7 +153,7 @@
                         <h6 class="mb-0">Содержимое</h6>
                         <small class="text-muted" id="counters">0 узлов, 0 связей</small>
                     </div>
-                    <div class="card-body" style="max-height: 400px; overflow-y: auto;">
+                    <div class="card-body" data-ui="max-height-400px-overflow-y-auto">
                         <div class="input-group input-group-sm mb-2">
                             <span class="input-group-text"><i class="bi bi-search"></i></span>
                             <input type="text" class="form-control form-control-sm"
@@ -186,7 +186,7 @@
                         </div>
                     </div>
                     <div class="card-body p-0">
-                        <div id="network" style="height: 650px;"></div>
+                        <div id="network" data-ui="height-650px"></div>
                     </div>
                 </div>
             </div>
@@ -302,21 +302,7 @@
     </div>
 </div>
 
-<style>
-.icon-preview {
-    width: 24px; height: 24px; display: inline-flex;
-    align-items: center; justify-content: center;
-    border-radius: 4px; color: white; font-size: 14px;
-    margin-right: 6px;
-}
-.node-item, .edge-item {
-    display: flex; align-items: flex-start; justify-content: space-between;
-    padding: 6px 8px; border-radius: 4px; margin-bottom: 3px;
-    background: #f8f9fa; font-size: 0.85rem; transition: background 0.15s;
-    gap: 6px;
-}
-.node-item:hover, .edge-item:hover { background: #e9ecef; }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/knowledge/diagrams/diagram_form.css') }}">
 
 <script>
 let diagramData = {{ (diagram.data if diagram else '{"nodes":[],"edges":[]}')|safe }};
@@ -402,8 +388,8 @@ function updateLists() {
         const el = document.createElement('div');
         el.className = 'node-item';
         el.innerHTML = `
-            <span style="cursor:pointer; flex-grow:1; min-width:0;" onclick="openEditNode('${n.id}')">
-                <span class="icon-preview" style="background:${style.color}">
+            <span data-ui="cursor-pointer-flex-grow-1-min-width-0" onclick="openEditNode('${n.id}')">
+                <span class="icon-preview" data-bg-color="${style.color}">
                     <i class="fas ${style.icon}"></i>
                 </span>
                 ${escapeHtml(n.label)}
@@ -434,7 +420,7 @@ function updateLists() {
         const el = document.createElement('div');
         el.className = 'edge-item';
         el.innerHTML = `
-            <span style="cursor:pointer; flex-grow:1;" onclick="openEditEdge(${idx})">
+            <span data-ui="cursor-pointer-flex-grow-1" onclick="openEditEdge(${idx})">
                 ${escapeHtml(fromNode ? fromNode.label : e.from)}
                 <i class="bi bi-arrow-right"></i>
                 ${escapeHtml(toNode ? toNode.label : e.to)}

@@ -1,0 +1,8 @@
+{
+    "version": "0.2.0",
+    "configurations": [{
+        "name": "IT Inventory (локально)", "type": "debugpy", "request": "launch",
+        "program": "${workspaceFolder}/app.py", "cwd": "${workspaceFolder}",
+        "python": "${workspaceFolder}/.venv/bin/python", "console": "integratedTerminal"
+    }]
+}

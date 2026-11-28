@@ -1,6 +1,7 @@
 # Список всех модулей системы.
 # Ключ используется как идентификатор, display_name — отображаемое имя.
 MODULES = [
+    {'key': 'expenses', 'name': 'Внутренние расходы', 'icon': 'bi-receipt'},
     {'key': 'devices',        'name': 'Устройства',              'icon': 'bi-pc-display'},
     {'key': 'providers',      'name': 'Провайдеры',              'icon': 'bi-wifi'},
     {'key': 'guest_wifi',     'name': 'Гостевой WiFi',           'icon': 'bi-router'},

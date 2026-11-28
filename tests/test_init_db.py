@@ -15,10 +15,10 @@ def test_environment():
 
 def test_new_db(app_and_db):
     from templates.auth.users import User
-    assert User.query.count() == 2
+    assert User.query.count() == 1
 
     user = User.query.filter_by(username="admin").first()
     assert user.username == "admin"
 
     user = User.query.filter_by(username="user").first()
-    assert user.username == "user"
+    assert user is None

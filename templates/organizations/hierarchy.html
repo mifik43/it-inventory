@@ -10,7 +10,7 @@
             <ul class="list-unstyled">
                 {% for node in tree recursive %}
                 <li>
-                    <div style="padding-left: {{ node.level * 30 }}px;">
+                    <div data-depth="{{ node.level|int }}">
                         <i class="bi bi-building"></i>
                         <strong>{{ node.name }}</strong>
                         <span class="badge bg-secondary">{{ node.type }}</span>

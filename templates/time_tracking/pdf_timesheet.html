@@ -3,96 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <title>Табель {{ month_name }} {{ year }}</title>
-    <style>
-        @page {
-            size: A4 landscape;
-            margin: 10mm;
-        }
-        body {
-            font-family: 'DejaVu Sans', Arial, sans-serif;
-            font-size: 8pt;
-            color: #333;
-        }
-        h1 {
-            text-align: center;
-            font-size: 14pt;
-            margin: 0 0 3mm 0;
-        }
-        h2 {
-            font-size: 11pt;
-            margin: 5mm 0 3mm 0;
-            border-bottom: 1px solid #999;
-            padding-bottom: 1mm;
-        }
-        .legend {
-            text-align: center;
-            font-size: 7pt;
-            color: #666;
-            margin-bottom: 3mm;
-        }
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 7pt;
-        }
-        th, td {
-            border: 1px solid #999;
-            padding: 1mm 0.5mm;
-            text-align: center;
-            vertical-align: middle;
-        }
-        th {
-            background: #d9e1f2;
-            font-weight: bold;
-        }
-        td.name {
-            text-align: left;
-            font-weight: bold;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            max-width: 40mm;
-        }
-        td.site {
-            text-align: left;
-            font-size: 6.5pt;
-            max-width: 30mm;
-            overflow: hidden;
-        }
-        .weekend {
-            background: #f2f2f2;
-        }
-        .absence {
-            background: #fff2cc;
-            font-weight: bold;
-        }
-        .low-hours {
-            background: #f8cbad;
-            color: #a03000;
-            font-weight: bold;
-        }
-        .total {
-            background: #e2efda;
-            font-weight: bold;
-        }
-        .summary-table {
-            width: 60%;
-            margin-top: 5mm;
-        }
-        .summary-table td {
-            text-align: left;
-        }
-        .summary-table .num {
-            text-align: right;
-        }
-        .footer {
-            margin-top: 5mm;
-            font-size: 7pt;
-            color: #666;
-            display: flex;
-            justify-content: space-between;
-        }
-    </style>
+    
 </head>
 <body>
 
@@ -154,7 +65,7 @@
             <td class="num">{{ stat.hours }}</td>
         </tr>
         {% endfor %}
-        <tr style="font-weight: bold; background: #e2efda;">
+        <tr data-ui="font-weight-bold-background-e2efda">
             <td>ИТОГО</td>
             <td class="num">{{ sites_stats.values()|sum(attribute='employees') }}</td>
             <td class="num">{{ sites_stats.values()|sum(attribute='hours')|round(2) }}</td>

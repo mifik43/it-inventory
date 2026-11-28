@@ -11,3 +11,8 @@ env
 *.log
 *.db
 *.sqlite3
+instance/
+static/uploads/password_files/
+static/uploads/documents/
+.venv/
+*.7z

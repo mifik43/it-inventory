@@ -7,6 +7,37 @@ from sqlalchemy.orm import relationship, backref
 # ОСНОВНЫЕ МОДЕЛИ
 # ============================================================
 
+class LoginWindow(db.Model):
+    __tablename__ = 'login_windows'
+    bucket = Column(String(64), primary_key=True)
+    expires = Column(Integer, nullable=False, index=True)
+    attempts = Column(Integer, nullable=False)
+
+
+class InternalExpense(db.Model):
+    __tablename__ = 'internal_expenses'
+    __table_args__ = (db.Index('ix_internal_expenses_org_month', 'organization_id', 'month'),)
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    month = Column(Date, nullable=False)
+    category = Column(String(20), nullable=False)
+    amount_kopecks = Column(db.BigInteger, nullable=False)
+    description = Column(String(250), nullable=False)
+    created_by = Column(Integer, nullable=False)  # historical ID survives account deletion
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    request_key = Column(String(36), nullable=False, unique=True)
+    reversal_of = Column(Integer, ForeignKey('internal_expenses.id'), unique=True)
+
+
+class VaultReadEvent(db.Model):
+    __tablename__ = 'vault_read_events'
+    id = Column(Integer, primary_key=True)
+    # Historical identifiers must survive deletion of the user or entry.
+    user_id = Column(Integer, nullable=False, index=True)
+    entry_id = Column(Integer, nullable=False, index=True)
+    issued_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class User(db.Model):
     __tablename__ = 'users'
     
@@ -54,6 +85,19 @@ class Device(db.Model):
     organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     
     organization = relationship('Organization', backref='devices')
+
+
+class DeviceEquipment(db.Model):
+    """Организация определяется устройством, секрет хранится только в хранилище."""
+    __tablename__ = 'device_equipment'
+    id = Column(Integer, primary_key=True)
+    device_id = Column(Integer, ForeignKey('devices.id', ondelete='CASCADE'), nullable=False, index=True)
+    kind = Column(String(80), nullable=False)
+    name = Column(String(200), nullable=False)
+    address = Column(String(255))
+    entry_id = Column(Integer, ForeignKey('password_entries.id', ondelete='SET NULL'), index=True)
+    device = relationship('Device', backref=backref('equipment', cascade='all, delete-orphan'))
+    entry = relationship('PasswordEntry', backref='equipment_links')
 
 
 class Provider(db.Model):
@@ -648,8 +692,8 @@ class PasswordEntry(db.Model):
     tags = Column(String(500))
     comment = Column(Text)
     
-    accesses = relationship('PasswordAccess', backref='entry', lazy='dynamic')
-    history = relationship('PasswordHistory', backref='entry', lazy='dynamic')
+    accesses = relationship('PasswordAccess', backref='entry', lazy='dynamic', cascade='all, delete-orphan')
+    history = relationship('PasswordHistory', backref='entry', lazy='dynamic', cascade='all, delete-orphan')
     # ❌ НЕ добавляйте сюда attachments — оно уже через backref из PasswordAttachment
 
 class PasswordAccess(db.Model):
@@ -684,7 +728,7 @@ class PasswordAttachment(db.Model):
     file_size = Column(Integer)
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     
-    entry = relationship('PasswordEntry', backref='attachments')
+    entry = relationship('PasswordEntry', backref=backref('attachments', cascade='all, delete-orphan'))
 
 # ============================================================
 # МОДЕЛИ БЕЗОПАСНОСТИ (СКАНИРОВАНИЕ, WHITELIST, БРУТФОРС)

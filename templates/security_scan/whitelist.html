@@ -67,7 +67,7 @@
                                     </td>
                                     <td>
                                         <form method="POST" action="{{ url_for('security_scan.delete_whitelist', wl_id=wl.id) }}" 
-                                              style="display:inline;">
+                                              data-ui="display-inline">
                                             <button type="submit" class="btn btn-sm btn-outline-danger"
                                                     onclick="return confirm('Удалить сеть из whitelist?')">
                                                 <i class="fas fa-trash"></i>

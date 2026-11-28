@@ -2,6 +2,7 @@
 import json
 import platform
 import socket
+import subprocess
 import psutil
 import requests
 from datetime import datetime

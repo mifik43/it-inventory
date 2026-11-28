@@ -3,22 +3,7 @@
 {% block title %}{{ article.title }}{% endblock %}
 
 {% block styles %}
-<style>
-.article-content {
-    line-height: 1.6;
-    font-size: 1.1rem;
-}
-.article-content br {
-    margin-bottom: 1rem;
-}
-.screenshot-gallery img {
-    cursor: pointer;
-    transition: transform 0.2s;
-}
-.screenshot-gallery img:hover {
-    transform: scale(1.02);
-}
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/knowledge/articles/view_article.css') }}">
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
 <script>
     mermaid.initialize({ startOnLoad: true, theme: 'default' });

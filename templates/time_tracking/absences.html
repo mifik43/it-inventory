@@ -73,7 +73,7 @@
                             <td>
                                 <form method="POST"
                                       action="{{ url_for('time_tracking.delete_absence', absence_id=a.id) }}"
-                                      style="display:inline"
+                                      data-ui="display-inline"
                                       onsubmit="return confirm('Удалить запись отсутствия?');">
                                     <button class="btn btn-sm btn-outline-danger">
                                         <i class="bi bi-trash"></i>

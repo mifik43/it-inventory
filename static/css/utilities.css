@@ -1,0 +1,72 @@
+/* Shared template presentation */
+[data-percent] { width: clamp(0%, attr(data-percent %, 0%), 100%); }
+[data-depth] { padding-left: calc(30px * attr(data-depth type(<integer>), 0)); }
+[data-bg-color] { background-color: attr(data-bg-color type(<color>), gray); }
+[data-note-color] {
+    --note-color: attr(data-note-color type(<color>), gray);
+    border-left: 4px solid var(--note-color);
+    background-color: color-mix(in srgb, var(--note-color) 12.5%, transparent);
+}
+[data-ui="background-20c997"] { background:#20c997; }
+[data-ui="background-6f42c1"] { background:#6f42c1; }
+[data-ui="background-d63384"] { background:#d63384; }
+[data-ui="background-f8cbad-color-a03000"] { background:#F8CBAD;color:#a03000; }
+[data-ui="color-white"] { color:white; }
+[data-ui="cursor-pointer-flex-grow-1"] { cursor:pointer;flex-grow:1; }
+[data-ui="cursor-pointer-flex-grow-1-min-width-0"] { cursor:pointer;flex-grow:1;min-width:0; }
+[data-ui="display-block"] { display:block; }
+[data-ui="display-inline"] { display:inline; }
+[data-ui="display-none"] { display:none; }
+[data-ui="display-none-width-100pct-max-width-480px-border-radius-8px"] { display:none;width:100%;max-width:480px;border-radius:8px; }
+[data-ui="font-size-0.6em"] { font-size:0.6em; }
+[data-ui="font-size-0.6rem"] { font-size:0.6rem; }
+[data-ui="font-size-3rem"] { font-size:3rem; }
+[data-ui="font-size-4rem"] { font-size:4rem; }
+[data-ui="font-size-6px-vertical-align-middle"] { font-size:6px;vertical-align:middle; }
+[data-ui="font-weight-bold-background-e2efda"] { font-weight:bold;background:#e2efda; }
+[data-ui="height-10px"] { height:10px; }
+[data-ui="height-12px"] { height:12px; }
+[data-ui="height-20px"] { height:20px; }
+[data-ui="height-30px"] { height:30px; }
+[data-ui="height-650px"] { height:650px; }
+[data-ui="height-6px"] { height:6px; }
+[data-ui="height-700px"] { height:700px; }
+[data-ui="height-8px"] { height:8px; }
+[data-ui="margin-top-8px"] { margin-top:8px; }
+[data-ui="max-height-200px-overflow-y-auto"] { max-height:200px;overflow-y:auto; }
+[data-ui="max-height-200px-overflow-y-auto-white-space-pre-wrap"] { max-height:200px;overflow-y:auto;white-space:pre-wrap; }
+[data-ui="max-height-20dvh-overflow-auto"] { max-height:20dvh;overflow:auto; }
+[data-ui="max-height-300px-overflow-y-auto"] { max-height:300px;overflow-y:auto; }
+[data-ui="max-height-300px-overflow-y-auto-white-space-pre-wrap"] { max-height:300px;overflow-y:auto;white-space:pre-wrap; }
+[data-ui="max-height-400px-overflow-auto"] { max-height:400px;overflow:auto; }
+[data-ui="max-height-400px-overflow-y-auto"] { max-height:400px;overflow-y:auto; }
+[data-ui="max-height-500px-overflow-y-auto"] { max-height:500px;overflow-y:auto; }
+[data-ui="max-height-600px-overflow-y-auto"] { max-height:600px;overflow-y:auto; }
+[data-ui="max-height-75vh"] { max-height:75vh; }
+[data-ui="max-width-110px"] { max-width:110px; }
+[data-ui="max-width-27rem"] { max-width:27rem; }
+[data-ui="max-width-300px"] { max-width:300px; }
+[data-ui="min-height-400px-background-f8f9fa"] { min-height:400px;background:#f8f9fa; }
+[data-ui="min-width-220px"] { min-width:220px; }
+[data-ui="min-width-340px"] { min-width:340px; }
+[data-ui="padding-0-12px"] { padding:0 12px; }
+[data-ui="padding-0-16px-10px"] { padding:0 16px 10px; }
+[data-ui="padding-12px"] { padding:12px; }
+[data-ui="padding-24px-font-family-system-ui-color-c00"] { padding:24px;font-family:system-ui;color:#c00; }
+[data-ui="position-absolute-top-50pct-left-50pct-transform-translate--50pct--50pct-font-weight-bold-font-size-24px"] { position:absolute;top:50%;left:50%;transform:translate(-50%, -50%);font-weight:bold;font-size:24px; }
+[data-ui="position-absolute-width-100px-height-100px-border-radius-50pct-background-white-top-50px-left-50px"] { position:absolute;width:100px;height:100px;border-radius:50%;background:white;top:50px;left:50px; }
+[data-ui="text-decoration-line-through-opacity-0.7"] { text-decoration:line-through;opacity:0.7; }
+[data-ui="white-space-pre-line"] { white-space:pre-line; }
+[data-ui="width-0pct"] { width:0%; }
+[data-ui="width-100pct-height-700px-border-1px-solid-ddd-border-radius-5px-background-f8f9fa"] { width:100%;height:700px;border:1px solid #ddd;border-radius:5px;background:#f8f9fa; }
+[data-ui="width-100pct-max-width-480px-border-radius-8px-background-000"] { width:100%;max-width:480px;border-radius:8px;background:#000; }
+[data-ui="width-120px-height-120px"] { width:120px;height:120px; }
+[data-ui="width-120px-height-120px-object-fit-cover"] { width:120px;height:120px;object-fit:cover; }
+[data-ui="width-15pct"] { width:15%; }
+[data-ui="width-200px-height-200px-position-relative"] { width:200px;height:200px;position:relative; }
+[data-ui="width-20px-height-20px-display-inline-block"] { width:20px;height:20px;display:inline-block; }
+[data-ui="width-25pct"] { width:25%; }
+[data-ui="width-480px"] { width:480px; }
+[data-ui="width-50px-height-50px-object-fit-cover-cursor-pointer"] { width:50px;height:50px;object-fit:cover;cursor:pointer; }
+[data-ui="width-70px"] { width:70px; }
+[data-ui="width-auto"] { width:auto; }

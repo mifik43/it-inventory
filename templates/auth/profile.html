@@ -14,10 +14,10 @@
                     <!-- Аватар (временный вариант - иконка или Gravatar) -->
                     <div class="mb-3">
                         {% if user.avatar %}
-                            <img src="{{ user.avatar }}" alt="Avatar" class="rounded-circle img-fluid" style="width: 120px; height: 120px; object-fit: cover;">
+                            <img src="{{ user.avatar }}" alt="Avatar" class="rounded-circle img-fluid" data-ui="width-120px-height-120px-object-fit-cover">
                         {% else %}
-                            <div class="bg-secondary rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 120px; height: 120px;">
-                                <i class="bi bi-person-fill text-white" style="font-size: 4rem;"></i>
+                            <div class="bg-secondary rounded-circle d-inline-flex align-items-center justify-content-center" data-ui="width-120px-height-120px">
+                                <i class="bi bi-person-fill text-white" data-ui="font-size-4rem"></i>
                             </div>
                         {% endif %}
                     </div>
@@ -146,15 +146,21 @@
                                 <i class="bi bi-key"></i> Сменить пароль
                             </a>
                         </div>
-                        <div class="col-sm-6">
-                            <a href="{{ url_for('users.profile') }}" class="btn btn-outline-info w-100 mb-2">
-                                <i class="bi bi-bell"></i> Уведомления
-                            </a>
+                        <div class="col-12 mb-3">
+                            <details>
+                                <summary>Завершить другие сеансы</summary>
+                                <p class="form-text">В этом браузере вы останетесь в системе. На других устройствах потребуется снова ввести пароль. Если пароль мог узнать кто-то ещё, смените его.</p>
+                                <form method="post" action="{{ url_for('users.revoke_other_sessions') }}">
+                                    <label for="session-password" class="form-label">Текущий пароль</label>
+                                    <input type="password" id="session-password" name="current_password" class="form-control mb-2" autocomplete="current-password" required>
+                                    <button type="submit" class="btn btn-outline-danger">Завершить другие сеансы</button>
+                                </form>
+                            </details>
                         </div>
                         <div class="col-sm-12">
-                            <a href="{{ url_for('users.logout') }}" class="btn btn-outline-secondary w-100">
+                            <form method="post" action="{{ url_for('users.logout') }}"><button type="submit" class="btn btn-outline-secondary w-100">
                                 <i class="bi bi-box-arrow-right"></i> Выйти из системы
-                            </a>
+                            </button></form>
                         </div>
                     </div>
                 </div>

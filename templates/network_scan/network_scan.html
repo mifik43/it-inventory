@@ -41,7 +41,7 @@
                                 • Одиночный IP: <code>192.168.1.1</code><br>
                                 Для ARP-сканирования оставьте пустым
                             </div>
-                            <div id="target_preview" class="mt-2" style="display: none;">
+                            <div id="target_preview" class="mt-2" data-ui="display-none">
                                 <small class="text-info" id="preview_text"></small>
                             </div>
                         </div>
@@ -82,8 +82,8 @@
                         <i class="fas fa-history"></i> История сканирований
                     </h5>
                     <form method="POST" action="{{ url_for('network_scan.delete_old_scans') }}" class="d-flex align-items-center gap-2">
-                        <div class="input-group input-group-sm" style="width: auto;">
-                            <input type="number" name="days" class="form-control form-control-sm" value="30" min="1" style="width: 70px;">
+                        <div class="input-group input-group-sm" data-ui="width-auto">
+                            <input type="number" name="days" class="form-control form-control-sm" value="30" min="1" data-ui="width-70px">
                             <button type="submit" class="btn btn-outline-danger btn-sm" onclick="return confirm('Удалить сканирования старше указанного количества дней?')">
                                 <i class="fas fa-trash-alt"></i> Удалить старые
                             </button>
@@ -157,7 +157,7 @@
                 </div>
             </div>
             
-            <div class="card mt-4" id="progress-card" style="display: none;">
+            <div class="card mt-4" id="progress-card" data-ui="display-none">
                 <div class="card-header">
                     <h5 class="card-title mb-0">
                         <i class="fas fa-sync fa-spin"></i> Сканирование в процессе
@@ -166,7 +166,7 @@
                 <div class="card-body">
                     <div class="progress mb-3">
                         <div class="progress-bar progress-bar-striped progress-bar-animated" 
-                             id="scan-progress-bar" style="width: 0%"></div>
+                             id="scan-progress-bar" data-ui="width-0pct"></div>
                     </div>
                     <p class="text-center mb-0" id="progress-text">0%</p>
                     

@@ -16,6 +16,7 @@
         </div>
     </div>
 
+    {% include 'password_manager/search_form.html' %}
     <!-- Панель поиска и массовых операций -->
     <div class="row mb-3">
         <div class="col-md-5">
@@ -42,7 +43,7 @@
     <!-- Скрытая форма для массового удаления -->
     {% if session.role in ('admin', 'superadmin') %}
     <form method="POST" action="{{ url_for('password_manager.bulk_delete_folders') }}"
-          id="bulkDeleteForm" style="display:none;"></form>
+          id="bulkDeleteForm" data-ui="display-none"></form>
     {% endif %}
 
     <!-- Сетка папок -->

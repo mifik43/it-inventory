@@ -156,7 +156,7 @@
                             </td>
                             <td>
                                 {% if doc.category %}
-                                <span class="badge" style="background: {{ doc.category.color }}; color: white;">
+                                <span class="badge" data-bg-color="{{ doc.category.color }}" data-ui="color-white">
                                     {{ doc.category.name }}
                                 </span>
                                 {% else %}
