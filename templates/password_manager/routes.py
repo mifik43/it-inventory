@@ -3,17 +3,21 @@ import uuid
 import json
 
 from flask import (Blueprint, render_template, request, redirect, url_for,
-                   flash, jsonify, send_file, session)
+                   flash, jsonify, send_file, session, abort, current_app)
 from werkzeug.utils import secure_filename
 
 from templates.base.database_helper import db
 from templates.base.requirements import (login_required, permissions_required,
                                          get_current_user)
+from templates.base.organization_utils import get_user_visible_organizations
 from templates.roles.permissions import Permissions
-from models import (PasswordFolder, PasswordEntry, PasswordAccess,
+from models import (PasswordFolder, PasswordEntry,
                     PasswordHistory, PasswordAttachment,
                     Organization, User)
-from .crypto import encrypt_password, decrypt_password, generate_password
+from sqlalchemy import or_
+from .access import visible_entries, user_can_edit_entry
+from .disclosure import issue_secret
+from .crypto import encrypt_password, generate_password
 from .bearpass_import import import_bearpass_json
 
 
@@ -26,8 +30,17 @@ password_bp = Blueprint('password_manager', __name__, url_prefix='/passwords')
 # ============================================================
 # КОНСТАНТЫ И ПАПКИ
 # ============================================================
-ATTACHMENTS_FOLDER = 'static/uploads/password_files'
-os.makedirs(ATTACHMENTS_FOLDER, exist_ok=True)
+def attachment_path(name):
+    return os.path.join(current_app.instance_path, 'password_files', os.path.basename(name))
+
+
+def vault_orgs():
+    return [o for o in get_user_visible_organizations(get_current_user()) if isinstance(o, Organization)]
+
+
+def folder_in_scope(folder):
+    return folder.organization_id is None or folder.organization_id in {o.id for o in vault_orgs()}
+
 
 ALLOWED_ATTACHMENT_EXT = {
     'pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'rtf', 'odt',
@@ -43,40 +56,32 @@ MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024  # 20 МБ
 # ============================================================
 def user_can_view_entry(user_id, entry):
     """Может ли пользователь просматривать запись."""
-    if not entry:
-        return False
-    if entry.created_by == user_id:
-        return True
-
-    access = PasswordAccess.query.filter_by(
-        entry_id=entry.id, user_id=user_id
-    ).first()
-    if access and access.can_view:
-        return True
-
-    # Если папка привязана к организации и пользователь из неё
-    if entry.folder and entry.folder.organization_id:
-        user = User.query.get(user_id)
-        if user and user.organization_id == entry.folder.organization_id:
-            return True
-
-    return False
+    user = get_current_user()
+    return bool(entry and user and user.id == user_id and visible_entries(user).filter(PasswordEntry.id == entry.id).count())
 
 
-def user_can_edit_entry(user_id, entry):
-    """Может ли пользователь редактировать запись."""
-    if not entry:
-        return False
-    if entry.created_by == user_id:
-        return True
+def remove_private_files(files):
+    for name in files:
+        try:
+            os.remove(attachment_path(name))
+        except FileNotFoundError:
+            pass
+        except OSError:
+            current_app.logger.warning('Не удалось очистить файл вложения после удаления записи')
 
-    access = PasswordAccess.query.filter_by(
-        entry_id=entry.id, user_id=user_id
-    ).first()
-    if access and access.can_edit:
-        return True
 
-    return False
+def delete_tree(folder, user, files):
+    if not folder_in_scope(folder):
+        raise ValueError('Нет прав на папку')
+    for entry in folder.entries.all():
+        if not user_can_edit_entry(user.id, entry):
+            raise ValueError('Нет прав на содержимое папки')
+        files.extend(a.file_path for a in entry.attachments)
+        db.session.delete(entry)
+    for child in list(folder.children):
+        delete_tree(child, user, files)
+    db.session.flush()
+    db.session.delete(folder)
 
 
 def allowed_attachment(filename):
@@ -91,15 +96,9 @@ def allowed_attachment(filename):
 @permissions_required([Permissions.password_manager_read])
 def folders():
     user = get_current_user()
-    organizations = Organization.query.order_by(Organization.name).all()
-
-    if session.get('role') in ('admin', 'superadmin'):
-        folders_list = PasswordFolder.query.order_by(PasswordFolder.name).all()
-    else:
-        folders_list = PasswordFolder.query.filter(
-            (PasswordFolder.organization_id == user.organization_id) |
-            (PasswordFolder.organization_id.is_(None))
-        ).order_by(PasswordFolder.name).all()
+    organizations = vault_orgs()
+    folders_list = PasswordFolder.query.filter(or_(PasswordFolder.organization_id.in_([o.id for o in organizations]),
+        PasswordFolder.organization_id.is_(None), PasswordFolder.id.in_(visible_entries(user).with_entities(PasswordEntry.folder_id).statement))).order_by(PasswordFolder.name).all()
 
     return render_template(
         'password_manager/folders.html',
@@ -120,6 +119,8 @@ def add_folder():
     org_id = request.form.get('organization_id')
     organization_id = int(org_id) if org_id and org_id.isdigit() else None
 
+    if org_id and (not organization_id or organization_id not in {o.id for o in vault_orgs()}):
+        abort(403)
     folder = PasswordFolder(name=name, organization_id=organization_id)
     db.session.add(folder)
     db.session.commit()
@@ -134,17 +135,9 @@ def folder_entries(folder_id):
     folder = PasswordFolder.query.get_or_404(folder_id)
     user = get_current_user()
 
-    if (folder.organization_id
-            and user.organization_id != folder.organization_id
-            and session.get('role') not in ('admin', 'superadmin')):
-        flash('Нет доступа к этой папке', 'error')
-        return redirect(url_for('password_manager.folders'))
-
-    entries = PasswordEntry.query.filter_by(folder_id=folder_id)\
-        .order_by(PasswordEntry.name).all()
-
-    if session.get('role') not in ('admin', 'superadmin'):
-        entries = [e for e in entries if user_can_view_entry(user.id, e)]
+    entries = visible_entries(user).filter(PasswordEntry.folder_id == folder.id).order_by(PasswordEntry.name).all()
+    if not entries and not folder_in_scope(folder):
+        abort(404)
 
     return render_template('password_manager/entries.html',
                            folder=folder, entries=entries)
@@ -159,6 +152,9 @@ def folder_entries(folder_id):
 def add_entry(folder_id):
     folder = PasswordFolder.query.get_or_404(folder_id)
     user = get_current_user()
+
+    if not folder_in_scope(folder):
+        abort(403)
 
     if request.method == 'POST':
         name = (request.form.get('name') or '').strip()
@@ -218,16 +214,11 @@ def view_entry(entry_id):
         flash('Нет доступа к этой записи', 'error')
         return redirect(url_for('password_manager.folders'))
 
-    try:
-        decrypted = decrypt_password(entry.password_encrypted)
-    except Exception:
-        decrypted = ''
-
     attachments = PasswordAttachment.query.filter_by(entry_id=entry.id)\
         .order_by(PasswordAttachment.uploaded_at.desc()).all()
 
     return render_template('password_manager/entry_view.html',
-                           entry=entry, decrypted=decrypted,
+                           entry=entry,
                            attachments=attachments)
 
 
@@ -274,13 +265,8 @@ def edit_entry(entry_id):
         flash('Запись обновлена', 'success')
         return redirect(url_for('password_manager.view_entry', entry_id=entry.id))
 
-    try:
-        decrypted = decrypt_password(entry.password_encrypted)
-    except Exception:
-        decrypted = ''
-
     return render_template('password_manager/entry_form.html',
-                           folder=entry.folder, entry=entry, decrypted=decrypted)
+                           folder=entry.folder, entry=entry)
 
 
 @password_bp.route('/entry/<int:entry_id>/delete', methods=['POST'])
@@ -297,17 +283,10 @@ def delete_entry(entry_id):
 
     folder_id = entry.folder_id
 
-    # Удаляем файлы вложений с диска
-    for att in PasswordAttachment.query.filter_by(entry_id=entry.id).all():
-        try:
-            full_path = os.path.join('static', att.file_path)
-            if os.path.exists(full_path):
-                os.remove(full_path)
-        except Exception:
-            pass
-
+    files = [a.file_path for a in entry.attachments]
     db.session.delete(entry)
     db.session.commit()
+    remove_private_files(files)
     flash('Запись удалена', 'success')
     return redirect(url_for('password_manager.folder_entries',
                             folder_id=folder_id))
@@ -332,13 +311,8 @@ def history(entry_id):
 
     history_data = []
     for h in history_rows:
-        try:
-            old_plain = decrypt_password(h.old_password_encrypted)
-        except Exception:
-            old_plain = '—'
         changer = User.query.get(h.changed_by)
         history_data.append({
-            'old_password': old_plain,
             'changed_at': h.changed_at,
             'changer': changer.username if changer else 'Unknown',
         })
@@ -410,13 +384,14 @@ def upload_attachment(entry_id):
     original = secure_filename(file.filename)
     ext = original.rsplit('.', 1)[-1].lower() if '.' in original else 'bin'
     unique = f"{entry_id}_{uuid.uuid4().hex[:8]}.{ext}"
-    full_path = os.path.join(ATTACHMENTS_FOLDER, unique)
+    full_path = attachment_path(unique)
+    os.makedirs(os.path.dirname(full_path), mode=0o700, exist_ok=True)
     file.save(full_path)
 
     attachment = PasswordAttachment(
         entry_id=entry.id,
         filename=original,
-        file_path=f'uploads/password_files/{unique}',
+        file_path=unique,
         file_size=size,
     )
     db.session.add(attachment)
@@ -438,7 +413,7 @@ def download_attachment(attachment_id):
         flash('Нет доступа', 'error')
         return redirect(url_for('password_manager.folders'))
 
-    full_path = os.path.join('static', attachment.file_path)
+    full_path = attachment_path(attachment.file_path)
     if not os.path.exists(full_path):
         flash('Файл не найден на диске', 'error')
         return redirect(url_for('password_manager.view_entry', entry_id=entry.id))
@@ -459,16 +434,11 @@ def delete_attachment(attachment_id):
         flash('Нет прав', 'error')
         return redirect(url_for('password_manager.folders'))
 
-    try:
-        full_path = os.path.join('static', attachment.file_path)
-        if os.path.exists(full_path):
-            os.remove(full_path)
-    except Exception:
-        pass
-
+    filename = attachment.file_path
     entry_id = attachment.entry_id
     db.session.delete(attachment)
     db.session.commit()
+    remove_private_files([filename])
 
     flash('Файл удалён', 'success')
     return redirect(url_for('password_manager.view_entry', entry_id=entry_id))
@@ -501,11 +471,13 @@ def import_bearpass():
     if org_id == 'all':
         org_id = None
 
+    if org_id is not None and str(org_id) not in {str(o.id) for o in vault_orgs()}:
+        abort(403)
     stats = import_bearpass_json(data, user_id=user.id,
                                  organization_id=org_id)
 
     if stats['errors']:
-        flash(f"Импорт завершён с ошибками: {'; '.join(stats['errors'][:5])}",
+        flash(f"Импорт завершён с ошибками: {len(stats['errors'])}. Проверьте формат записей и ключ хранилища.",
               'warning')
     else:
         flash(
@@ -550,32 +522,11 @@ def delete_folder(folder_id):
         )
         return redirect(url_for('password_manager.folders'))
 
-    # Рекурсивное удаление
-    def delete_recursive(fid):
-        # Сначала удаляем файлы вложений
-        for entry in PasswordEntry.query.filter_by(folder_id=fid).all():
-            for att in PasswordAttachment.query.filter_by(entry_id=entry.id).all():
-                try:
-                    full_path = os.path.join('static', att.file_path)
-                    if os.path.exists(full_path):
-                        os.remove(full_path)
-                except Exception:
-                    pass
-                db.session.delete(att)
-            db.session.delete(entry)
-
-        # Рекурсивно удаляем дочерние папки
-        for child in PasswordFolder.query.filter_by(parent_id=fid).all():
-            delete_recursive(child.id)
-
-        # Удаляем саму папку
-        f = PasswordFolder.query.get(fid)
-        if f:
-            db.session.delete(f)
-
+    files = []
     try:
-        delete_recursive(folder.id)
+        delete_tree(folder, user, files)
         db.session.commit()
+        remove_private_files(files)
         flash('Папка и всё её содержимое удалены', 'success')
     except Exception as e:
         db.session.rollback()
@@ -640,6 +591,8 @@ def move_folder(folder_id):
 def rename_folder(folder_id):
     """Переименование папки."""
     folder = PasswordFolder.query.get_or_404(folder_id)
+    if not folder_in_scope(folder):
+        abort(403)
     new_name = (request.form.get('name') or '').strip()
 
     if not new_name:
@@ -690,27 +643,7 @@ def bulk_delete_folders():
     deleted_count = 0
     skipped = []
 
-    def delete_recursive(fid):
-        # Файлы вложений
-        for entry in PasswordEntry.query.filter_by(folder_id=fid).all():
-            for att in PasswordAttachment.query.filter_by(entry_id=entry.id).all():
-                try:
-                    full_path = os.path.join('static', att.file_path)
-                    if os.path.exists(full_path):
-                        os.remove(full_path)
-                except Exception:
-                    pass
-                db.session.delete(att)
-            db.session.delete(entry)
-
-        # Дочерние папки
-        for child in PasswordFolder.query.filter_by(parent_id=fid).all():
-            delete_recursive(child.id)
-
-        f = PasswordFolder.query.get(fid)
-        if f:
-            db.session.delete(f)
-
+    files = []
     try:
         for fid in folder_ids:
             folder = PasswordFolder.query.get(fid)
@@ -725,10 +658,11 @@ def bulk_delete_folders():
                     skipped.append(f'«{folder.name}»: нет прав')
                     continue
 
-            delete_recursive(fid)
+            delete_tree(folder, user, files)
             deleted_count += 1
 
         db.session.commit()
+        remove_private_files(files)
         flash(f'Удалено папок: {deleted_count}', 'success')
         if skipped:
             flash('Пропущено: ' + '; '.join(skipped), 'warning')
@@ -738,3 +672,36 @@ def bulk_delete_folders():
         flash(f'Ошибка при массовом удалении: {e}', 'error')
 
     return redirect(url_for('password_manager.folders'))
+
+@password_bp.after_request
+def no_vault_cache(response):
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+
+@password_bp.post('/entry/<int:entry_id>/reveal')
+@login_required
+@permissions_required([Permissions.password_manager_read])
+def reveal(entry_id):
+    return issue_secret(entry_id)
+
+
+@password_bp.post('/generate')
+@login_required
+@permissions_required([Permissions.password_manager_manage])
+def generate():
+    return jsonify(password=generate_password(24))
+
+
+@password_bp.get('/search')
+@login_required
+@permissions_required([Permissions.password_manager_read])
+def search():
+    term = request.args.get('q', '').strip()[:200]
+    query = visible_entries(get_current_user())
+    for word in term.split():
+        query = query.filter(or_(*(field.icontains(word, autoescape=True) for field in
+            (PasswordEntry.name, PasswordEntry.username, PasswordEntry.tags, PasswordEntry.url, PasswordFolder.name))))
+    page = query.order_by(PasswordEntry.name, PasswordEntry.id).paginate(per_page=40, error_out=False) if term else None
+    return render_template('password_manager/search.html', q=term, page=page)

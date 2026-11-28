@@ -51,7 +51,7 @@
     <input type="text" class="form-control mt-2" id="category_custom"
            name="category_custom"
            value="{{ current_cat if current_cat and not found_cat.value else '' }}"
-           style="display: {% if current_cat and not found_cat.value %}block{% else %}none{% endif %};"
+           data-ui="{% if current_cat and not found_cat.value %}display-block{% else %}display-none{% endif %}"
            placeholder="Введите категорию"
            oninput="syncCustomCategory(this)">
 </div>
@@ -99,7 +99,7 @@
                                 <input type="text" class="form-control mt-2" id="responsible_custom"
                                        name="responsible_custom"
                                        value="{{ current if current and not found.value else '' }}"
-                                       style="display: {% if current and not found.value %}block{% else %}none{% endif %};"
+                                       data-ui="{% if current and not found.value %}display-block{% else %}display-none{% endif %}"
                                        placeholder="Введите имя ответственного"
                                        oninput="syncCustomResponsible(this)">
                                 <div class="form-text">

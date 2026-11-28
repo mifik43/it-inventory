@@ -1,0 +1,6 @@
+.card { border: 1px solid var(--border-color, #dee2e6); }
+#cpuPercent, #memPercent, #diskPercent, #sessionsCount {
+    font-weight: 600;
+}
+.progress { background-color: rgba(0,0,0,0.05); }
+[data-theme="dark"] .progress { background-color: rgba(255,255,255,0.1); }

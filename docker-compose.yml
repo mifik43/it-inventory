@@ -4,10 +4,8 @@ services:
     container_name: postgres_db
     environment:
       POSTGRES_USER: postgres      # имя пользователя
-      POSTGRES_PASSWORD: password  # пароль
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a persistent PostgreSQL password}
       POSTGRES_DB: it_inventory    # название БД по умолчанию
-    ports:
-      - "5432:5432"              # проброс порта (хост:контейнер)
     volumes:
       - postgres_data:/var/lib/postgresql/data  # сохранение данных
       #- ./init.sql:/docker-entrypoint-initdb.d/init.sql  # опционально: скрипт инициализации
@@ -19,13 +17,20 @@ services:
       build: .
       container_name: it_inventory_app
       ports:
-        - "8000:8000"
+        - "127.0.0.1:8000:8000"
       environment:
+        - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-true}
+        - PUBLIC_ORIGIN=${PUBLIC_ORIGIN:-}
+        - PASSWORD_VAULT_KEY=${PASSWORD_VAULT_KEY:-}
+        - INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:-}
+        - SECRET_KEY=${SECRET_KEY:?Set a random persistent SECRET_KEY before starting the app}
         - POSTGRES_HOST=postgres_db
         - POSTGRES_PORT=5432
         - POSTGRES_USER=postgres
-        - POSTGRES_PASSWORD=password
+        - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set a persistent PostgreSQL password}
         - POSTGRES_DB=it_inventory
+      volumes:
+        - inventory_instance:/app/instance
       depends_on:
         - postgres
       networks:
@@ -37,6 +42,7 @@ services:
             action: rebuild
 
 volumes:
+  inventory_instance:
   postgres_data:  # именованный том для данных
 
 networks:

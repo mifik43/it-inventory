@@ -699,7 +699,7 @@ POLLER_STARTED = False
 
 def start_background_poller():
     global POLLER_STARTED
-    if POLLER_STARTED:
+    if POLLER_STARTED or os.environ.get('KKM_POLLER_ENABLED', 'true').lower() == 'false':
         return
 
     # Запускаем поток только если это основной рабочий процесс (защита от Werkzeug Reloader)

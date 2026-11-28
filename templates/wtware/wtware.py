@@ -1,18 +1,17 @@
 from logger import logger
 
-from flask import render_template, request, redirect, url_for, flash, session, Blueprint, Response, send_file
+from flask import render_template, request, redirect, url_for, flash, Blueprint, Response, send_file
 from datetime import datetime
 from templates.base.database import get_db
-from templates.base.requirements import permissions_required, permissions_required_all, permissions_required
-from templates.roles.permissions import Permissions
-from sqlalchemy import text, func, case, or_
+from sqlalchemy import func, or_
 
-from models import WtwareConfig, WtwareDeployment, Script, ScriptResult
+from models import WtwareConfig, WtwareDeployment
 
 # Импорт вспомогательных модулей
 from wtware_client import WTwareClient, generate_wtware_config, test_wtware_connection, upload_config_to_wtware
 from wtware_ssh import WTwareSSHClient
-from excel_utils import export_to_excel, import_from_excel
+from templates.base.requirements import permissions_required
+from templates.roles.permissions import Permissions
 
 bluprint_wtware_routes = Blueprint("wtware", __name__)
 
@@ -231,72 +230,15 @@ def wtware_search():
 # ========== ЭКСПОРТ / ИМПОРТ ==========
 
 @bluprint_wtware_routes.route('/export/wtware')
+@permissions_required(Permissions.wtware_read)
 def export_wtware():
-    """Экспорт конфигураций WTware в Excel"""
-    logger.info("Запуск wtware_export")
-    try:
-        excel_file = export_to_excel('wtware_configs', [
-            'name', 'version', 'server_ip', 'server_port', 'screen_width',
-            'screen_height', 'auto_start', 'network_drive', 'printer_config',
-            'startup_script', 'shutdown_script', 'status', 'notes'
-        ])
-        filename = f'wtware_export_{datetime.now().strftime("%Y%m%d_%H%M")}.xlsx'
-
-        logger.info("Экспорт WTware завершен успешно: %s", filename)
-        return send_file(
-            excel_file,
-            download_name=filename,
-            as_attachment=True,
-            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        )
-
-    except Exception as e:
-        logger.error("Ошибка при экспорте WTware: %s", str(e), exc_info=True)
-        flash(f'Ошибка при экспорте данных: {str(e)}', 'error')
-        return redirect(url_for('wtware.wtware_list'))
+    return redirect(url_for('export_data', data_type='wtware.wtware_list'))
 
 
 @bluprint_wtware_routes.route('/import/wtware', methods=['GET', 'POST'])
+@permissions_required(Permissions.wtware_manage)
 def import_wtware():
-    """Импорт конфигураций WTware из Excel"""
-    if request.method == 'POST':
-        logger.info("Запуск wtware_import, метод=POST")
-        if 'excel_file' not in request.files:
-            logger.warning("Файл не выбран при импорте WTware")
-            flash('Файл не выбран', 'error')
-            return redirect(request.url)
-
-        file = request.files['excel_file']
-        if file.filename == '':
-            logger.warning("Пустое имя файла при импорте WTware")
-            flash('Файл не выбран', 'error')
-            return redirect(request.url)
-
-        if not file.filename.endswith(('.xlsx', '.xls')):
-            logger.warning("Неверное расширение файла при импорте WTware: %s", file.filename)
-            flash('Поддерживаются только файлы Excel (.xlsx, .xls)', 'error')
-            return redirect(request.url)
-
-        try:
-            logger.info("Импорт WTware из файла: %s", file.filename)
-            success, message = import_from_excel(file, 'wtware_configs')
-
-            if success:
-                logger.info("Импорт WTware завершен успешно: %s", message)
-                flash(message, 'success')
-            else:
-                logger.warning("Ошибка импорта WTware: %s", message)
-                flash(message, 'error')
-
-            return redirect(url_for('wtware.wtware_list'))
-
-        except Exception as e:
-            logger.error("Ошибка при импорте WTware: %s", str(e), exc_info=True)
-            flash(f'Ошибка при импорте данных: {str(e)}', 'error')
-            return redirect(request.url)
-
-    logger.debug("Рендер формы импорта WTware")
-    return render_template('wtware/import_wtware.html')
+    return redirect(url_for('import_data', data_type='wtware.wtware_list'), code=307)
 
 
 # ========== МАРШРУТЫ ДЛЯ УДАЛЕННОГО УПРАВЛЕНИЯ WTWARE ==========
@@ -625,149 +567,3 @@ def wtware_deployments():
         logger.error("Ошибка в wtware_deployments: %s", str(e), exc_info=True)
         flash(f'Ошибка при загрузке истории развертываний: {str(e)}', 'error')
         return render_template('wtware/wtware_deployments.html', deployments=[])
-
-
-@bluprint_wtware_routes.route('/scripts')
-def scripts_list():
-    """Список всех скриптов"""
-    logger.info("Запуск scripts_list")
-    db = get_db()
-
-    try:
-        query = db.query(
-            Script,
-            func.count(ScriptResult.id).label('execution_count'),
-            func.max(ScriptResult.executed_at).label('last_executed')
-        ).outerjoin(
-            ScriptResult, Script.id == ScriptResult.script_id
-        ).group_by(Script.id).order_by(Script.created_at.desc())
-
-        scripts = query.all()
-        logger.info("Найдено скриптов: %d", len(scripts))
-        return render_template('scripts/scripts_list.html', scripts=scripts)
-
-    except Exception as e:
-        logger.error("Ошибка в scripts_list: %s", str(e), exc_info=True)
-        flash(f'Ошибка при загрузке списка скриптов: {str(e)}', 'error')
-        return render_template('scripts/scripts_list.html', scripts=[])
-
-
-# ========== УТИЛИТЫ ДЛЯ СКРИПТОВ ==========
-
-def execute_script(script_content, script_type='bat'):
-    """
-    Выполняет скрипт и возвращает результат
-    """
-    logger.debug("Выполнение скрипта типа=%s, длина=%d символов",
-                 script_type, len(script_content))
-    try:
-        with tempfile.NamedTemporaryFile(mode='w',
-                                       suffix=f'.{script_type}',
-                                       delete=False,
-                                       encoding='utf-8') as temp_file:
-            temp_file.write(script_content)
-            temp_file.flush()
-            temp_path = temp_file.name
-
-        start_time = time.time()
-
-        if script_type == 'bat':
-            result = subprocess.run(
-                ['cmd', '/c', temp_path],
-                capture_output=True,
-                text=True,
-                timeout=300,
-                encoding='cp866'
-            )
-        elif script_type == 'ps1':
-            result = subprocess.run(
-                ['powershell', '-ExecutionPolicy', 'Bypass', '-File', temp_path],
-                capture_output=True,
-                text=True,
-                timeout=300,
-                encoding='cp866'
-            )
-        else:
-            raise ValueError(f"Unsupported script type: {script_type}")
-
-        execution_time = time.time() - start_time
-
-        try:
-            os.unlink(temp_path)
-        except Exception:
-            pass
-
-        success = result.returncode == 0
-
-        if success:
-            logger.info("Скрипт выполнен успешно, тип=%s, время=%.2fs", script_type, execution_time)
-        else:
-            logger.warning("Скрипт выполнен с ошибкой, тип=%s, код=%d, время=%.2fs",
-                           script_type, result.returncode, execution_time)
-
-        return {
-            'success': success,
-            'output': result.stdout,
-            'error': result.stderr,
-            'return_code': result.returncode,
-            'execution_time': execution_time
-        }
-
-    except subprocess.TimeoutExpired:
-        logger.error("Таймаут выполнения скрипта, тип=%s", script_type)
-        return {
-            'success': False,
-            'output': '',
-            'error': 'Script execution timeout (5 minutes)',
-            'return_code': -1,
-            'execution_time': 300
-        }
-    except Exception as e:
-        logger.error("Ошибка при выполнении скрипта, тип=%s: %s", script_type, str(e), exc_info=True)
-        return {
-            'success': False,
-            'output': '',
-            'error': str(e),
-            'return_code': -1,
-            'execution_time': 0
-        }
-
-
-def save_script_result(db, script_id, result):
-    """
-    Сохраняет результат выполнения скрипта в базу данных
-    """
-    logger.debug("Сохранение результата выполнения скрипта: script_id=%s, success=%s",
-                 script_id, result.get('success'))
-    try:
-        db.execute(text('''
-            INSERT INTO script_results 
-            (script_id, output, success, error_message, execution_time)
-            VALUES (?, ?, ?, ?, ?)
-        '''), (
-            script_id,
-            result['output'],
-            result['success'],
-            result['error'],
-            result['execution_time']
-        ))
-        db.commit()
-        logger.info("Результат выполнения скрипта сохранен: script_id=%s", script_id)
-    except Exception as e:
-        db.rollback()
-        logger.error("Ошибка при сохранении результата выполнения скрипта script_id=%s: %s",
-                      script_id, str(e), exc_info=True)
-
-
-def get_script_results(db, script_id, limit=10):
-    """
-    Получает историю выполнения скрипта
-    """
-    logger.debug("Получение истории выполнения скрипта: script_id=%s, limit=%s",
-                 script_id, limit)
-    return db.execute(text('''
-        SELECT * FROM script_results 
-        WHERE script_id = ? 
-        ORDER BY executed_at DESC 
-        LIMIT ?
-    '''), (script_id, limit)).fetchall()

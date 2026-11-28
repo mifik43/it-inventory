@@ -94,7 +94,7 @@
                             </div>
                             {% if section %}
                             <form method="POST" action="{{ url_for('help.delete_section', key=section.key) }}"
-                                  onsubmit="return confirm('Удалить раздел «{{ section.title }}»?');" style="display:inline;">
+                                  onsubmit="return confirm('Удалить раздел «{{ section.title }}»?');" data-ui="display-inline">
                                 <button type="submit" class="btn btn-outline-danger">
                                     <i class="bi bi-trash"></i> Удалить раздел
                                 </button>

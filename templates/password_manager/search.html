@@ -1,0 +1,4 @@
+{% extends 'base/base.html' %}{% block title %}Поиск в хранилище{% endblock %}{% block content %}
+<a href="{{ url_for('password_manager.folders') }}">← Папки</a><h1 class="h3 mt-3">Поиск в хранилище</h1>{% include 'password_manager/search_form.html' %}
+{% if page %}<p>Найдено: {{ page.total }}</p><ul class="list-group mb-3">{% for e in page.items %}<li class="list-group-item"><a href="{{ url_for('password_manager.view_entry', entry_id=e.id) }}">{{ e.name }}</a> · {{ e.folder.name }} · {{ e.username or 'без логина' }}</li>{% else %}<li class="list-group-item">Нет подходящих записей.</li>{% endfor %}</ul>
+{% if page.has_prev %}<a href="{{ url_for('password_manager.search', q=q, page=page.prev_num) }}">Назад</a>{% endif %} {% if page.has_next %}<a href="{{ url_for('password_manager.search', q=q, page=page.next_num) }}">Далее</a>{% endif %}{% endif %}{% endblock %}

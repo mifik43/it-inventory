@@ -24,4 +24,10 @@ dockerfile
 *.db
 *.7z
 *.json
+!.vscode/launch.json
 *.yaml
+
+.env
+
+instance/
+static/uploads/password_files/

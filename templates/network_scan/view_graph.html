@@ -63,7 +63,7 @@
             </div>
         </div>
         <div class="card-body p-0">
-            <div id="network" style="height: 650px;"></div>
+            <div id="network" data-ui="height-650px"></div>
         </div>
     </div>
 
@@ -75,10 +75,10 @@
             <span class="badge bg-success me-1">Коммутатор</span>
             <span class="badge bg-danger me-1">Сервер</span>
             <span class="badge bg-secondary me-1">Облако</span>
-            <span class="badge bg-purple me-1" style="background:#6f42c1;">ПК</span>
+            <span class="badge bg-purple me-1" data-ui="background-6f42c1">ПК</span>
             <span class="badge bg-warning text-dark me-1">Принтер</span>
-            <span class="badge" style="background:#d63384;">Firewall</span>
-            <span class="badge" style="background:#20c997;">Другое</span>
+            <span class="badge" data-ui="background-d63384">Firewall</span>
+            <span class="badge" data-ui="background-20c997">Другое</span>
             <span class="ms-3 text-muted">Клик по узлу — карточка устройства</span>
         </div>
     </div>
@@ -148,7 +148,7 @@
                                     </button>
                                     <form action="{{ url_for('network_scan.remove_device_from_graph',
                                             graph_id=graph.id, device_id=device.id) }}"
-                                          method="POST" style="display:inline;">
+                                          method="POST" data-ui="display-inline">
                                         <button type="submit" class="btn btn-outline-danger"
                                                 onclick="return confirm('Удалить из графа? Пароль в менеджере сохранится.')"
                                                 title="Удалить из графа">
@@ -238,7 +238,7 @@
                                 </button>
                             </div>
                             <div class="form-text" id="cardPwStatus"></div>
-                            <a id="cardPmLink" class="small" target="_blank" style="display:none;">
+                            <a id="cardPmLink" class="small" target="_blank" data-ui="display-none">
                                 <i class="bi bi-box-arrow-up-right"></i>
                                 Открыть в менеджере паролей
                             </a>

@@ -1,0 +1,680 @@
+from .broadcast import can_broadcast, register_broadcast
+from flask import Blueprint, render_template, request, jsonify
+from templates.base.requirements import login_required, get_current_user
+from templates.base.database_helper import db
+from templates.chat.chat_models import (
+    ChatRoom,
+    ChatRoomMember,
+    ChatMessage,
+    ChatIdentity,
+    GroupSenderKey,
+    GroupSenderKeyEnvelope,
+    FavoriteMessage,
+    Contact,
+)
+from templates.chat.chat_permissions import (
+    get_user_org_ids,
+    user_can_access_room,
+    user_can_delete_room,
+    user_can_manage_room_members,
+    get_default_creation_org_id,
+)
+
+# Имя с опечаткой оставлено как основной экспорт (совместимость с app.py),
+# и добавлен корректный алиас.
+bluprint_chat_routes = Blueprint("chat", __name__, url_prefix="/chat")
+blueprint_chat_routes = bluprint_chat_routes  # алиас без опечатки
+
+
+@bluprint_chat_routes.route("/")
+@login_required
+def chat_page():
+    user = get_current_user()
+    return render_template(
+        "chat/index.html", current_user=user, can_broadcast=can_broadcast()
+    )
+
+
+@bluprint_chat_routes.before_request
+def protect_chat():
+    from flask import abort
+
+    user = get_current_user()
+    if not user or not user.is_active:
+        abort(401)
+    browser_user = request.headers.get("X-Chat-User")
+    if browser_user is not None and browser_user != str(user.id):
+        return jsonify(error="Аккаунт изменился. Обновите страницу чата."), 403
+    if request.method == "POST":
+        request.max_content_length = 2_000_000
+    if request.method == "POST" and not (request.endpoint or "").endswith(
+        ("api_open_dm", "api_leave_room")
+    ):
+        if request.content_length and request.content_length > 2_000_000:
+            abort(413)
+        if not isinstance(request.get_json(silent=True), dict):
+            abort(400)
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get(
+        "X-Chat-User"
+    ) != str(user.id):
+        abort(403)
+
+
+@bluprint_chat_routes.after_request
+def private_response(response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bluprint_chat_routes.get("/api/rooms")
+@login_required
+def api_rooms():
+    user = get_current_user()
+    member_rooms = db.session.query(ChatRoomMember.room_id).filter_by(user_id=user.id)
+    visible = (
+        ChatRoom.query.filter(
+            ((~ChatRoom.is_private) & ChatRoom.organization_id.in_(get_user_org_ids(user))) | ChatRoom.id.in_(member_rooms),
+        )
+        .order_by(ChatRoom.created_at.desc())
+        .all()
+    )
+    from models import User
+
+    dm_ids = [r.id for r in visible if r.is_private and not r.is_group]
+    names = (
+        dict(
+            db.session.query(ChatRoomMember.room_id, User.username)
+            .join(User, User.id == ChatRoomMember.user_id)
+            .filter(ChatRoomMember.room_id.in_(dm_ids), User.id != user.id)
+            .all()
+        )
+        if dm_ids
+        else {}
+    )
+    global_manager = can_broadcast()
+    return jsonify(
+        [
+            {
+                "id": r.id,
+                "name": names.get(r.id, r.name),
+                "is_group": r.is_group,
+                "is_private": r.is_private,
+                "organization_id": r.organization_id,
+                "creator_id": r.creator_id,
+                "can_manage_members": (r.is_group or not r.is_private) and (r.creator_id == user.id or global_manager),
+            }
+            for r in visible
+        ]
+    )
+
+
+@bluprint_chat_routes.route("/api/rooms", methods=["POST"])
+@login_required
+def api_create_room():
+    from models import User
+
+    user = get_current_user()
+    data = request.get_json() or {}
+    name = data.get("name")
+    name = name.strip() if isinstance(name, str) else ""
+    if not name or len(name) > 120:
+        return jsonify({"error": "Название обязательно"}), 400
+
+    org_id = get_default_creation_org_id(user, data.get("organization_id"))
+    # ИСПРАВЛЕНО: убран обход проверки через user.organization_id.
+    # Пользователь без видимых организаций создавать чаты не может.
+    if org_id is None:
+        return jsonify({"error": "Нет доступных организаций для создания чата"}), 403
+
+    # Список участников, выбранных при создании
+    member_ids = data.get("member_ids") or []
+    if not isinstance(member_ids, list):
+        return jsonify({"error": "member_ids должен быть списком"}), 400
+    try:
+        member_ids = [int(x) for x in member_ids]
+    except (TypeError, ValueError):
+        return jsonify({"error": "member_ids должен содержать числа"}), 400
+
+    # Убираем дубликаты и себя (себя добавим отдельно как owner)
+    member_ids = list({mid for mid in member_ids if mid != user.id})
+
+    # Проверяем, что приглашённые существуют и доступны пользователю
+    if member_ids:
+        allowed = User.query.filter(
+            User.id.in_(member_ids),
+            User.is_active.is_(True),
+        )
+        if not can_broadcast():
+            allowed = allowed.filter_by(organization_id=org_id)
+        allowed_users = allowed.all()
+        allowed_ids = {u.id for u in allowed_users}
+        blocked = set(member_ids) - allowed_ids
+        if blocked:
+            return (
+                jsonify(
+                    {
+                        "error": f"Пользователи не из вашей организации: {sorted(blocked)}"
+                    }
+                ),
+                403,
+            )
+
+    try:
+        room = ChatRoom(
+            name=name,
+            organization_id=org_id,
+            is_group=bool(data.get("is_group", False)),
+            is_private=bool(data.get("is_private", False)),
+            creator_id=user.id,
+        )
+        db.session.add(room)
+        db.session.flush()
+
+        db.session.add(
+            ChatRoomMember(
+                room_id=room.id,
+                user_id=user.id,
+                role="owner",
+            )
+        )
+        for mid in member_ids:
+            db.session.add(
+                ChatRoomMember(
+                    room_id=room.id,
+                    user_id=mid,
+                    role="member",
+                )
+            )
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        # ИСПРАВЛЕНО: детали ошибки БД больше не утекают клиенту
+        print(f"[chat] ошибка создания комнаты: {type(e).__name__}: {e}")
+        return jsonify({"error": "Не удалось создать чат, попробуйте позже"}), 500
+
+    # Уведомляем каждого приглашённого — у него сразу появится чат в списке
+    from templates.chat.chat_events import notify_member_added
+
+    for mid in member_ids:
+        notify_member_added(room.organization_id, room.id, mid)
+
+    return (
+        jsonify(
+            {
+                "id": room.id,
+                "name": room.name,
+                "member_ids": member_ids,
+            }
+        ),
+        201,
+    )
+
+
+@bluprint_chat_routes.route("/api/rooms/<int:room_id>/members", methods=["GET"])
+@login_required
+def api_room_members(room_id):
+    user = get_current_user()
+    room = db.session.get(ChatRoom, room_id)
+    if not room:
+        return jsonify({"error": "Чат не найден"}), 404
+    if not user_can_access_room(user, room):
+        return jsonify({"error": "Нет доступа к комнате"}), 403
+
+    from templates.chat.delivery import roster
+
+    return jsonify(roster(room))
+
+
+@bluprint_chat_routes.route("/api/rooms/<int:room_id>/messages", methods=["GET"])
+@login_required
+def api_room_messages(room_id):
+    user = get_current_user()
+    room = db.session.get(ChatRoom, room_id)
+    if not room:
+        return jsonify({"error": "Чат не найден"}), 404
+    if not user_can_access_room(user, room):
+        return jsonify({"error": "Нет доступа к комнате"}), 403
+
+    # ИСПРАВЛЕНО: раньше брали ПЕРВЫЕ 200 сообщений — после 201-го
+    # новые через этот эндпоинт не приходили. Теперь берём последние
+    # limit и разворачиваем. Плюс пагинация через before_id.
+    try:
+        limit = max(1, min(int(request.args.get("limit", 200)), 500))
+    except (TypeError, ValueError):
+        limit = 200
+    before_id = request.args.get("before_id", type=int)
+
+    query = ChatMessage.query.filter_by(room_id=room.id)
+    if before_id:
+        query = query.filter(ChatMessage.id < before_id)
+    messages = (query.order_by(ChatMessage.id.desc()).limit(limit).all())[::-1]
+
+    from templates.chat.delivery import serialize
+
+    return jsonify([serialize(m, user.id) for m in messages])
+
+
+@bluprint_chat_routes.route("/api/rooms/<int:room_id>", methods=["DELETE"])
+@login_required
+def api_delete_room(room_id):
+    user = get_current_user()
+    room = ChatRoom.query.filter_by(id=room_id).with_for_update().first()
+    if not room:
+        return jsonify({"error": "Чат не найден"}), 404
+    if not user_can_delete_room(user, room):
+        return jsonify({"error": "Нет прав на удаление этой комнаты"}), 403
+
+    rid = room.id
+
+    GroupSenderKeyEnvelope.query.filter(
+        GroupSenderKeyEnvelope.sender_key_id.in_(
+            db.session.query(GroupSenderKey.id).filter_by(room_id=rid)
+        )
+    ).delete(synchronize_session=False)
+    FavoriteMessage.query.filter(
+        FavoriteMessage.message_id.in_(
+            db.session.query(ChatMessage.id).filter_by(room_id=rid)
+        )
+    ).delete(synchronize_session=False)
+    ChatMessage.query.filter_by(room_id=rid).delete(synchronize_session=False)
+    ChatRoomMember.query.filter_by(room_id=rid).delete(synchronize_session=False)
+    GroupSenderKey.query.filter_by(room_id=rid).delete(synchronize_session=False)
+    db.session.delete(room)
+    db.session.commit()
+
+    return jsonify({"ok": True, "room_id": rid})
+
+
+@bluprint_chat_routes.route("/api/users", methods=["GET"])
+@login_required
+def api_list_users():
+    from models import User, Organization
+
+    user = get_current_user()
+    query = User.query.filter_by(is_active=True)
+
+    org_ids = get_user_org_ids(user)
+    global_manager = can_broadcast()
+    if not global_manager:
+        query = query.filter(User.organization_id.in_(org_ids))
+
+    room_id = request.args.get("room_id", type=int)
+    exclude_ids = set()
+    if room_id:
+        room = db.session.get(ChatRoom, room_id)
+        if not user_can_manage_room_members(user, room):
+            return jsonify({"error": "Нет доступа"}), 403
+        if not global_manager:
+            query = query.filter_by(organization_id=room.organization_id)
+        exclude_ids = {
+            m.user_id for m in ChatRoomMember.query.filter_by(room_id=room_id).all()
+        }
+
+    users = query.order_by(User.id).all()
+    identity_ids = {row[0] for row in db.session.query(ChatIdentity.user_id).all()}
+
+    org_ids_to_fetch = {getattr(u, "organization_id", None) for u in users}
+    org_ids_to_fetch.discard(None)
+    org_names = {}
+    if org_ids_to_fetch:
+        for o in Organization.query.filter(Organization.id.in_(org_ids_to_fetch)).all():
+            org_names[o.id] = getattr(o, "name", f"org#{o.id}")
+
+    return jsonify(
+        [
+            {
+                "id": u.id,
+                "username": getattr(u, "username", None) or f"user#{u.id}",
+                "organization_id": getattr(u, "organization_id", None),
+                "organization_name": org_names.get(getattr(u, "organization_id", None)),
+                "has_identity": u.id in identity_ids,
+            }
+            for u in users
+            if u.id not in exclude_ids
+        ]
+    )
+
+
+@bluprint_chat_routes.route("/api/rooms/<int:room_id>/members", methods=["POST"])
+@login_required
+def api_add_member(room_id):
+    from models import User
+
+    user = get_current_user()
+    room = ChatRoom.query.filter_by(id=room_id).with_for_update().first()
+    if not room:
+        return jsonify({"error": "Чат не найден"}), 404
+    if not user_can_manage_room_members(user, room):
+        return jsonify({"error": "Нет прав добавлять участников"}), 403
+
+    if room.is_private and not room.is_group:
+        return (
+            jsonify(
+                error="Для новых участников создайте группу, личный диалог предназначен для двоих"
+            ),
+            409,
+        )
+
+    data = request.get_json() or {}
+    new_user_id = data.get("user_id")
+    if not new_user_id:
+        return jsonify({"error": "user_id обязателен"}), 400
+    try:
+        new_user_id = int(new_user_id)
+    except (TypeError, ValueError):
+        return jsonify({"error": "user_id должен быть числом"}), 400
+
+    new_user = db.session.get(User, new_user_id)
+    if not new_user:
+        return jsonify({"error": "Пользователь не найден"}), 404
+
+    if not new_user.is_active or (not can_broadcast() and new_user.organization_id != room.organization_id):
+        return jsonify({"error": "Пользователь не в вашей организации"}), 403
+
+    existing = ChatRoomMember.query.filter_by(
+        room_id=room.id,
+        user_id=new_user_id,
+    ).first()
+    if existing:
+        return jsonify({"ok": False, "message": "Пользователь уже в чате"}), 200
+
+    member = ChatRoomMember(room_id=room.id, user_id=new_user_id, role="member")
+    db.session.add(member)
+    db.session.commit()
+
+    from templates.chat.chat_events import notify_member_added
+
+    notify_member_added(room.organization_id, room.id, new_user_id)
+    return jsonify({"ok": True, "user_id": new_user_id})
+
+
+@bluprint_chat_routes.route(
+    "/api/rooms/<int:room_id>/members/<int:user_id>", methods=["DELETE"]
+)
+@login_required
+def api_remove_member(room_id, user_id):
+    user = get_current_user()
+    room = ChatRoom.query.filter_by(id=room_id).with_for_update().first()
+    if not room:
+        return jsonify({"error": "Чат не найден"}), 404
+    if not user_can_manage_room_members(user, room):
+        return jsonify({"error": "Нет прав удалять участников"}), 403
+
+    if user_id == room.creator_id:
+        return jsonify({"error": "Нельзя удалить создателя чата"}), 400
+
+    member = ChatRoomMember.query.filter_by(
+        room_id=room.id,
+        user_id=user_id,
+    ).first()
+    if not member:
+        return jsonify({"error": "Участник не найден"}), 404
+
+    db.session.delete(member)
+    db.session.commit()
+
+    from templates.chat.chat_events import notify_member_removed
+
+    notify_member_removed(room.organization_id, room.id, user_id)
+    return jsonify({"ok": True, "user_id": user_id})
+
+
+# ---------- Избранное ----------
+
+
+@bluprint_chat_routes.route("/api/favorites", methods=["GET"])
+@login_required
+def api_favorites_list():
+    user = get_current_user()
+    favs = FavoriteMessage.query.filter_by(user_id=user.id).all()
+    return jsonify([f.message_id for f in favs])
+
+
+@bluprint_chat_routes.route("/api/favorites", methods=["POST"])
+@login_required
+def api_favorites_add():
+    user = get_current_user()
+    data = request.get_json() or {}
+    # ИСПРАВЛЕНО: message_id приводится к int (раньше строка/объект роняли ручку)
+    try:
+        message_id = int(data.get("message_id"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "message_id должен быть числом"}), 400
+    msg = db.session.get(ChatMessage, message_id)
+    if not msg:
+        return jsonify({"error": "Сообщение не найдено"}), 404
+    room = db.session.get(ChatRoom, msg.room_id)
+    if not room or not user_can_access_room(user, room):
+        return jsonify({"error": "Нет доступа"}), 403
+    existing = FavoriteMessage.query.filter_by(
+        user_id=user.id,
+        message_id=message_id,
+    ).first()
+    if not existing:
+        db.session.add(FavoriteMessage(user_id=user.id, message_id=message_id))
+        db.session.commit()
+    return jsonify({"ok": True, "message_id": message_id})
+
+
+@bluprint_chat_routes.route("/api/favorites/<int:message_id>", methods=["DELETE"])
+@login_required
+def api_favorites_remove(message_id):
+    user = get_current_user()
+    FavoriteMessage.query.filter_by(
+        user_id=user.id,
+        message_id=message_id,
+    ).delete()
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+# ---------- Контакты ----------
+
+
+@bluprint_chat_routes.route("/api/contacts", methods=["GET"])
+@login_required
+def api_contacts_list():
+    from models import User
+
+    user = get_current_user()
+    contacts = Contact.query.filter_by(user_id=user.id).all()
+    contact_ids = [c.contact_id for c in contacts]
+
+    # ИСПРАВЛЕНО: один запрос пользователей + один на идентичности,
+    # вместо N+1 и полной выборки ChatIdentity
+    users_map = {}
+    if contact_ids:
+        users_map = {
+            u.id: u
+            for u in User.query.filter(
+                User.id.in_(contact_ids),
+                True if can_broadcast() else User.organization_id.in_(get_user_org_ids(user)),
+                User.is_active.is_(True),
+            ).all()
+        }
+    identity_ids = {row[0] for row in db.session.query(ChatIdentity.user_id).all()}
+
+    result = []
+    for c in contacts:
+        u = users_map.get(c.contact_id)
+        if not u:
+            continue
+        result.append(
+            {
+                "user_id": c.contact_id,
+                "username": (
+                    (getattr(u, "username", None) or f"user#{c.contact_id}")
+                    if u
+                    else f"user#{c.contact_id}"
+                ),
+                "has_identity": c.contact_id in identity_ids,
+            }
+        )
+    return jsonify(result)
+
+
+@bluprint_chat_routes.route("/api/contacts", methods=["POST"])
+@login_required
+def api_contacts_add():
+    from models import User
+
+    user = get_current_user()
+    data = request.get_json() or {}
+    try:
+        contact_id = int(data.get("user_id"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "user_id обязателен и должен быть числом"}), 400
+    if contact_id == user.id:
+        return jsonify({"error": "Нельзя добавить себя"}), 400
+
+    contact_user = db.session.get(User, contact_id)
+    if not contact_user:
+        return jsonify({"error": "Пользователь не найден"}), 404
+
+    # ИСПРАВЛЕНО: контакт можно добавить только из своей организации —
+    # раньше любой залогиненный мог добавить любого
+    if not contact_user.is_active or (not can_broadcast() and contact_user.organization_id not in get_user_org_ids(user)):
+        return jsonify({"error": "Пользователь не в вашей организации"}), 403
+
+    existing = Contact.query.filter_by(
+        user_id=user.id,
+        contact_id=contact_id,
+    ).first()
+    if not existing:
+        db.session.add(Contact(user_id=user.id, contact_id=contact_id))
+        db.session.commit()
+    return jsonify({"ok": True, "contact_id": contact_id})
+
+
+@bluprint_chat_routes.route("/api/contacts/<int:contact_id>", methods=["DELETE"])
+@login_required
+def api_contacts_remove(contact_id):
+    user = get_current_user()
+    Contact.query.filter_by(
+        user_id=user.id,
+        contact_id=contact_id,
+    ).delete()
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+# ---------- Выход из чата ----------
+
+
+@bluprint_chat_routes.route("/api/rooms/<int:room_id>/leave", methods=["POST"])
+@login_required
+def api_leave_room(room_id):
+    user = get_current_user()
+    room = ChatRoom.query.filter_by(id=room_id).with_for_update().first()
+    if not room:
+        return jsonify({"error": "Чат не найден"}), 404
+
+    if room.creator_id == user.id:
+        return jsonify({"error": "Создатель не может выйти: сначала удалите чат"}), 400
+
+    member = ChatRoomMember.query.filter_by(
+        room_id=room.id,
+        user_id=user.id,
+    ).first()
+    if not member:
+        return jsonify({"error": "Вы не участник этого чата"}), 404
+
+    db.session.delete(member)
+    db.session.commit()
+
+    from templates.chat.chat_events import notify_member_removed
+
+    notify_member_removed(room.organization_id, room.id, user.id)
+    return jsonify({"ok": True, "room_id": room.id})
+
+
+# ---------- Личный чат с контактом: найти или создать ----------
+
+
+@bluprint_chat_routes.route("/api/dm/<int:peer_id>", methods=["POST"])
+@login_required
+def api_open_dm(peer_id):
+    from models import User
+
+    user = get_current_user()
+
+    peer = db.session.get(User, peer_id)
+    if not peer or not peer.is_active:
+        return jsonify({"error": "Пользователь не найден"}), 404
+    if peer_id == user.id:
+        return jsonify({"error": "Нельзя открыть чат с собой"}), 400
+
+    # ИСПРАВЛЕНО: раньше личный чат можно было открыть с ЛЮБЫМ
+    # пользователем (и подсмотреть его username). Теперь — только
+    # из своей организации.
+
+    # Lock in stable order so simultaneous opens of the same pair reuse one room.
+    User.query.filter(User.id.in_([user.id, peer.id])).order_by(
+        User.id
+    ).with_for_update().all()
+    memberships = (
+        db.session.query(ChatRoomMember.room_id)
+        .join(ChatRoom)
+        .filter(
+            ChatRoom.is_private.is_(True),
+            ChatRoom.is_group.is_(False),
+            ChatRoomMember.user_id.in_([user.id, peer_id]),
+        )
+        .group_by(ChatRoomMember.room_id)
+        .having(db.func.count() == 2)
+    )
+    pairs = (
+        db.session.query(ChatRoomMember.room_id)
+        .filter(ChatRoomMember.room_id.in_(memberships))
+        .group_by(ChatRoomMember.room_id)
+        .having(db.func.count() == 2)
+    )
+    room = ChatRoom.query.filter(ChatRoom.id.in_(pairs)).order_by(ChatRoom.id).first()
+    if room:
+        return jsonify(id=room.id, name=peer.username, is_dm=True)
+
+    if not can_broadcast() and peer.organization_id not in get_user_org_ids(user):
+        return jsonify({"error": "Пользователь не в вашей организации"}), 403
+
+    # Создаём новый приватный чат на двоих
+    org_id = get_default_creation_org_id(user, peer.organization_id)
+    if org_id is None:
+        return jsonify({"error": "Не удалось определить организацию"}), 403
+
+    room = ChatRoom(
+        name=getattr(peer, "username", None) or f"user#{peer.id}",
+        organization_id=org_id,
+        is_group=False,
+        is_private=True,
+        creator_id=user.id,
+    )
+    db.session.add(room)
+    db.session.flush()
+    db.session.add(ChatRoomMember(room_id=room.id, user_id=user.id, role="owner"))
+    db.session.add(ChatRoomMember(room_id=room.id, user_id=peer_id, role="member"))
+    db.session.commit()
+
+    from templates.chat.chat_events import notify_member_added
+
+    notify_member_added(room.organization_id, room.id, peer_id)
+    return (
+        jsonify(
+            {
+                "id": room.id,
+                "name": getattr(peer, "username", None) or f"user#{peer.id}",
+                "is_dm": True,
+            }
+        ),
+        201,
+    )
+
+
+from templates.chat.delivery import register_delivery
+
+register_delivery(bluprint_chat_routes)
+
+from .pairing import register_pairing
+
+register_pairing(bluprint_chat_routes)
+
+register_broadcast(bluprint_chat_routes)

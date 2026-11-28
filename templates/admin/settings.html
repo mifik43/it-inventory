@@ -45,18 +45,7 @@
                         </div>
 
                         <div class="mb-3">
-                            <label for="default_role_on_register" class="form-label">
-                                Роль по умолчанию при регистрации
-                            </label>
-                            <select class="form-select" id="default_role_on_register" name="default_role_on_register">
-                                <option value="user" {% if settings.default_role_on_register == 'user' %}selected{% endif %}>
-                                    Пользователь
-                                </option>
-                                <option value="admin" {% if settings.default_role_on_register == 'admin' %}selected{% endif %}>
-                                    Администратор
-                                </option>
-                            </select>
-                            <div class="form-text">Какая роль назначается автоматически.</div>
+                            Саморегистрация предоставляет только роль читателя. Повышение прав — вручную.
                         </div>
 
                         <div class="mb-3">

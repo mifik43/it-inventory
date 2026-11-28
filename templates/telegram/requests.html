@@ -199,12 +199,5 @@
 {% endblock %}
 
 {% block styles %}
-<style>
-.message-preview {
-    max-width: 300px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/telegram/requests.css') }}">
 {% endblock %}

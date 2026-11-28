@@ -1,0 +1,2 @@
+<form method="get" action="{{ url_for('password_manager.search') }}" class="mb-3" role="search">
+<label for="vault-q" class="form-label">Поиск записей во всех доступных папках</label><div class="input-group"><input class="form-control" id="vault-q" type="search" name="q" maxlength="200" value="{{ q or '' }}" placeholder="Название, логин, адрес, тег или папка"><button class="btn btn-primary">Найти</button></div></form>

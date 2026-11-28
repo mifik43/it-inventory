@@ -1,33 +1,44 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
-from werkzeug.security import generate_password_hash, check_password_hash
+from secrets import token_hex
+from werkzeug.security import check_password_hash
 from templates.base.database_helper import db
 from models import User, Role, UserRole, Organization
 from templates.base.requirements import login_required, get_current_user, permissions_required
 from templates.roles.permissions import Permissions, Role as PermRole
 from templates.roles.database_roles import read_roles_for_user
+from .throttle import reserve_attempt
+from .policy import PASSWORD_HINT, valid_password, hash_password
+from .session_security import credential_stamp
 from logger import logger
 from templates.base.settings_utils import (
     is_registration_enabled, is_registration_requires_approval, get_setting
 )
 bluprint_user_routes = Blueprint('users', __name__, url_prefix='/users')
+_DUMMY_HASH = hash_password(token_hex(32))
 
 def update_effective_permissions():
     user_id = session.get('user_id')
     if user_id:
-        user_roles = read_roles_for_user(user_id)
+        user_roles = read_roles_for_user(user_id, db=db.session)
         effective_permissions = PermRole.get_effective_permissions(user_roles)
         session['permissions'] = [p.value for p in effective_permissions]
 
 @bluprint_user_routes.route('/login', methods=['GET', 'POST'])
 def login():
     if request.method == 'POST':
-        username = request.form.get('username')
-        password = request.form.get('password')
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+        retry = reserve_attempt(username)
+        if retry:
+            flash('Слишком много попыток входа. Повторите позднее.', 'warning')
+            return render_template('auth/login.html', registration_enabled=is_registration_enabled()), 429, {'Retry-After': str(retry)}
         user = User.query.filter_by(username=username).first()
         
-        if user and check_password_hash(user.password_hash, password):
+        if check_password_hash(user.password_hash if user else _DUMMY_HASH, password) and user:
             if user.is_active:
+                session.clear()
                 session['user_id'] = user.id
+                session['credential_stamp'] = credential_stamp(user)
                 session['username'] = user.username
                 # Устанавливаем организацию пользователя, если она есть
                 if user.organization_id:
@@ -37,14 +48,14 @@ def login():
                 logger.info(f"Вход пользователя {username} выполнен успешно")
                 return redirect(url_for('index'))
             else:
-                flash('Аккаунт отключен', 'error')
+                flash('Неверное имя пользователя или пароль', 'error')
                 logger.warning(f"Попытка входа на неактивный аккаунт: {username}")
         else:
             flash('Неверное имя пользователя или пароль', 'error')
             logger.error(f"Неудачная попытка входа: {username}")
-    return render_template('auth/login.html')
+    return render_template('auth/login.html', registration_enabled=is_registration_enabled())
 
-@bluprint_user_routes.route('/logout')
+@bluprint_user_routes.route('/logout', methods=['POST'])
 def logout():
     session.clear()
     flash('Выход выполнен успешно!', 'success')
@@ -57,30 +68,77 @@ def profile():
     user = get_current_user()
     return render_template('auth/profile.html', user=user)
 
+
+def _reauth_limit(username):
+    retry = reserve_attempt(username)
+    if retry:
+        return ('Слишком много попыток. Повторите позднее.', 429, {'Retry-After': str(retry)})
+
+
+def _rotate_password(user, previous_hash, password):
+    # A concurrent password reset or session revocation must win over stale credentials.
+    updated = User.query.filter_by(id=user.id, password_hash=previous_hash, is_active=True).update(
+        {User.password_hash: hash_password(password)}, synchronize_session=False)
+    if updated != 1:
+        db.session.rollback()
+        session.clear()
+        return False
+    db.session.refresh(user)
+    stamp = credential_stamp(user)
+    db.session.commit()
+    session['credential_stamp'] = stamp
+    return True
+
+
+@bluprint_user_routes.route('/sessions/revoke-others', methods=['POST'])
+@login_required
+def revoke_other_sessions():
+    user = get_current_user()
+    previous_hash = user.password_hash
+    limited = _reauth_limit(user.username)
+    if limited:
+        return limited
+    password = request.form.get('current_password', '')
+    if not check_password_hash(previous_hash, password):
+        flash('Неверный текущий пароль. Другие сеансы не изменены.', 'error')
+    elif not _rotate_password(user, previous_hash, password):
+        flash('Данные входа изменились. Войдите снова.', 'warning')
+        return redirect(url_for('users.login'))
+    else:
+        logger.info('Отозваны другие сеансы пользователя id=%s', user.id)
+        flash('На других устройствах потребуется повторный вход.', 'success')
+    return redirect(url_for('users.profile'))
+
+
 @bluprint_user_routes.route('/change_password', methods=['GET', 'POST'])
 @login_required
 def change_password():
     user = get_current_user()
     if request.method == 'POST':
-        old_password = request.form.get('old_password')
+        previous_hash = user.password_hash
+        limited = _reauth_limit(user.username)
+        if limited:
+            return limited
+        old_password = request.form.get('old_password', '')
         new_password = request.form.get('new_password')
         confirm_password = request.form.get('confirm_password')
     
-        if not check_password_hash(user.password_hash, old_password):
+        if not check_password_hash(previous_hash, old_password):
             flash('Неверный старый пароль', 'error')
             logger.error("Проверка старого пароля не прошла для пользователя %s", user.username)
         elif new_password != confirm_password:
             flash('Новые пароли не совпадают', 'error')
             logger.warning("Новые пароли не совпадают для пользователя %s", user.username)
-        elif len(new_password) < 6:
-            flash('Пароль должен быть не менее 6 символов', 'error')
+        elif not valid_password(new_password):
+            flash(PASSWORD_HINT, 'error')
             logger.error("Пароль слишком короткий для пользователя %s", user.username)
+        elif not _rotate_password(user, previous_hash, new_password):
+            flash('Данные входа изменились. Войдите снова.', 'warning')
+            return redirect(url_for('users.login'))
         else:
-            user.password_hash = generate_password_hash(new_password)
-            db.session.commit()
             flash('Пароль успешно изменен', 'success')
             logger.info("Пароль обновлен для пользователя %s", user.username)
-        return redirect(url_for('users.profile'))
+            return redirect(url_for('users.profile'))
     return render_template('auth/change_password.html')
 
 @bluprint_user_routes.route('/admin')
@@ -97,8 +155,8 @@ def create_user():
     organizations = Organization.query.order_by(Organization.name).all()
     
     if request.method == 'POST':
-        username = request.form.get('username')
-        password = request.form.get('password')
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
         email = request.form.get('email')
         full_name = request.form.get('full_name')
         organization_id = request.form.get('organization_id')
@@ -109,13 +167,17 @@ def create_user():
         else:
             organization_id = None
         
-        if User.query.filter_by(username=username).first():
+        if not 1 <= len(username) <= 100:
+            flash('Введите имя пользователя длиной до 100 символов', 'error')
+        elif not valid_password(password):
+            flash(PASSWORD_HINT, 'error')
+        elif User.query.filter_by(username=username).first():
             flash('Пользователь с таким именем уже существует', 'error')
             logger.error("Попытка создания пользователя с существующим username: %s", username)
         else:
             user = User(
                 username=username,
-                password_hash=generate_password_hash(password),
+                password_hash=hash_password(password),
                 email=email,
                 full_name=full_name,
                 is_active=True,
@@ -147,7 +209,14 @@ def edit_user(user_id):
     user_role_ids = [ur.role_id for ur in UserRole.query.filter_by(user_id=user.id).all()]
     
     if request.method == 'POST':
-        user.username = request.form.get('username')
+        username = request.form.get('username', '').strip()
+        if not 1 <= len(username) <= 100 or User.query.filter(User.username == username, User.id != user.id).first():
+            flash('Имя пользователя пустое, слишком длинное или уже занято', 'error')
+            return redirect(url_for('users.edit_user', user_id=user.id))
+        if request.form.get('new_password') and not valid_password(request.form['new_password']):
+            flash(PASSWORD_HINT, 'error')
+            return redirect(url_for('users.edit_user', user_id=user.id))
+        user.username = username
         user.email = request.form.get('email')
         user.full_name = request.form.get('full_name')
         user.is_active = request.form.get('is_active') == 'on'
@@ -160,7 +229,7 @@ def edit_user(user_id):
         
         new_password = request.form.get('new_password')
         if new_password:
-            user.password_hash = generate_password_hash(new_password)
+            user.password_hash = hash_password(new_password)
         
         selected_roles = request.form.getlist('roles')
         UserRole.query.filter_by(user_id=user.id).delete()
@@ -221,28 +290,36 @@ def register():
         return redirect(url_for('users.login'))
 
     if request.method == 'POST':
-        username = request.form.get('username')
-        password = request.form.get('password')
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
         email = request.form.get('email', '')
 
-        if User.query.filter_by(username=username).first():
+        if not 1 <= len(username) <= 100:
+            flash('Введите имя пользователя длиной до 100 символов', 'error')
+        elif not valid_password(password):
+            flash(PASSWORD_HINT, 'error')
+        elif User.query.filter_by(username=username).first():
             flash('Пользователь с таким именем уже существует', 'error')
         else:
             # Определяем активность в зависимости от настройки подтверждения
             is_active = not is_registration_requires_approval()
-            role = get_setting('default_role_on_register', 'user')
             org_id = get_setting('default_organization_on_register', '')
             org_id = int(org_id) if org_id and org_id.isdigit() else None
 
             user = User(
                 username=username,
-                password_hash=generate_password_hash(password),
+                password_hash=hash_password(password),
                 email=email,
-                role=role,
                 is_active=is_active,
                 organization_id=org_id
             )
+            assigned_role = Role.query.filter_by(name='Reader').first()
+            if not assigned_role:
+                flash('Роль для регистрации не настроена. Обратитесь к администратору.', 'error')
+                return render_template('auth/register.html')
             db.session.add(user)
+            db.session.flush()
+            db.session.add(UserRole(user_id=user.id, role_id=assigned_role.id))
             db.session.commit()
 
             if is_active:

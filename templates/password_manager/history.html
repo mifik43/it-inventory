@@ -15,7 +15,6 @@
                 <table class="table table-striped">
                     <thead>
                         <tr>
-                            <th>Старый пароль</th>
                             <th>Кто изменил</th>
                             <th>Дата изменения</th>
                         </tr>
@@ -23,7 +22,6 @@
                     <tbody>
                         {% for h in history %}
                         <tr>
-                            <td><code>{{ h.old_password }}</code></td>
                             <td>{{ h.changer }}</td>
                             <td>{{ h.changed_at.strftime('%d.%m.%Y %H:%M') }}</td>
                         </tr>

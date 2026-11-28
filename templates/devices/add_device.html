@@ -86,8 +86,8 @@
             
             <div class="mb-3">
                 <label for="organization_id" class="form-label">Организация</label>
-                <select class="form-select" id="organization_id" name="organization_id">
-                    <option value="">Без организации</option>
+                <select class="form-select" id="organization_id" name="organization_id" required>
+                    <option value="">Выберите организацию</option>
                     {% for org in organizations %}
                     <option value="{{ org.id }}" {% if org.id == current_org_id %}selected{% endif %}>
                         {{ org.name }}

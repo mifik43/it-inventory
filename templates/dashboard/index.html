@@ -376,10 +376,10 @@
                     <table class="table table-sm table-hover mb-0">
                         <thead class="table-light">
                             <tr>
-                                <th style="width: 25%;">Площадка</th>
-                                <th style="width: 15%;">Тип</th>
+                                <th data-ui="width-25pct">Площадка</th>
+                                <th data-ui="width-15pct">Тип</th>
                                 <th>Ошибка</th>
-                                <th style="width: 15%;">Хост</th>
+                                <th data-ui="width-15pct">Хост</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -449,7 +449,7 @@
                             {% for item in devices_by_type %}
                             <div class="mb-2">
                                 <div class="d-flex justify-content-between"><span>{{ item.type }}</span><span class="font-weight-bold">{{ item.count }}</span></div>
-                                <div class="progress" style="height:8px;"><div class="progress-bar bg-primary" style="width: {{ (item.count / devices_count * 100) if devices_count > 0 else 0 }}%"></div></div>
+                                <div class="progress" data-ui="height-8px"><div class="progress-bar bg-primary" data-percent="{{ ((item.count / devices_count * 100) if devices_count > 0 else 0)|round|int }}"></div></div>
                             </div>
                             {% endfor %}
                         </div>
@@ -462,7 +462,7 @@
                             {% for item in devices_by_status %}
                             <div class="mb-3">
                                 <div class="d-flex justify-content-between mb-1"><span>{{ item.status }}</span><span class="font-weight-bold">{{ item.count }}</span></div>
-                                <div class="progress" style="height:12px;"><div class="progress-bar {% if item.status == 'В использовании' %}bg-success{% elif item.status == 'На складе' %}bg-primary{% elif item.status == 'В ремонте' %}bg-warning{% elif item.status == 'Резерв' %}bg-info{% else %}bg-secondary{% endif %}" style="width: {{ (item.count / devices_count * 100) if devices_count > 0 else 0 }}%"></div></div>
+                                <div class="progress" data-ui="height-12px"><div class="progress-bar {% if item.status == 'В использовании' %}bg-success{% elif item.status == 'На складе' %}bg-primary{% elif item.status == 'В ремонте' %}bg-warning{% elif item.status == 'Резерв' %}bg-info{% else %}bg-secondary{% endif %}" data-percent="{{ ((item.count / devices_count * 100) if devices_count > 0 else 0)|round|int }}"></div></div>
                             </div>
                             {% endfor %}
                         </div>
@@ -521,7 +521,7 @@
                     {% for item in providers_by_city %}
                     <div class="mb-2">
                         <div class="d-flex justify-content-between"><span>{{ item.city }}</span><span class="font-weight-bold">{{ item.count }}</span></div>
-                        <div class="progress" style="height:6px;"><div class="progress-bar bg-info" style="width: {{ (item.count / active_providers_count * 100) if active_providers_count > 0 else 0 }}%"></div></div>
+                        <div class="progress" data-ui="height-6px"><div class="progress-bar bg-info" data-percent="{{ ((item.count / active_providers_count * 100) if active_providers_count > 0 else 0)|round|int }}"></div></div>
                     </div>
                     {% endfor %}
                 </div>
@@ -534,7 +534,7 @@
                     {% for item in wifi_by_city %}
                     <div class="mb-2">
                         <div class="d-flex justify-content-between"><span>{{ item.city }}</span><span class="font-weight-bold">{{ item.count }} точек{% if item.total_price %}<br><small class="text-success">{{ "₽{:,.0f}".format(item.total_price) }}/мес</small>{% endif %}</span></div>
-                        <div class="progress" style="height:6px;"><div class="progress-bar bg-info" style="width: {{ (item.count / active_wifi_count * 100) if active_wifi_count > 0 else 0 }}%"></div></div>
+                        <div class="progress" data-ui="height-6px"><div class="progress-bar bg-info" data-percent="{{ ((item.count / active_wifi_count * 100) if active_wifi_count > 0 else 0)|round|int }}"></div></div>
                     </div>
                     {% else %}
                     <p class="text-center text-muted">Нет данных по городам</p>
@@ -549,7 +549,7 @@
                     {% for item in cost_by_service %}
                     <div class="mb-3">
                         <div class="d-flex justify-content-between mb-1"><span>{{ item.service_type }}</span><strong class="text-warning">{{ "₽{:,.0f}".format(item.total_cost or 0) }}</strong></div>
-                        <div class="progress" style="height:10px;"><div class="progress-bar bg-warning" style="width: {{ (item.total_cost / total_monthly_cost * 100) if total_monthly_cost > 0 else 0 }}%"></div></div>
+                        <div class="progress" data-ui="height-10px"><div class="progress-bar bg-warning" data-percent="{{ ((item.total_cost / total_monthly_cost * 100) if total_monthly_cost > 0 else 0)|round|int }}"></div></div>
                     </div>
                     {% endfor %}
                 </div>
@@ -562,7 +562,7 @@
                     {% for item in cubes_list %}
                     <div class="mb-3">
                         <div class="d-flex justify-content-between mb-1"><span>{{ item.name }}</span><strong class="text-warning">{{ "₽{:,.0f}".format(item.price or 0) }}</strong></div>
-                        <div class="progress" style="height:10px;"><div class="progress-bar bg-warning" style="width: {{ (item.price / total_cubes_price * 100) if total_cubes_price > 0 else 0 }}%"></div></div>
+                        <div class="progress" data-ui="height-10px"><div class="progress-bar bg-warning" data-percent="{{ ((item.price / total_cubes_price * 100) if total_cubes_price > 0 else 0)|round|int }}"></div></div>
                     </div>
                     {% endfor %}
                 </div>

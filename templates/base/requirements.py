@@ -1,5 +1,8 @@
 from functools import wraps
 from flask import flash, redirect, url_for, session, abort, request, g
+from hmac import compare_digest
+from templates.auth.session_security import credential_stamp
+from templates.base.database_helper import db
 from models import User
 import inspect
 
@@ -14,6 +17,11 @@ def get_current_user():
         return g._cached_user
     user_id = session.get('user_id')
     user = User.query.get(int(user_id)) if user_id else None
+    if user_id and (not user or not user.is_active or (
+        not compare_digest(session.get('credential_stamp', ''), credential_stamp(user))
+    )):
+        session.clear()
+        user = None
     g._cached_user = user
     return user
 
@@ -27,7 +35,7 @@ def get_current_user_permissions():
         g._cached_permissions = []
         return []
 
-    user_roles = read_roles_for_user(user.id)
+    user_roles = read_roles_for_user(user.id, db=db.session)
     user_permissions = list(Role.get_effective_permissions(user_roles))
     g._cached_permissions = user_permissions
     return user_permissions

@@ -1,6 +1,5 @@
 import io
 import re
-import tempfile
 from datetime import datetime, date, time
 from decimal import Decimal, InvalidOperation
 
@@ -23,33 +22,45 @@ from models import (
 # КАРТА ТИПОВ ЭКСПОРТА
 # ============================================================
 
-def get_supported_exel_types_mapping():
-    """
-    Карта: data_type → { model, exporter }
-    exporter — функция без аргументов, возвращает BytesIO с xlsx.
-    """
-    return {
-        'devices.devices': {
-            'model': Device,
-            'exporter': export_devices,
-        },
-        'providers.providers': {
-            'model': Provider,
-            'exporter': export_providers,
-        },
-        'cubes.cubes': {
-            'model': SoftwareCube,
-            'exporter': export_cubes,
-        },
-        'organizations.organizations': {
-            'model': Organization,
-            'exporter': export_organizations,
-        },
-        'todos.todos': {
-            'model': Todo,
-            'exporter': export_todos,
-        },
-    }
+from flask import abort, session
+from templates.base.organization_utils import ALL_ORGANIZATIONS, get_user_visible_organizations
+from templates.base.requirements import get_current_user, get_current_user_permissions
+from templates.roles.permissions import Permissions as P
+
+
+# Endpoint, module permissions and model form one allowlist for GET and POST.
+EXCEL_TYPES = {
+    'devices.devices': (Device, P.devices_read, P.devices_manage),
+    'providers.providers': (Provider, P.providers_read, P.providers_manage),
+    'cubes.cubes': (SoftwareCube, P.cubes_read, P.cubes_manage),
+    'organizations.organizations': (Organization, P.organizations_read, P.organizations_manage),
+    'todo.todo': (Todo, P.todo_read, P.todo_manage),
+    'checklist.checklist': (ChecklistTask, P.checklist_export, P.checklist_manage),
+    'wtware.wtware_list': (WtwareConfig, P.wtware_read, P.wtware_manage),
+}
+
+
+def excel_scope(data_type, *, write=False):
+    if data_type not in EXCEL_TYPES:
+        abort(404)
+    model, read, manage = EXCEL_TYPES[data_type]
+    user = get_current_user()
+    if not user:
+        abort(401)
+    perms = get_current_user_permissions()
+    if (manage if write else read) not in perms:
+        abort(403)
+    ids = {o.id for o in get_user_visible_organizations(user) if isinstance(o, Organization)}
+    selected = session.get('current_org_id', user.organization_id)
+    if selected not in (None, ALL_ORGANIZATIONS):
+        if str(selected) not in {str(i) for i in ids}:
+            abort(403)
+        ids = {int(selected)}
+    if selected is None and model is not Organization:
+        ids.clear()
+    if write and model is Organization and P.organizations_manage_all not in perms:
+        abort(403)  # Creating organizations changes the hierarchy, not just its contents.
+    return model, ids, selected, P.organizations_manage_all in perms
 
 
 # ============================================================
@@ -270,10 +281,7 @@ def rows_to_dataframe(rows, columns):
 
 
 def generate_export_filename(data_type):
-    mapping = get_supported_exel_types_mapping()
-    if data_type not in mapping:
-        raise Exception('Неподдерживаемый тип данных для экспорта')
-    model = mapping[data_type]['model']
+    model = EXCEL_TYPES[data_type][0]
     table_name = model.__tablename__
     return f'{table_name}_export_{datetime.now().strftime("%Y%m%d_%H%M")}.xlsx'
 
@@ -282,6 +290,11 @@ def _to_bytesio(df, sheet_name):
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, sheet_name=sheet_name, index=False)
+        # Inventory text is data, not a spreadsheet formula.
+        for row in writer.sheets[sheet_name].iter_rows(min_row=2):
+            for cell in row:
+                if cell.data_type == 'f':
+                    cell.data_type = 's'
     output.seek(0)
     return output
 
@@ -290,24 +303,12 @@ def _to_bytesio(df, sheet_name):
 # УНИВЕРСАЛЬНЫЙ ЭКСПОРТ
 # ============================================================
 
-def export_to_excel(model, columns=None):
+def export_to_excel(model, columns, query):
     """
     Экспорт данных модели в Excel.
     Использует yield_per для экономии памяти на больших таблицах.
     """
-    if columns is None:
-        columns = get_model_columns(model)
-
-    data = []
-    try:
-        # yield_per(1000) подгружает объекты порциями
-        for obj in model.query.yield_per(1000):
-            data.append({col: getattr(obj, col, None) for col in columns})
-    except Exception:
-        # fallback: обычный all() для небольших таблиц
-        for obj in model.query.all():
-            data.append({col: getattr(obj, col, None) for col in columns})
-
+    data = [{col: getattr(obj, col) for col in columns} for obj in query.yield_per(1000)]
     df = pd.DataFrame(data, columns=columns)
     return _to_bytesio(df, model.__tablename__)
 
@@ -323,17 +324,17 @@ def import_from_excel(file, data_type, column_mapping=None):
     поэтому одна плохая строка не рушит весь импорт.
     Возвращает (success: bool, message: str).
     """
-    mapping = get_supported_exel_types_mapping()
-    if data_type not in mapping:
-        raise Exception('Неподдерживаемый тип данных для импорта')
-
-    model = mapping[data_type]['model']
+    model, allowed_ids, selected, _ = excel_scope(data_type, write=True)
     columns_by_name = {c.name: c for c in model.__table__.columns}
-    skip_fields = {'id', 'created_at', 'updated_at'}
+    skip_fields = {'id', 'created_at', 'updated_at', 'lk_password_encrypted'}
 
     try:
         df = pd.read_excel(file)
 
+        if model is ChecklistTask and not column_mapping:
+            column_mapping = {'№': 'task_number', 'Этап': 'stage', 'Категория': 'category', 'Описание': 'task_description',
+                              'Комментарий': 'comment', 'Статус': 'status', 'Плановая дата': 'planned_date',
+                              'Фактическая дата': 'actual_date', 'Ответственный': 'responsible'}
         if column_mapping:
             df = df.rename(columns=column_mapping)
 
@@ -344,7 +345,25 @@ def import_from_excel(file, data_type, column_mapping=None):
         if not valid_columns:
             return False, 'В файле нет ни одного подходящего столбца'
 
-        df = df[valid_columns]
+        # Validate the entire file before inserting even its first row.
+        scope_field = 'parent_id' if model is Organization else 'organization_id'
+        org_values = []
+        for value in (df[scope_field] if scope_field in df.columns else [None] * len(df)):
+            if pd.isna(value) or str(value).strip() == '':
+                if model is Organization and selected in (None, ALL_ORGANIZATIONS):
+                    org_values.append(None)
+                    continue
+                value = selected
+            try:
+                number = Decimal(str(value))
+                if not number.is_finite() or number not in allowed_ids:
+                    raise ValueError
+            except (InvalidOperation, ValueError):
+                return False, 'Импорт отменён: укажите доступную организацию для каждой строки.'
+            org_values.append(int(number))
+        df = df[valid_columns].copy()
+        df[scope_field] = org_values
+        valid_columns = list(df.columns)
 
         created = 0
         skipped = 0
@@ -373,7 +392,7 @@ def import_from_excel(file, data_type, column_mapping=None):
                 if was_present and cleaned is None:
                     warnings.append(
                         f'Стр. {row_num}, поле «{col_name}»: '
-                        f'не удалось привести «{raw}» к типу {column.type}'
+                        f'не удалось привести значение к типу {column.type}'
                     )
 
                 row_data[col_name] = cleaned
@@ -409,7 +428,7 @@ def import_from_excel(file, data_type, column_mapping=None):
                     db.session.add(obj)
                 created += 1
             except Exception as e:
-                errors.append(f'Стр. {row_num}: {e}')
+                errors.append(f'Стр. {row_num}: запись не сохранена')
                 skipped += 1
 
         # Финальный коммит — сохраняет всё, что прошло без ошибок
@@ -417,7 +436,7 @@ def import_from_excel(file, data_type, column_mapping=None):
             db.session.commit()
         except Exception as e:
             db.session.rollback()
-            return False, f'Ошибка сохранения: {e}'
+            return False, 'Ошибка сохранения файла в базе.'
 
         msg = f'Импортировано: {created}, пропущено: {skipped}'
         if errors:
@@ -435,81 +454,74 @@ def import_from_excel(file, data_type, column_mapping=None):
 
     except Exception as e:
         db.session.rollback()
-        return False, f'Ошибка импорта: {str(e)}'
+        return False, 'Не удалось прочитать файл или сохранить записи.'
 
 
 # ============================================================
 # КОНКРЕТНЫЕ ЭКСПОРТЁРЫ
 # ============================================================
 
-def export_devices():
-    return export_to_excel(Device, [
+EXPORT_COLUMNS = {
+    Device: [
         'name', 'model', 'type', 'serial_number', 'mac_address',
         'ip_address', 'location', 'status', 'assigned_to', 'specifications',
-    ])
-
-
-def export_providers():
-    return export_to_excel(Provider, [
+    ],
+    Provider: [
         'name', 'service_type', 'contract_number', 'contract_date',
         'ip_range', 'speed', 'price', 'contact_person', 'phone',
         'email', 'object_location', 'city', 'status', 'notes',
         'site', 'address', 'tm', 'legal_entity_site',
         'legal_entity_internet', 'payment_date', 'commercial_start',
         'lk_login', 'lk_email',
-    ])
-
-
-def export_cubes():
-    return export_to_excel(SoftwareCube, [
+    ],
+    SoftwareCube: [
         'name', 'software_type', 'license_type', 'license_key',
         'contract_number', 'contract_date', 'price', 'users_count',
         'support_contact', 'phone', 'email', 'object_location',
         'city', 'status', 'renewal_date', 'notes',
-    ])
-
-
-def export_organizations():
-    return export_to_excel(Organization, [
+    ],
+    Organization: [
         'name', 'type', 'inn', 'contact_person', 'phone',
         'email', 'address', 'notes',
-    ])
-
-
-def export_todos():
-    return export_to_excel(Todo, [
+    ],
+    Todo: [
         'title', 'description', 'status', 'priority',
         'organization_id', 'due_date', 'is_completed',
-    ])
-
-
-def export_wtware():
-    return export_to_excel(WtwareConfig, [
+    ],
+    WtwareConfig: [
         'name', 'version', 'server_ip', 'server_port', 'screen_width',
         'screen_height', 'auto_start', 'network_drive', 'printer_config',
         'startup_script', 'shutdown_script', 'status', 'notes',
-    ])
+    ],
+}
 
 
-# ============================================================
-# ОБЩИЙ ЭКСПОРТ (для app.py)
-# ============================================================
+def scoped_export_query(data_type):
+    model, ids, selected, global_access = excel_scope(data_type)
+    field = model.id if model is Organization else model.organization_id
+    predicate = field.in_(ids)
+    if model is not Organization and global_access and selected in (None, ALL_ORGANIZATIONS):
+        predicate |= field.is_(None)
+    return model, model.query.filter(predicate)
+
 
 def export_any_type_to_exel(data_type):
-    filename = generate_export_filename(data_type)
-    mapping = get_supported_exel_types_mapping()
-    exporter = mapping[data_type]['exporter']
-    file = exporter()
-    return filename, file
+    model, query = scoped_export_query(data_type)
+    if model is ChecklistTask:
+        return export_checklist_to_excel(query)
+    columns = list(EXPORT_COLUMNS[model])
+    if model is not Organization and 'organization_id' not in columns:
+        columns.append('organization_id')
+    return generate_export_filename(data_type), export_to_excel(model, columns, query)
 
 
 # ============================================================
 # ЭКСПОРТ ЧЕК-ЛИСТА (через ORM)
 # ============================================================
 
-def export_checklist_to_excel():
+def export_checklist_to_excel(query):
     """Экспорт чек-листа в Excel через ORM."""
-    tasks = ChecklistTask.query.order_by(
+    tasks = query.order_by(
         ChecklistTask.stage, ChecklistTask.task_number
     ).all()
 
@@ -519,7 +531,7 @@ def export_checklist_to_excel():
 
     headers = [
         '№', 'Этап', 'Категория', 'Описание', 'Комментарий', 'Статус',
-        'Плановая дата', 'Фактическая дата', 'Ответственный', 'Создано',
+        'Плановая дата', 'Фактическая дата', 'Ответственный', 'Создано', 'organization_id',
     ]
 
     for col_num, header in enumerate(headers, 1):
@@ -548,19 +560,24 @@ def export_checklist_to_excel():
                 value=task.created_at.strftime('%d.%m.%Y %H:%M')
                 if task.created_at else '')
 
+        ws.cell(row=row_num, column=11, value=task.organization_id)
+
     for column in ws.columns:
         max_length = 0
         column_letter = column[0].column_letter
         for cell in column:
+            if cell.data_type == 'f':
+                cell.data_type = 's'
             if cell.value:
                 max_length = max(max_length, len(str(cell.value)))
         ws.column_dimensions[column_letter].width = min(max_length + 2, 50)
 
-    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.xlsx')
-    wb.save(temp_file.name)
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
 
     filename = (
         f"checklist_scandy_park_"
         f"{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
     )
-    return filename, temp_file.name
+    return filename, output

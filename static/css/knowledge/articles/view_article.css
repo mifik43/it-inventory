@@ -1,0 +1,14 @@
+.article-content {
+    line-height: 1.6;
+    font-size: 1.1rem;
+}
+.article-content br {
+    margin-bottom: 1rem;
+}
+.screenshot-gallery img {
+    cursor: pointer;
+    transition: transform 0.2s;
+}
+.screenshot-gallery img:hover {
+    transform: scale(1.02);
+}

@@ -28,16 +28,16 @@
                 <div class="card-body">
                     <table class="table table-bordered">
                         <tr><th>Логин</th><td>{{ entry.username or '-' }}</td></tr>
-                        <tr><th>URL</th><td><a href="{{ entry.url }}" target="_blank">{{ entry.url or '-' }}</a></td></tr>
+                        <tr><th>URL</th><td>{{ entry.url or '-' }}</td></tr>
                         <tr>
                             <th>Пароль</th>
                             <td>
                                 <div class="input-group">
-                                    <input type="text" class="form-control" id="password" value="{{ decrypted }}" readonly>
+                                    <input type="password" autocomplete="off" class="form-control" id="password" placeholder="••••••••" readonly>
                                     <button class="btn btn-outline-secondary" type="button" id="copyBtn">
                                         <i class="bi bi-clipboard"></i> Копировать
                                     </button>
-                                    <button class="btn btn-outline-secondary" type="button" id="toggleVisible">
+                                    <button class="btn btn-outline-secondary" type="button" id="toggleVisible" aria-label="Показать или скрыть пароль">
                                         <i class="bi bi-eye"></i>
                                     </button>
                                 </div>
@@ -66,6 +66,7 @@
                                 {% else %}
                                     <span class="text-muted">Нет вложений</span>
                                 {% endif %}
+                                <form method="post" enctype="multipart/form-data" action="{{ url_for('password_manager.upload_attachment', entry_id=entry.id) }}" class="mt-2"><label>Файл до 20 МБ <input type="file" name="attachment" required></label><button class="btn btn-sm btn-outline-secondary">Прикрепить</button></form>
                             </td>
                         </tr>
                         <tr><th>Создал</th><td>{{ entry.creator.username if entry.creator else 'Unknown' }}</td></tr>
@@ -82,22 +83,26 @@
 </div>
 
 <script>
-document.getElementById('copyBtn').addEventListener('click', function() {
-    const input = document.getElementById('password');
-    input.select();
-    document.execCommand('copy');
-    alert('Пароль скопирован в буфер обмена');
-});
-
-document.getElementById('toggleVisible').addEventListener('click', function() {
-    const input = document.getElementById('password');
-    if (input.type === 'password') {
-        input.type = 'text';
-        this.innerHTML = '<i class="bi bi-eye-slash"></i>';
-    } else {
-        input.type = 'password';
-        this.innerHTML = '<i class="bi bi-eye"></i>';
-    }
-});
+const field = document.getElementById('password');
+let timer;
+function hideSecret() { field.value = ''; field.type = 'password'; clearTimeout(timer); }
+async function readSecret() {
+    const response = await fetch("{{ url_for('password_manager.reveal', entry_id=entry.id) }}", {
+        method: 'POST', headers: {'X-Vault-Action': 'reveal'}, cache: 'no-store'});
+    if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || 'Пароль недоступен');
+    return (await response.json()).password;
+}
+document.getElementById('toggleVisible').onclick = async () => {
+    if (field.type === 'text') return hideSecret();
+    try { const password = await readSecret(); if (document.hidden) return;
+        field.value = password; field.type = 'text'; timer = setTimeout(hideSecret, 15000);
+    } catch (e) { alert(e.message); }
+};
+document.getElementById('copyBtn').onclick = async () => {
+    try { await navigator.clipboard.writeText(await readSecret()); }
+    catch (e) { alert('Копирование не выполнено: ' + e.message); }
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) hideSecret(); });
+window.addEventListener('pagehide', hideSecret);
 </script>
 {% endblock %}

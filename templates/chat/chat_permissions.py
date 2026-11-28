@@ -1,0 +1,52 @@
+from flask import request, session
+from templates.base.organization_utils import get_user_visible_organizations
+from templates.chat.chat_models import ChatRoomMember
+
+
+def get_user_org_ids(user):
+    """Только ID организаций: пункт интерфейса «Все организации» не является ID."""
+    if not user or not user.is_active:
+        return []
+    return [org.id for org in get_user_visible_organizations(user) if not isinstance(org, dict)]
+
+
+def get_default_creation_org_id(user, requested_org_id=None):
+    ids = get_user_org_ids(user)
+    selected = (
+        requested_org_id
+        if requested_org_id is not None
+        else (request.cookies.get("current_org_id") or session.get("current_org_id"))
+    )
+    if selected in (None, "all"):
+        return next(
+            (
+                i
+                for i in [user.organization_id, *ids]
+                if isinstance(i, int) and i in ids
+            ),
+            None,
+        )
+    try:
+        selected = int(selected)
+    except (TypeError, ValueError):
+        return None
+    return selected if selected in ids else None
+
+
+def user_can_access_room(user, room):
+    if not room or not user or not user.is_active:
+        return False
+    return (
+        (not room.is_private and room.organization_id in get_user_org_ids(user))
+        or ChatRoomMember.query.filter_by(room_id=room.id, user_id=user.id).first()
+        is not None
+    )
+
+
+def user_can_manage_room_members(user, room):
+    from .broadcast import can_broadcast
+    return user_can_access_room(user, room) and (room.creator_id == user.id or ((room.is_group or not room.is_private) and can_broadcast()))
+
+
+def user_can_delete_room(user, room):
+    return user_can_access_room(user, room) and room.creator_id == user.id

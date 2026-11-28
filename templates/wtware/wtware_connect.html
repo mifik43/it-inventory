@@ -114,7 +114,7 @@
                 {% if system_info.config %}
                 <div class="mb-3">
                     <strong>Текущая конфигурация:</strong>
-                    <pre class="mt-1 p-2 bg-light small" style="max-height: 200px; overflow-y: auto;">{{ system_info.config }}</pre>
+                    <pre class="mt-1 p-2 bg-light small" data-ui="max-height-200px-overflow-y-auto">{{ system_info.config }}</pre>
                 </div>
                 {% endif %}
             </div>
@@ -126,7 +126,7 @@
                 <h6 class="card-title mb-0">Сгенерированная конфигурация WTware</h6>
             </div>
             <div class="card-body">
-                <pre class="p-3 bg-light" style="max-height: 400px; overflow-y: auto;"><code>{{ generate_wtware_config(wtware_config) }}</code></pre>
+                <pre class="p-3 bg-light" data-ui="max-height-400px-overflow-y-auto"><code>{{ generate_wtware_config(wtware_config) }}</code></pre>
                 
                 <div class="mt-3">
                     <button class="btn btn-outline-primary btn-sm" onclick="copyConfig()">

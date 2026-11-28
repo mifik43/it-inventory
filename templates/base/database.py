@@ -1,13 +1,23 @@
 import sqlite3
-from werkzeug.security import generate_password_hash
+import os
+from templates.auth.policy import valid_password, hash_password
 
 from templates.roles.database_roles import create_roles_tables, find_role_by_name, save_roles_to_user_by_id
 from templates.base.database_helper import get_db
 
 from sqlalchemy import text
 
-def find_user_id_by_name(user_name:str, db:sqlite3.Connection = get_db()):
-    user = db.execute(f"SELECT id FROM users where username=\"{user_name}\"").fetchone()
+def initial_admin_hash():
+    password = os.environ.get('INITIAL_ADMIN_PASSWORD')
+    if not valid_password(password):
+        raise RuntimeError('Задайте INITIAL_ADMIN_PASSWORD длиной 15–128 символов.')
+    return hash_password(password)
+
+
+def find_user_id_by_name(user_name:str, db:sqlite3.Connection = None):
+    if db is None:
+        db = get_db()
+    user = db.execute('SELECT id FROM users WHERE username = ?', (user_name,)).fetchone()
     if user is None:
         raise ValueError(f"Пользователь {user_name} не найден")
     
@@ -30,18 +40,12 @@ def init_default_admin(db:sqlite3.Connection):
     
     if count == 0:
         print("Админ по умолчанию не найден. Создаём")
-        admin_password = generate_password_hash('admin123')
+        admin_password = initial_admin_hash()
         db.execute(
             'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
             ('admin', admin_password, 'admin')
         )
         
-        # Добавляем тестового пользователя
-        user_password = generate_password_hash('user123')
-        db.execute(
-            'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
-            ('user', user_password, 'user')
-        )
 
         super_admin_role = find_role_by_name("SuperAdmin", db)
         if super_admin_role is None:
@@ -49,7 +53,6 @@ def init_default_admin(db:sqlite3.Connection):
         
 
         set_role_for_user("admin", "SuperAdmin", db)
-        set_role_for_user("user", "Reader", db)
 
 
 def init_db():
@@ -478,13 +481,12 @@ def init_db():
         )
     
     # Создаем администратора по умолчанию, если его нет
-    from werkzeug.security import generate_password_hash
     admin_exists = db.execute(
         "SELECT id FROM users WHERE username = 'admin'"
     ).fetchone()
     
     if not admin_exists:
-        password_hash = generate_password_hash('admin123')
+        password_hash = initial_admin_hash()
         db.execute(text('''
             INSERT INTO users (username, password_hash, role, email, full_name, is_active)
             VALUES (?, ?, ?, ?, ?, ?)

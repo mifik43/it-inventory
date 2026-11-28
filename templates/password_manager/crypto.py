@@ -1,82 +1,67 @@
-import os
 import base64
+import os
 import secrets
 import string
-from cryptography.hazmat.primitives import hashes, padding as sym_padding
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes, padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-MASTER_PASSWORD = os.environ.get('PASSWORD_MANAGER_KEY', 'default-key-change-me!')
-SALT = os.environ.get('PASSWORD_MANAGER_SALT', 'salt_1234567890').encode()
-
-
-def _derive_key(password: str = MASTER_PASSWORD, salt: bytes = SALT) -> bytes:
-    kdf = PBKDF2HMAC(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=salt,
-        iterations=100000,
-        backend=default_backend()
-    )
-    return kdf.derive(password.encode())
+PREFIX = 'v2:'
 
 
-def encrypt_password(plain: str) -> str:
-    """Шифрует пароль AES-256-CBC с PKCS7 padding."""
-    if not plain:
-        return ''
-    key = _derive_key()
-    iv = os.urandom(16)
-
-    # ВАЖНО: длина считается в БАЙТАХ, а не в символах
-    data = plain.encode('utf-8')
-    padder = sym_padding.PKCS7(128).padder()
-    padded = padder.update(data) + padder.finalize()
-
-    cipher = Cipher(algorithms.AES(key), modes.CBC(iv), backend=default_backend())
-    encryptor = cipher.encryptor()
-    encrypted = encryptor.update(padded) + encryptor.finalize()
-    return base64.b64encode(iv + encrypted).decode()
+def vault_cipher():
+    key = os.environ.get('PASSWORD_VAULT_KEY', '')
+    try:
+        return Fernet(key.encode('ascii'))
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError('Не настроен ключ PASSWORD_VAULT_KEY.') from exc
 
 
-def decrypt_password(encrypted: str) -> str:
-    """Расшифровывает пароль. Возвращает пустую строку при ошибке."""
+def encrypt_password(plain):
+    return PREFIX + vault_cipher().encrypt(plain.encode('utf-8')).decode('ascii')
+
+
+def decrypt_password(encrypted):
+    if not encrypted.startswith(PREFIX):
+        raise ValueError('Требуется миграция старого хранилища.')
+    try:
+        return vault_cipher().decrypt(encrypted[len(PREFIX):].encode('ascii')).decode('utf-8')
+    except (InvalidToken, UnicodeError) as exc:
+        raise ValueError('Запись не прошла проверку целостности или ключ неверен.') from exc
+
+
+def decrypt_legacy(encrypted):
+    # Only the offline migration reads CBC. Never guess a key or padding.
+    password = os.environ.get('PASSWORD_MANAGER_KEY')
+    if not password:
+        raise ValueError('Для миграции нужен прежний PASSWORD_MANAGER_KEY.')
     if not encrypted:
         return ''
-    try:
-        key = _derive_key()
-        raw = base64.b64decode(encrypted)
-        iv = raw[:16]
-        ct = raw[16:]
-
-        # Если длина не кратна 16 — данные повреждены
-        if len(ct) % 16 != 0:
-            return ''
-
-        cipher = Cipher(algorithms.AES(key), modes.CBC(iv), backend=default_backend())
-        decryptor = cipher.decryptor()
-        padded = decryptor.update(ct) + decryptor.finalize()
-
-        try:
-            unpadder = sym_padding.PKCS7(128).unpadder()
-            data = unpadder.update(padded) + unpadder.finalize()
-        except Exception:
-            # fallback для старых записей с нулевым padding
-            data = padded.rstrip(b'\x00')
-
-        return data.decode('utf-8', errors='replace')
-    except Exception:
-        return ''
+    salt = os.environ.get('PASSWORD_MANAGER_SALT') or 'salt_1234567890'
+    key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt.encode(),
+                     iterations=100000).derive(password.encode())
+    raw = base64.b64decode(encrypted, validate=True)
+    decryptor = Cipher(algorithms.AES(key), modes.CBC(raw[:16])).decryptor()
+    padded = decryptor.update(raw[16:]) + decryptor.finalize()
+    unpad = padding.PKCS7(128).unpadder()
+    return (unpad.update(padded) + unpad.finalize()).decode('utf-8')
 
 
 def generate_password(length: int = 16, use_uppercase: bool = True,
                       use_digits: bool = True, use_symbols: bool = True) -> str:
-    chars = string.ascii_lowercase
+    groups = [string.ascii_lowercase]
     if use_uppercase:
-        chars += string.ascii_uppercase
+        groups.append(string.ascii_uppercase)
     if use_digits:
-        chars += string.digits
+        groups.append(string.digits)
     if use_symbols:
-        chars += '!@#$%^&*()_+-='
-    return ''.join(secrets.choice(chars) for _ in range(length))
+        groups.append('!@#$%^&*()_+-=')
+    if length < len(groups):
+        raise ValueError('Недостаточная длина для выбранных групп символов')
+    alphabet = ''.join(groups)
+    result = [secrets.choice(group) for group in groups]
+    result.extend(secrets.choice(alphabet) for _ in range(length - len(groups)))
+    secrets.SystemRandom().shuffle(result)
+    return ''.join(result)

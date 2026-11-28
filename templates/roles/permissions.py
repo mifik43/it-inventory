@@ -9,6 +9,8 @@ class Permissions(enum.Enum):
     # Дашборд / общее
     VIEW_DASHBOARD = "view_dashboard"
     EDIT_USERS = "edit_users"
+    expenses_view = 'expenses_view'  # Financial data is not granted to Reader by default.
+    expenses_manage = 'expenses_manage'
 
     # Пользователи
     users_read = 'users_read'
@@ -119,6 +121,11 @@ class Permissions(enum.Enum):
     # Справка (редактирование)
     help_manage = 'help_manage'
 
+    #ЧАТ    
+    chat = 'chat'
+
+
+
     # ============================================================
     # ЧЕЛОВЕКОЧИТАЕМЫЕ НАЗВАНИЯ
     # ============================================================
@@ -126,6 +133,8 @@ class Permissions(enum.Enum):
     @staticmethod
     def to_name(p):
         names = {
+            Permissions.expenses_view: 'Просмотр внутренних расходов',
+            Permissions.expenses_manage: 'Учёт и сторнирование внутренних расходов',
             Permissions.VIEW_DASHBOARD: "Просмотр дашборда",
             Permissions.EDIT_USERS: "Редактирование пользователей",
 
@@ -201,6 +210,7 @@ class Permissions(enum.Enum):
 
             Permissions.settings_manage: "Управление системными настройками и модулями",
             Permissions.help_manage: "Редактирование справки",
+            Permissions.chat: "ЧАТ"
         }
         return names.get(p, str(p))
 

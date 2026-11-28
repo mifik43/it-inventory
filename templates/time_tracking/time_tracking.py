@@ -827,7 +827,11 @@ def export_monthly_pdf():
                            site_filter=site_filter,
                            cell_format=cell_format)
 
-    pdf = HTML(string=html, base_url=request.url_root).write_pdf()
+    from weasyprint import HTML, CSS
+
+    styles = [CSS(filename=os.path.join(current_app.static_folder, 'css', name))
+              for name in ('time_tracking/pdf_timesheet.css', 'utilities.css')]
+    pdf = HTML(string=html).write_pdf(stylesheets=styles)
 
     filename = f"timesheet_{year}_{month:02d}"
     if site_filter:

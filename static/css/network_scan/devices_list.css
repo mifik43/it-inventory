@@ -1,0 +1,10 @@
+.port-badges {
+    max-width: 150px;
+}
+.badge {
+    font-size: 0.7em;
+}
+.device-row.offline {
+    opacity: 0.6;
+    background-color: #f8f9fa;
+}

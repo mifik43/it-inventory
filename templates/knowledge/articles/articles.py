@@ -16,7 +16,10 @@ from models import (
     Article, User, ArticleScreenshot,
     KnowledgeDiagram, PasswordFolder, PasswordEntry,
 )
-from templates.password_manager.crypto import encrypt_password, decrypt_password
+from flask import abort
+from templates.password_manager.disclosure import issue_secret
+from templates.password_manager.access import user_can_edit_entry
+from templates.password_manager.crypto import encrypt_password
 
 
 # ============================================================
@@ -107,17 +110,21 @@ def _sync_diagram_passwords(diagram_data, diagram_title, user_id, can_manage_pas
     if isinstance(diagram_data, str):
         try:
             diagram_data = json.loads(diagram_data)
-        except Exception:
-            return diagram_data
+        except ValueError:
+            abort(400)
 
+    if not isinstance(diagram_data, dict) or not isinstance(diagram_data.get('nodes', []), list):
+        abort(400)
     nodes = diagram_data.get('nodes', [])
     if not nodes:
         return diagram_data
 
     folder = None
     for node in nodes:
+        if not isinstance(node, dict):
+            abort(400)
         login = (node.get('login') or '').strip()
-        password = (node.get('password') or '').strip()
+        password = node.get('password') or ''
         entry_id = node.get('password_entry_id')
 
         if not login and not password and not entry_id:
@@ -136,10 +143,12 @@ def _sync_diagram_passwords(diagram_data, diagram_title, user_id, can_manage_pas
             )
 
         entry = PasswordEntry.query.get(entry_id) if entry_id else None
+        if entry_id and (not entry or entry.folder_id != folder.id or not user_can_edit_entry(user_id, entry)):
+            abort(403)
         entry_name = f'Схема: {diagram_title} — {node.get("label") or "узел"}'
 
         if entry is None:
-            encrypted = encrypt_password(password) if password else ''
+            encrypted = encrypt_password(password)
             entry = PasswordEntry(
                 folder_id=folder.id,
                 name=entry_name,
@@ -523,7 +532,8 @@ def diagram_delete(diagram_id):
     return redirect(url_for('articles.diagrams_list'))
 
 
-@bluprint_articles_routes.route('/diagrams/<int:diagram_id>/node/<node_id>/password')
+@bluprint_articles_routes.post('/diagrams/<int:diagram_id>/node/<node_id>/password')
+@permissions_required(Permissions.articles_read)
 @permissions_required([Permissions.password_manager_read])
 def diagram_node_password(diagram_id, node_id):
     """JSON: возвращает логин и расшифрованный пароль для узла схемы."""
@@ -544,17 +554,4 @@ def diagram_node_password(diagram_id, node_id):
     if not entry_id:
         return jsonify({'success': False, 'error': 'У узла нет сохранённого пароля'}), 404
 
-    entry = PasswordEntry.query.get(entry_id)
-    if not entry:
-        return jsonify({'success': False, 'error': 'Запись пароля не найдена'}), 404
-
-    try:
-        decrypted = decrypt_password(entry.password_encrypted)
-    except Exception:
-        decrypted = ''
-
-    return jsonify({
-        'success': True,
-        'login': entry.username or '',
-        'password': decrypted,
-    })
+    return issue_secret(entry_id, with_login=True)

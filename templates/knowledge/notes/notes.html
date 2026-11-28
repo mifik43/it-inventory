@@ -82,7 +82,7 @@
             <div class="row">
                 {% for note in notes %}
                 <div class="col-lg-4 col-md-6 mb-4">
-                    <div class="card shadow h-100" style="border-left: 4px solid {{ note.color }}; background-color: {{ note.color }}20;">
+                    <div class="card shadow h-100" data-note-color="{{ note.color }}">
                         {% if note.is_pinned %}
                         <div class="card-header py-2 bg-warning bg-opacity-25">
                             <small class="text-warning">

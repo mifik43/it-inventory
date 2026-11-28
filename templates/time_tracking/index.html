@@ -47,7 +47,7 @@
                 <button class="btn btn-success dropdown-toggle" data-bs-toggle="dropdown">
                     <i class="bi bi-file-earmark-arrow-down"></i> Экспорт табеля
                 </button>
-                <div class="dropdown-menu p-3" style="min-width: 340px;">
+                <div class="dropdown-menu p-3" data-ui="min-width-340px">
                     <form method="GET" action="{{ url_for('time_tracking.export_monthly') }}">
                         <div class="row g-2 mb-2">
                             <div class="col-6">
@@ -173,7 +173,7 @@
                                 <td>
                                     {% if r.check_in_photo %}
                                     <img src="{{ url_for('static', filename=r.check_in_photo) }}"
-                                         class="rounded" style="width: 50px; height: 50px; object-fit: cover; cursor: pointer;"
+                                         class="rounded" data-ui="width-50px-height-50px-object-fit-cover-cursor-pointer"
                                          onclick="showPhoto('{{ url_for('static', filename=r.check_in_photo) }}', 'Фото прихода — {{ r.employee.full_name }}')"
                                          alt="Фото прихода">
                                     {% else %}
@@ -198,7 +198,7 @@
                                 <td>
                                     {% if r.check_out_photo %}
                                     <img src="{{ url_for('static', filename=r.check_out_photo) }}"
-                                         class="rounded" style="width: 50px; height: 50px; object-fit: cover; cursor: pointer;"
+                                         class="rounded" data-ui="width-50px-height-50px-object-fit-cover-cursor-pointer"
                                          onclick="showPhoto('{{ url_for('static', filename=r.check_out_photo) }}', 'Фото ухода — {{ r.employee.full_name }}')"
                                          alt="Фото ухода">
                                     {% else %}
@@ -269,7 +269,7 @@
                 <span><span class="badge bg-primary">К</span> командировка</span>
                 <span><span class="badge bg-secondary">В</span> доп. выходной</span>
                 <span><span class="badge bg-light text-dark border">?</span> незавершённая отметка</span>
-                <span><span class="badge" style="background:#F8CBAD; color:#a03000;">&lt; 6ч</span> мало часов</span>
+                <span><span class="badge" data-ui="background-f8cbad-color-a03000">&lt; 6ч</span> мало часов</span>
             </div>
         </div>
     </div>
@@ -285,26 +285,13 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body text-center">
-                <img id="photoImg" src="" class="img-fluid rounded" style="max-height: 75vh;" alt="Фото">
+                <img id="photoImg" src="" class="img-fluid rounded" data-ui="max-height-75vh" alt="Фото">
             </div>
         </div>
     </div>
 </div>
 
-<style>
-    .border-left-primary { border-left: 4px solid #4e73df !important; }
-    .border-left-success { border-left: 4px solid #1cc88a !important; }
-    .border-left-secondary { border-left: 4px solid #858796 !important; }
-    .border-left-danger { border-left: 4px solid #e74a3b !important; }
-
-    .table tbody tr:hover {
-        background-color: rgba(0,0,0,0.03);
-    }
-
-    [data-theme="dark"] .table tbody tr:hover {
-        background-color: rgba(255,255,255,0.05);
-    }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/time_tracking/index.css') }}">
 
 <script>
 function showPhoto(src, title) {

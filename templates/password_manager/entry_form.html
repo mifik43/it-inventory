@@ -30,8 +30,8 @@
                         <div class="mb-3">
                             <label for="password" class="form-label">Пароль</label>
                             <div class="input-group">
-                                <input type="text" class="form-control" id="password" name="password" 
-                                       value="{{ decrypted if entry else '' }}" placeholder="Оставьте пустым для генерации">
+                                <input type="password" autocomplete="new-password" class="form-control" id="password" name="password"
+                                       placeholder="{{ 'Оставьте пустым, чтобы сохранить пароль' if entry else 'Оставьте пустым для генерации' }}">
                                 <button class="btn btn-outline-secondary" type="button" id="generateBtn">
                                     <i class="bi bi-dice"></i> Сгенерировать
                                 </button>
@@ -65,17 +65,6 @@
                             <textarea class="form-control" id="comment" name="comment" rows="3">{{ entry.comment if entry else '' }}</textarea>
                         </div>
 
-                        <div class="mb-3">
-                            <label for="attachments" class="form-label">Вложения</label>
-                            <input type="file" class="form-control" id="attachments" name="attachments" multiple>
-                            <small class="text-muted">Вы можете прикрепить несколько файлов (макс. 10 МБ каждый).</small>
-                            {% if entry and entry.attachments %}
-                                <div class="mt-2">
-                                    <span class="badge bg-secondary">{{ entry.attachments|length }} файлов прикреплено</span>
-                                </div>
-                            {% endif %}
-                        </div>
-
                         <button type="submit" class="btn btn-primary">Сохранить</button>
                         <a href="{{ url_for('password_manager.folder_entries', folder_id=folder.id) }}" class="btn btn-secondary">Отмена</a>
                     </form>
@@ -86,14 +75,12 @@
 </div>
 
 <script>
-document.getElementById('generateBtn').addEventListener('click', function() {
-    const length = 16;
-    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+-=';
-    let password = '';
-    for (let i = 0; i < length; i++) {
-        password += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    document.getElementById('password').value = password;
+document.getElementById('generateBtn').addEventListener('click', async function() {
+    try {
+        const response = await fetch("{{ url_for('password_manager.generate') }}", {method: 'POST'});
+        if (!response.ok) throw Error();
+        document.getElementById('password').value = (await response.json()).password;
+    } catch { alert('Не удалось сгенерировать пароль'); }
 });
 
 document.getElementById('togglePassword').addEventListener('click', function() {

@@ -13,7 +13,7 @@
                 {% set p = priorities.get(doc.priority, priorities['normal']) %}
                 <span class="badge bg-{{ p.color }}">Приоритет: {{ p.label }}</span>
                 {% if doc.category %}
-                <span class="badge" style="background: {{ doc.category.color }};">{{ doc.category.name }}</span>
+                <span class="badge" data-bg-color="{{ doc.category.color }}">{{ doc.category.name }}</span>
                 {% endif %}
                 {% if doc.document_number %}
                 <span class="badge bg-light text-dark border">№ {{ doc.document_number }}</span>
@@ -97,7 +97,7 @@
                                     <td>
                                         <strong>v{{ v.version_number }}</strong>
                                         {% if v.id == doc.current_version_id %}
-                                        <br><span class="badge bg-success" style="font-size:0.6em;">актуальная</span>
+                                        <br><span class="badge bg-success" data-ui="font-size-0.6em">актуальная</span>
                                         {% endif %}
                                     </td>
                                     <td>
@@ -164,7 +164,7 @@
                     {% for log in logs %}
                     <div class="d-flex justify-content-between small border-bottom py-1">
                         <span>
-                            <i class="bi bi-circle-fill" style="font-size: 6px; vertical-align: middle;"></i>
+                            <i class="bi bi-circle-fill" data-ui="font-size-6px-vertical-align-middle"></i>
                             <strong>{{ log.user.username if log.user else 'Система' }}</strong> —
                             {{ actions.get(log.action, log.action) }}
                             {% if log.details %}<span class="text-muted">— {{ log.details[:80] }}</span>{% endif %}
@@ -283,7 +283,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
-                <form method="POST" action="{{ url_for('documents.delete', doc_id=doc.id) }}" style="display:inline;">
+                <form method="POST" action="{{ url_for('documents.delete', doc_id=doc.id) }}" data-ui="display-inline">
                     <button type="submit" class="btn btn-danger">Удалить</button>
                 </form>
             </div>

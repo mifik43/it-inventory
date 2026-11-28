@@ -50,7 +50,7 @@
                             </a>
                             <form method="POST"
                                   action="{{ url_for('articles.diagram_delete', diagram_id=d.id) }}"
-                                  style="display:inline"
+                                  data-ui="display-inline"
                                   onsubmit="return confirm('Удалить схему?');">
                                 <button class="btn btn-outline-danger" title="Удалить">
                                     <i class="bi bi-trash"></i>

@@ -106,7 +106,7 @@
             <div class="d-flex gap-2">
                 <input type="text" class="form-control form-control-sm"
                        id="taskSearch" placeholder="Поиск по задачам..."
-                       oninput="filterTasks()" style="min-width: 220px;">
+                       oninput="filterTasks()" data-ui="min-width-220px">
             </div>
         </div>
         <div class="card-body">
@@ -156,7 +156,7 @@
 
                             <td>
                                 <div class="task-title"
-                                     {% if task.status == 'Выполнено' %}style="text-decoration: line-through; opacity: 0.7;"{% endif %}>
+                                     {% if task.status == 'Выполнено' %}data-ui="text-decoration-line-through-opacity-0.7"{% endif %}>
                                     {{ task.task_description }}
                                 </div>
                             </td>
@@ -271,7 +271,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
-                <form method="POST" id="deleteTaskForm" style="display: inline;">
+                <form method="POST" id="deleteTaskForm" data-ui="display-inline">
                     <button type="submit" class="btn btn-danger">
                         <i class="bi bi-trash"></i> Удалить
                     </button>
@@ -282,33 +282,7 @@
 </div>
 
 <!-- ========== СТИЛИ ========== -->
-<style>
-    .status-cell {
-        position: relative;
-        white-space: nowrap;
-    }
-    .status-select {
-        min-width: 130px;
-    }
-    .status-select:disabled {
-        opacity: 0.7;
-    }
-    .status-spinner {
-        position: absolute;
-        right: -25px;
-        top: 50%;
-        transform: translateY(-50%);
-    }
-    .task-row {
-        transition: background-color 0.2s, opacity 0.2s;
-    }
-    .task-row.flash-update {
-        background-color: rgba(13, 110, 253, 0.1) !important;
-    }
-    .task-title {
-        transition: text-decoration 0.2s, opacity 0.2s;
-    }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/checklist/checklist.css') }}">
 
 <!-- ========== СКРИПТ ========== -->
 <script>

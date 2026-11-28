@@ -96,7 +96,7 @@
                     {% if p.generated_shifts.count() > 0 %}
                     <form method="POST"
                           action="{{ url_for('shifts.clear_pattern_shifts', pattern_id=p.id) }}"
-                          style="display:inline"
+                          data-ui="display-inline"
                           onsubmit="return confirm('Удалить все смены, созданные по этому шаблону?');">
                         <button class="btn btn-sm btn-outline-warning" title="Очистить смены">
                             <i class="bi bi-eraser"></i>
@@ -105,7 +105,7 @@
                     {% endif %}
                     <form method="POST"
                           action="{{ url_for('shifts.delete_pattern', pattern_id=p.id) }}"
-                          style="display:inline"
+                          data-ui="display-inline"
                           onsubmit="return confirm('Удалить шаблон?');">
                         <button class="btn btn-sm btn-outline-danger" title="Удалить шаблон">
                             <i class="bi bi-trash"></i>

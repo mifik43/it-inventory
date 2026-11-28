@@ -12,4 +12,4 @@ COPY ./*.py .
 
 expose 8000
 
-CMD python ./app.py
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--threads", "32", "app:app"]

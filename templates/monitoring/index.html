@@ -30,8 +30,8 @@
                 <div class="card-body">
                     <h6 class="text-muted mb-2"><i class="bi bi-cpu me-2"></i>CPU</h6>
                     <h2 class="mb-2" id="cpuPercent">—</h2>
-                    <div class="progress mb-2" style="height: 8px;">
-                        <div class="progress-bar bg-primary" id="cpuBar" style="width: 0%"></div>
+                    <div class="progress mb-2" data-ui="height-8px">
+                        <div class="progress-bar bg-primary" id="cpuBar" data-ui="width-0pct"></div>
                     </div>
                     <small class="text-muted" id="cpuCores">—</small>
                 </div>
@@ -44,8 +44,8 @@
                 <div class="card-body">
                     <h6 class="text-muted mb-2"><i class="bi bi-memory me-2"></i>Память</h6>
                     <h2 class="mb-2" id="memPercent">—</h2>
-                    <div class="progress mb-2" style="height: 8px;">
-                        <div class="progress-bar bg-success" id="memBar" style="width: 0%"></div>
+                    <div class="progress mb-2" data-ui="height-8px">
+                        <div class="progress-bar bg-success" id="memBar" data-ui="width-0pct"></div>
                     </div>
                     <small class="text-muted" id="memInfo">—</small>
                 </div>
@@ -58,8 +58,8 @@
                 <div class="card-body">
                     <h6 class="text-muted mb-2"><i class="bi bi-hdd me-2"></i>Диск</h6>
                     <h2 class="mb-2" id="diskPercent">—</h2>
-                    <div class="progress mb-2" style="height: 8px;">
-                        <div class="progress-bar bg-warning" id="diskBar" style="width: 0%"></div>
+                    <div class="progress mb-2" data-ui="height-8px">
+                        <div class="progress-bar bg-warning" id="diskBar" data-ui="width-0pct"></div>
                     </div>
                     <small class="text-muted" id="diskInfo">—</small>
                 </div>
@@ -209,14 +209,7 @@
     </div>
 </div>
 
-<style>
-    .card { border: 1px solid var(--border-color, #dee2e6); }
-    #cpuPercent, #memPercent, #diskPercent, #sessionsCount {
-        font-weight: 600;
-    }
-    .progress { background-color: rgba(0,0,0,0.05); }
-    [data-theme="dark"] .progress { background-color: rgba(255,255,255,0.1); }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/monitoring/index.css') }}">
 
 <script>
 const REFRESH_INTERVAL = 5000;
@@ -266,8 +259,8 @@ function refreshSummary() {
                             <strong>${d.mountpoint}</strong>
                             <span>${d.used_gb} / ${d.total_gb} GB (${d.percent}%)</span>
                         </div>
-                        <div class="progress" style="height: 10px;">
-                            <div class="progress-bar ${cls}" style="width: ${d.percent}%"></div>
+                        <div class="progress" data-ui="height-10px">
+                            <div class="progress-bar ${cls}" data-percent="${Math.round(Number(d.percent))}"></div>
                         </div>
                         <small class="text-muted">${d.device} (${d.fstype})</small>
                     </div>
