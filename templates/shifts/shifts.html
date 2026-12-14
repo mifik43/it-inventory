@@ -32,6 +32,13 @@
                            value="{{ date_from or '' }}">
                 </div>
                 <div class="col-md-3">
+                    <label class="form-label small">Организация</label>
+                    <select name="organization_id" class="form-select">
+                        <option value="" {% if not selected_org_id %}selected{% endif %}>Текущая / все доступные</option>
+                        {% for org in organizations %}<option value="{{ org.id }}" {% if selected_org_id == org.id %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-3">
                     <label class="form-label small">По</label>
                     <input type="date" name="date_to" class="form-control"
                            value="{{ date_to or '' }}">
@@ -41,6 +48,7 @@
                         <i class="bi bi-funnel"></i> Применить
                     </button>
                     <a href="{{ url_for('shifts.shifts_list') }}" class="btn btn-secondary">Сброс</a>
+                    <a class="btn btn-success" href="{{ url_for('shifts.export_shifts_excel', date_from=request.args.get('date_from', ''), date_to=request.args.get('date_to', ''), organization_id=request.args.get('organization_id', '')) }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
                 </div>
             </form>
         </div>

@@ -22,7 +22,7 @@ from migrate_password_vault import migrate
 from models import db, Device, DeviceEquipment, Organization, PasswordEntry, PasswordFolder, PasswordHistory, User, UserRole
 from templates.devices.devices import bluprint_devices_routes
 from templates.password_manager.routes import password_bp
-from templates.password_manager.crypto import encrypt_password, decrypt_password
+from templates.password_manager.crypto import encrypt_password, decrypt_password, vault_cipher
 from templates.roles.database_roles import save_role
 from templates.roles.permissions import Permissions, Role
 
@@ -70,6 +70,48 @@ def test_search_and_reveal(vault):
     assert client.post('/passwords/entry/1/reveal', headers=headers).json == {'password': 'vault-secret'}
 
 
+def test_folder_delete_is_superadmin_only(vault):
+    app, client = vault
+    # A user with password-manager manage permission is not automatically a superadmin.
+    assert client.post('/passwords/folder/1/delete', data={'force': '1'}).status_code == 403
+    assert client.post('/passwords/folders/bulk_delete',
+                       data={'folder_ids': '1'}).status_code == 403
+    response = client.get('/passwords/folders')
+    assert 'Удалить папку' not in response.text
+
+    with app.app_context():
+        superadmin = Role(None, 'SuperAdmin', permissions={
+            Permissions.password_manager_read, Permissions.password_manager_manage,
+        })
+        save_role(superadmin, db=db.session)
+        db.session.add(UserRole(user_id=1, role_id=superadmin.id))
+        db.session.commit()
+
+    response = client.get('/passwords/folders')
+    assert 'Удалить папку' in response.text
+    assert client.post('/passwords/folder/1/delete', data={'force': '1'}).status_code == 302
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 1) is None
+
+
+def test_legacy_admin_role_sees_folder_delete_button(vault):
+    app, client = vault
+    with app.app_context():
+        admin = Role(None, 'admin', permissions={
+            Permissions.password_manager_read, Permissions.password_manager_manage,
+        })
+        save_role(admin, db=db.session)
+        db.session.add(UserRole(user_id=1, role_id=admin.id))
+        db.session.commit()
+
+    response = client.get('/passwords/folders')
+    assert 'Удалить папку' in response.text
+    assert client.post('/passwords/folder/1/delete',
+                       data={'force': '1'}).status_code == 302
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 1) is None
+
+
 def test_equipment(vault):
     app, client = vault
     url = '/devices/1/equipment'
@@ -95,6 +137,19 @@ def test_equipment(vault):
     assert client.post(url + '/1/delete').status_code == 302
     with app.app_context():
         assert not DeviceEquipment.query.count() and db.session.get(PasswordEntry, 1)
+
+
+def test_vault_key_configuration(monkeypatch):
+    monkeypatch.delenv('PASSWORD_VAULT_KEY', raising=False)
+    with pytest.raises(ValueError, match='Не задан PASSWORD_VAULT_KEY'):
+        vault_cipher()
+
+    monkeypatch.setenv('PASSWORD_VAULT_KEY', 'not-a-fernet-key')
+    with pytest.raises(ValueError, match='Некорректный PASSWORD_VAULT_KEY'):
+        vault_cipher()
+
+    monkeypatch.setenv('PASSWORD_VAULT_KEY', Fernet.generate_key().decode())
+    assert vault_cipher()
 
 
 def test_atomic_migration(vault, monkeypatch):

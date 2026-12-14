@@ -1,6 +1,6 @@
-"""Socket.IO only carries refresh hints. Reading or writing content always rechecks the HTTP session."""
+"""Authenticated chat refresh and WebRTC signaling events."""
 
-from flask_socketio import join_room
+from flask_socketio import join_room, emit
 from templates.base.requirements import get_current_user
 
 _socketio_ref = None
@@ -16,6 +16,66 @@ def register_chat_handlers(socketio):
         if not user or not user.is_active:
             return False
         join_room(f"user_{user.id}")
+
+    @socketio.on("rtc_join")
+    def rtc_join(data):
+        """Join a per-user/per-room signaling channel after checking room ACL."""
+        from models import db, User
+        from .chat_models import ChatRoom
+        from .chat_permissions import user_can_access_room
+
+        user = get_current_user()
+        try:
+            room_id = int((data or {}).get("room_id"))
+        except (TypeError, ValueError):
+            return {"ok": False}
+        room = db.session.get(ChatRoom, room_id)
+        if not user_can_access_room(user, room):
+            return {"ok": False}
+        join_room(f"rtc_{room_id}_{user.id}")
+        join_room(f"rtc_room_{room_id}")
+        emit("rtc_peer_joined", {"room_id": room_id, "user_id": user.id},
+             room=f"rtc_room_{room_id}", include_self=False)
+        # Presence is ephemeral and scoped to the room. No message content is
+        # broadcast through this event.
+        peers = [uid for (uid,) in db.session.query(User.id).filter(User.is_active.is_(True)).all()
+                 if uid != user.id and user_can_access_room(db.session.get(User, uid), room)]
+        return {"ok": True, "room_id": room_id, "user_id": user.id, "peers": peers}
+
+    @socketio.on("rtc_signal")
+    def rtc_signal(data):
+        """Relay bounded SDP/ICE signaling only between authorized room members."""
+        from models import db, User
+        from .chat_models import ChatRoom
+        from .chat_permissions import user_can_access_room
+
+        user = get_current_user()
+        if not user or not user.is_active or not isinstance(data, dict):
+            return {"ok": False}
+        try:
+            room_id, target_id = int(data.get("room_id")), int(data.get("target_id"))
+        except (TypeError, ValueError):
+            return {"ok": False}
+        kind, payload = data.get("kind"), data.get("payload")
+        if kind not in {"offer", "answer", "ice"}:
+            return {"ok": False}
+        if not isinstance(payload, dict) or len(str(payload)) > 16000:
+            return {"ok": False}
+        room = db.session.get(ChatRoom, room_id)
+        target = db.session.get(User, target_id)
+        if (target_id == user.id or not target or not target.is_active
+                or not user_can_access_room(user, room)
+                or not user_can_access_room(target, room)):
+            return {"ok": False}
+        # A signaling request must be initiated by a socket already joined to
+        # this room. The target's personal room is joined only after rtc_join ACL.
+        from flask_socketio import rooms
+        if f"rtc_{room_id}_{user.id}" not in rooms():
+            return {"ok": False}
+        emit("rtc_signal", {"room_id": room_id, "sender_id": user.id,
+                            "kind": kind, "payload": payload},
+             room=f"rtc_{room_id}_{target_id}")
+        return {"ok": True}
 
 
 def notify_users(user_ids):

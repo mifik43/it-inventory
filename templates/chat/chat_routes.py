@@ -1,5 +1,8 @@
 from .broadcast import can_broadcast, register_broadcast
-from flask import Blueprint, render_template, request, jsonify
+from flask import Blueprint, render_template, request, jsonify, abort, Response
+import base64
+import json
+import secrets
 from templates.base.requirements import login_required, get_current_user
 from templates.base.database_helper import db
 from templates.chat.chat_models import (
@@ -11,6 +14,8 @@ from templates.chat.chat_models import (
     GroupSenderKeyEnvelope,
     FavoriteMessage,
     Contact,
+    ChatAttachment,
+    ChatAttachmentChunk,
 )
 from templates.chat.chat_permissions import (
     get_user_org_ids,
@@ -37,20 +42,19 @@ def chat_page():
 
 @bluprint_chat_routes.before_request
 def protect_chat():
-    from flask import abort
-
     user = get_current_user()
     if not user or not user.is_active:
         abort(401)
     browser_user = request.headers.get("X-Chat-User")
     if browser_user is not None and browser_user != str(user.id):
         return jsonify(error="Аккаунт изменился. Обновите страницу чата."), 403
-    if request.method == "POST":
-        request.max_content_length = 2_000_000
+    if request.method == "PUT" and request.content_length and request.content_length > 350_000:
+        abort(413)
     if request.method == "POST" and not (request.endpoint or "").endswith(
         ("api_open_dm", "api_leave_room")
     ):
-        if request.content_length and request.content_length > 2_000_000:
+        limit = 2_000_000
+        if request.content_length and request.content_length > limit:
             abort(413)
         if not isinstance(request.get_json(silent=True), dict):
             abort(400)
@@ -58,6 +62,95 @@ def protect_chat():
         "X-Chat-User"
     ) != str(user.id):
         abort(403)
+
+
+@bluprint_chat_routes.post("/api/rooms/<int:room_id>/attachments")
+@login_required
+def create_chat_attachment(room_id):
+    user = get_current_user()
+    room = db.session.get(ChatRoom, room_id)
+    if not user_can_access_room(user, room):
+        abort(403)
+    packet = request.get_json(silent=True) or {}
+    keys, file_envs = packet.get("keys"), packet.get("file_envelopes")
+    from templates.chat.delivery import roster, valid64
+    people = roster(room)
+    expected = {str(p["user_id"]): p["public_key"] for p in people if p["public_key"]}
+    if not expected or str(user.id) not in expected or keys != expected:
+        return jsonify(error="Состав участников изменился или ключи не готовы."), 409
+    if not isinstance(file_envs, dict) or file_envs.keys() != expected.keys():
+        abort(400)
+    if not all(valid64(v, 72, 72) for v in file_envs.values()):
+        abort(400)
+    if not valid64(packet.get("ciphertext"), 41, 4096):
+        abort(400)
+    msg_envs = packet.get("envelopes")
+    if not isinstance(msg_envs, dict) or msg_envs.keys() != expected.keys() or not all(valid64(v, 72, 72) for v in msg_envs.values()):
+        abort(400)
+    count, size_bytes = packet.get("chunk_count"), packet.get("size")
+    if not isinstance(count, int) or not isinstance(size_bytes, int) or not 1 <= size_bytes <= 200 * 1024 * 1024 or count != (size_bytes + 256 * 1024 - 1) // (256 * 1024):
+        abort(400)
+    attachment_id = secrets.token_hex(16)
+    row = ChatAttachment(id=attachment_id, room_id=room_id, sender_id=user.id, chunk_count=count, size_bytes=size_bytes)
+    db.session.add(row)
+    db.session.flush()
+    message = ChatMessage(
+        room_id=room_id, sender_id=user.id,
+        counter=(db.session.query(db.func.coalesce(db.func.max(ChatMessage.counter), -1)).filter_by(room_id=room_id, sender_id=user.id).scalar() + 1),
+        key_version=-2, message_type="file",
+        ciphertext=json.dumps({"attachment_id":attachment_id,"sender_key":expected[str(user.id)],"ciphertext":packet["ciphertext"],"envelopes":msg_envs,"file_envelopes":file_envs},separators=(",",":")),
+    )
+    db.session.add(message)
+    db.session.flush()
+    row.message_id = message.id
+    db.session.commit()
+    from templates.chat.chat_events import notify_users
+    notify_users(int(i) for i in expected)
+    return jsonify(id=attachment_id), 201
+
+
+@bluprint_chat_routes.put("/api/attachments/<attachment_id>/chunks/<int:chunk_index>")
+@login_required
+def upload_chat_attachment_chunk(attachment_id, chunk_index):
+    user = get_current_user()
+    row = db.session.get(ChatAttachment, attachment_id)
+    if not row or row.sender_id != user.id or row.complete or not user_can_access_room(user, db.session.get(ChatRoom, row.room_id)):
+        abort(404)
+    body = request.get_data(cache=False)
+    expected_size = min(256 * 1024, row.size_bytes - chunk_index * 256 * 1024)
+    if chunk_index < 0 or chunk_index >= row.chunk_count or request.content_length != expected_size + 40 or len(body) != expected_size + 40:
+        abort(400)
+    if db.session.get(ChatAttachmentChunk, (attachment_id, chunk_index)):
+        return jsonify(error="Часть уже загружена."), 409
+    db.session.add(ChatAttachmentChunk(attachment_id=attachment_id, chunk_index=chunk_index, ciphertext=body))
+    row.uploaded_chunks += 1
+    db.session.commit()
+    return "", 204
+
+
+@bluprint_chat_routes.post("/api/attachments/<attachment_id>/complete")
+@login_required
+def complete_chat_attachment(attachment_id):
+    user = get_current_user()
+    row = db.session.get(ChatAttachment, attachment_id)
+    if not row or row.sender_id != user.id or not user_can_access_room(user, db.session.get(ChatRoom, row.room_id)) or row.uploaded_chunks != row.chunk_count:
+        abort(404)
+    row.complete = True
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@bluprint_chat_routes.get("/api/attachments/<attachment_id>/chunks/<int:chunk_index>")
+@login_required
+def download_chat_attachment_chunk(attachment_id, chunk_index):
+    user = get_current_user()
+    row = db.session.get(ChatAttachment, attachment_id)
+    if not row or not row.complete or chunk_index < 0 or chunk_index >= row.chunk_count or not user_can_access_room(user, db.session.get(ChatRoom, row.room_id)):
+        abort(404)
+    chunk = db.session.get(ChatAttachmentChunk, (attachment_id, chunk_index))
+    if not chunk:
+        abort(404)
+    return Response(chunk.ciphertext, mimetype="application/octet-stream")
 
 
 @bluprint_chat_routes.after_request

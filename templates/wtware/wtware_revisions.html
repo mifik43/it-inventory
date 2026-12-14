@@ -1,0 +1,21 @@
+{% extends "base/base.html" %}
+{% block title %}Ревизии профиля{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2>Ревизии: {{ wtware_config.name }}</h2>
+    <a class="btn btn-outline-secondary" href="{{ url_for('wtware.wtware_list') }}">К профилям</a>
+</div>
+<div class="alert alert-info">Ревизии неизменяемы. SHA-256 позволяет проверить скачанный файл. Файл необходимо применить поддерживаемым способом на целевом устройстве.</div>
+<div class="table-responsive"><table class="table table-striped">
+    <thead><tr><th>Ревизия</th><th>Платформа</th><th>Протокол</th><th>Создана</th><th>SHA-256</th><th></th></tr></thead>
+    <tbody>
+    {% for revision in revisions %}
+    <tr>
+        <td>{{ revision.revision }}</td><td>{{ revision.platform }}</td><td>{{ revision.connection_protocol|upper }}</td>
+        <td>{{ revision.created_at }}</td><td><code>{{ revision.sha256 }}</code></td>
+        <td><a class="btn btn-sm btn-outline-success" href="{{ url_for('wtware.download_wtware_config', config_id=wtware_config.id, revision=revision.revision) }}">Скачать</a></td>
+    </tr>
+    {% else %}<tr><td colspan="6" class="text-center">Ревизий пока нет</td></tr>{% endfor %}
+    </tbody>
+</table></div>
+{% endblock %}

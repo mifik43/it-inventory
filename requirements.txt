@@ -29,8 +29,8 @@ pytest
 cryptography
 psutil
 weasyprint
-httpx 
-httpcore
+httpx==0.24.1
+httpcore>=1.0.9
 flask-socketio
 redis
 DoubleRatchet

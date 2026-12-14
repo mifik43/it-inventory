@@ -7,6 +7,7 @@ class ChatIdentity(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, unique=True)
     public_key = db.Column(db.Text, nullable=False)
+    private_key_encrypted = db.Column(db.Text, nullable=True)
     fingerprint = db.Column(db.String(64), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -99,6 +100,26 @@ class ChatMessage(db.Model):
         db.UniqueConstraint('room_id', 'sender_id', 'counter',
                             name='uq_message_counter'),
     )
+
+
+class ChatAttachment(db.Model):
+    __tablename__ = 'chat_attachment'
+    id = db.Column(db.String(32), primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'), nullable=False, index=True)
+    sender_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    message_id = db.Column(db.Integer, db.ForeignKey('chat_message.id', ondelete='CASCADE'), nullable=True, unique=True)
+    chunk_count = db.Column(db.Integer, nullable=False)
+    size_bytes = db.Column(db.BigInteger, nullable=False)
+    uploaded_chunks = db.Column(db.Integer, nullable=False, default=0)
+    complete = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ChatAttachmentChunk(db.Model):
+    __tablename__ = 'chat_attachment_chunk'
+    attachment_id = db.Column(db.String(32), db.ForeignKey('chat_attachment.id', ondelete='CASCADE'), primary_key=True)
+    chunk_index = db.Column(db.Integer, primary_key=True)
+    ciphertext = db.Column(db.LargeBinary, nullable=False)
 
 
 class FavoriteMessage(db.Model):

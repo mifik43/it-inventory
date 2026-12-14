@@ -24,8 +24,24 @@
                     </div>
                     
                     <div class="mb-3">
-                        <label for="version" class="form-label">Версия WTware</label>
-                        <input type="text" class="form-control" id="version" name="version" value="{{ wtware_config.version or '' }}" placeholder="5.6.20">
+                        <label for="platform" class="form-label">Целевая платформа</label>
+                        <select class="form-select" id="platform" name="platform">
+                            <option value="wtware" {% if wtware_config.platform == 'wtware' %}selected{% endif %}>WTware OS (x86 / Raspberry Pi)</option>
+                            <option value="linux" {% if wtware_config.platform == 'linux' %}selected{% endif %}>Linux (Raspberry Pi / мини-ПК)</option>
+                        </select>
+                        <div class="form-text">Здесь настраивается профиль, не выполняется установка ОС.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="connection_protocol" class="form-label">Протокол подключения</label>
+                        <select class="form-select" id="connection_protocol" name="connection_protocol">
+                            <option value="rdp" {% if wtware_config.connection_protocol == 'rdp' %}selected{% endif %}>RDP</option>
+                            <option value="vnc" {% if wtware_config.connection_protocol == 'vnc' %}selected{% endif %}>VNC</option>
+                            <option value="ssh" {% if wtware_config.connection_protocol == 'ssh' %}selected{% endif %}>SSH (Linux)</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label for="version" class="form-label">Версия платформы/клиента</label>
+                        <input type="text" class="form-control" id="version" name="version" value="{{ wtware_config.version or '' }}">
                     </div>
                     
                     <div class="mb-3">
@@ -48,7 +64,7 @@
                     
                     <div class="mb-3">
                         <label for="server_port" class="form-label">Порт сервера</label>
-                        <input type="number" class="form-control" id="server_port" name="server_port" value="{{ wtware_config.server_port or 80 }}">
+                        <input type="number" class="form-control" id="server_port" name="server_port" value="{{ wtware_config.server_port or '' }}" min="1" max="65535" placeholder="3389">
                     </div>
                     
                     <div class="mb-3">

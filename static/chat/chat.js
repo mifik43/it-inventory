@@ -52,6 +52,7 @@
   let identity, myPriv, legacy = [], sequence = 0;
   const slot = 'chat.identity.' + ME;
   const status = text => document.getElementById('sync-label').textContent = text;
+  const createKeyButton = document.getElementById('create-device-key');
   // ---------- API ----------
   async function api(path, opts = {}) {
     const token = document.querySelector('meta[name="csrf-token"]');
@@ -71,10 +72,38 @@
   function checkKey(id) {
     return id && b64encode(S.crypto_scalarmult_base(b64decode(id.priv))) === id.pub;
   }
+  function offerNewDeviceKey(message) {
+    status(message);
+    createKeyButton.hidden = false;
+    createKeyButton.textContent = 'Сгенерировать ключ';
+    createKeyButton.onclick = async () => {
+      if (createKeyButton.disabled) return;
+      createKeyButton.disabled = true;
+      try {
+        if (!window.isSecureContext || !crypto.subtle) throw Error('Для безопасной генерации ключа откройте сайт по HTTPS (localhost допустим).');
+        const remote = await api('/api/me/key');
+        const replacing = Boolean(remote.public_key);
+        if (replacing && !confirm('У аккаунта уже есть ключ, но его закрытая часть не найдена. Если продолжить, старые сообщения на этом аккаунте станут недоступны. Создать новый ключ для дальнейшей переписки?')) return;
+        const pair = S.crypto_box_keypair();
+        const id = {pub:b64encode(pair.publicKey), priv:b64encode(pair.privateKey)};
+        await api('/api/me/key', {method:'POST', body:JSON.stringify({public_key:id.pub, private_key:id.priv, replace_existing:replacing})});
+        localStorage.setItem(slot, JSON.stringify(id));
+        identity=id; myPriv=b64decode(id.priv);
+        createKeyButton.hidden=true;
+        status(replacing ? 'Создан новый ключ. Старая история не расшифруется; можно отправлять новые сообщения.' : 'Ключ создан на этом ПК. Можно отправлять сообщения.');
+        updateComposer();
+        await Promise.all([loadRooms(), loadContacts()]);
+      } catch (e) {
+        status('Не удалось создать ключ: '+e.message);
+      } finally {
+        createKeyButton.disabled=false;
+      }
+    };
+  }
   const pairing = window.setupChatPairing({S, me:ME, api, encode:b64encode, decode:b64decode, status});
   async function initIdentity() {
-    if (!window.isSecureContext || !crypto.subtle) throw Error('Нужен HTTPS (для разработки допустим localhost)');
-    const {public_key} = await api('/api/me/key');
+    const remote = await api('/api/me/key');
+    const public_key = remote.public_key;
     function readKey(name) {
       try { const k=JSON.parse(localStorage.getItem(name)); return checkKey(k) ? k : null; }
       catch {return null;}
@@ -84,16 +113,20 @@
       const old = readKey('chat_identity');
       if (old?.pub === public_key && checkKey(old)) id=old;
     }
-    if (!id && !public_key) {
-      const pair=S.crypto_box_keypair(); id={pub:b64encode(pair.publicKey),priv:b64encode(pair.privateKey)};
+    if (!id && public_key && remote.private_key) {
+      const restored={pub:public_key,priv:remote.private_key};
+      if(checkKey(restored)) id=restored;
     }
-    if (!id || !checkKey(id) || (public_key && public_key!==id.pub)) {
-      if(public_key){await pairing.request(public_key);return;}
-      throw Error('Повреждён локальный ключ. Используйте резервную копию.');
+    if (!id || !checkKey(id) || (public_key && public_key !== id.pub)) {
+      offerNewDeviceKey(public_key
+        ? 'Закрытый ключ не найден на этом устройстве, и серверная копия отсутствует. Для старой истории восстановите ключ из резервной копии; либо сгенерируйте новый для дальнейшей переписки.'
+        : 'Чат доступен. Для отправки сообщений сначала сгенерируйте ключ.');
+      return;
     }
-    await api('/api/me/key',{method:'POST',body:JSON.stringify({public_key:id.pub})});
+    await api('/api/me/key', {method:'POST', body:JSON.stringify({public_key:id.pub, private_key:id.priv})});
     localStorage.setItem(slot,JSON.stringify(id)); identity=id; myPriv=b64decode(id.priv);
     pairing.trusted(id);
+    createKeyButton.hidden=true;
     status('Ключ готов. Сохраните зашифрованную резервную копию.');
   }
   // Password-protected portable backup. Only the public key goes to the server.
@@ -127,7 +160,7 @@
   };
   async function send(rid,plain,broadcast=null) {
     if(!rid) throw Error('Сначала откройте чат в списке.');
-    if(!identity) throw Error('Подключите этот браузер по коду с доверенного устройства или импортируйте резервную копию ключа.');
+    if(!identity) throw Error('Нажмите «Сгенерировать ключ», чтобы начать отправлять сообщения.');
     const members=await api(`/api/rooms/${rid}/members`), keys={}, envelopes={};
     if(broadcast && (members.length!==2 || !members.some(m=>m.user_id===ME && m.public_key===identity.pub) || !members.some(m=>m.user_id===broadcast.peer_id && m.public_key))) throw Error('Состав личного диалога изменился');
     const key=S.randombytes_buf(32), nonce=S.randombytes_buf(24);
@@ -147,9 +180,41 @@
   function decodeMessage(m,key){
     const raw=b64decode(m.ciphertext);return JSON.parse(utf8dec(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key)));
   }
+  async function sendLargeAttachment(rid,file,quoted){
+    const members=await api(`/api/rooms/${rid}/members`),keys={};
+    for(const member of members)if(member.public_key)keys[member.user_id]=member.public_key;
+    if(!keys[ME]||Object.keys(keys).length!==members.length)throw Error('Сначала все участники должны открыть чат и создать ключи.');
+    const chunkSize=256*1024,count=Math.ceil(file.size/chunkSize),metadata={type:'file',room_id:rid,sender_id:ME,name:file.name,mime:file.type||'application/octet-stream',size:file.size,chunk_count:count,...(quoted?{reply:quoted}:{})};
+    const fileKey=S.randombytes_buf(32),messageKey=S.randombytes_buf(32),fileEnvelopes={},envelopes={};
+    for(const [uid,pub] of Object.entries(keys)){let n=S.randombytes_buf(24);fileEnvelopes[uid]=b64encode(concat(n,S.crypto_box_easy(fileKey,n,b64decode(pub),myPriv)));n=S.randombytes_buf(24);envelopes[uid]=b64encode(concat(n,S.crypto_box_easy(messageKey,n,b64decode(pub),myPriv)));}
+    const packet={keys,envelopes,ciphertext:'',message_type:'file',file_envelopes:fileEnvelopes,chunk_count:count,size:file.size};
+    const messageNonce=S.randombytes_buf(24);
+    packet.ciphertext=b64encode(concat(messageNonce,S.crypto_secretbox_easy(utf8(JSON.stringify(metadata)),messageNonce,messageKey)));
+    const created=await api(`/api/rooms/${rid}/attachments`,{method:'POST',body:JSON.stringify(packet)});
+    for(let i=0;i<count;i++){
+      const bytes=new Uint8Array(await file.slice(i*chunkSize,Math.min((i+1)*chunkSize,file.size)).arrayBuffer()),n=S.randombytes_buf(24),cipher=concat(n,S.crypto_secretbox_easy(bytes,n,fileKey));
+      const headers={'Content-Type':'application/octet-stream','X-Chat-User':String(ME)},csrf=document.querySelector('meta[name="csrf-token"]')?.content;if(csrf)headers['X-CSRFToken']=csrf;
+      const response=await fetch(`/chat/api/attachments/${created.id}/chunks/${i}`,{method:'PUT',credentials:'same-origin',headers,body:cipher});
+      if(!response.ok)throw Error(`Ошибка загрузки части ${i+1}: HTTP ${response.status}`);status(`Загрузка файла: ${Math.round((i+1)/count*100)}%`);
+    }
+    await api(`/api/attachments/${created.id}/complete`,{method:'POST',body:JSON.stringify({})});await refresh();status('Файл отправлен.');
+  }
+  async function decryptLargeAttachment(message){
+    const plain=decodeMessage(message,unbox(message.envelope,message.sender_key));
+    const key=unbox(message.file_envelope,message.sender_key),parts=[];
+    for(let i=0;i<plain.chunk_count;i++){
+      const response=await fetch(`/chat/api/attachments/${message.attachment_id}/chunks/${i}`,{credentials:'same-origin',headers:{'X-Chat-User':String(ME)}});
+      if(!response.ok)throw Error('Не удалось получить файл.');
+      const raw=new Uint8Array(await response.arrayBuffer());
+      parts.push(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key));
+    }
+    const blob=new Blob(parts,{type:plain.mime||'application/octet-stream'}),url=URL.createObjectURL(blob);blobUrls.push(url);
+    return {...plain,download_url:url};
+  }
   function tryDecrypt(m,oldKeys=legacy){
     if(!identity)return null;
     try{
+      if(m.key_version===-2){if(!m.envelope)return null;return decodeMessage(m,unbox(m.envelope,m.sender_key));}
       if(m.key_version===-1){
         if(!m.envelope)return null;
         const plain=decodeMessage(m,unbox(m.envelope,m.sender_key));
@@ -305,6 +370,19 @@
     document.getElementById('msg-input').focus();
   });
   let blobUrls = [];
+  async function decryptLargeAttachment(message){
+    const raw=b64decode(message.ciphertext),key=unbox(message.envelope,message.sender_key);
+    const plain=JSON.parse(utf8dec(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key)));
+    const fileKey=unbox(message.file_envelope,message.sender_key),parts=[];
+    for(let i=0;i<plain.chunk_count;i++){
+      const response=await fetch(`/chat/api/attachments/${message.attachment_id}/chunks/${i}`,{credentials:'same-origin',headers:{'X-Chat-User':String(ME)}});
+      if(!response.ok)throw Error('Не удалось получить файл.');
+      const encrypted=new Uint8Array(await response.arrayBuffer());
+      parts.push(S.crypto_secretbox_open_easy(encrypted.slice(24),encrypted.slice(0,24),fileKey));
+    }
+    const url=URL.createObjectURL(new Blob(parts,{type:plain.mime||'application/octet-stream'}));blobUrls.push(url);
+    return {...plain,download_url:url};
+  }
   function renderMessages() {
     const box = document.getElementById('messages');
     if (!box) return;
@@ -323,9 +401,16 @@
       if(needle && !String(plain?.text||plain?.name||'').toLocaleLowerCase().includes(needle))return '';
       let body;
       if (plain && plain.type === 'file') {
-        const blob = new Blob([b64decode(plain.data_b64)], { type: 'application/octet-stream' });
-        const url = URL.createObjectURL(blob); blobUrls.push(url);
-        body = `<a class="file-link" href="${url}" download="${esc(plain.name)}">📎 ${esc(plain.name)} <span class="muted">(${Math.ceil(plain.size/1024)} КБ)</span></a>`;
+        if(m.key_version===-2 && !m.plaintext && !m.attachmentLoading){
+          m.attachmentLoading=true;
+          decryptLargeAttachment(m).then(value=>{m.plaintext=value;renderMessages();}).catch(error=>{m.attachmentError=error.message;renderMessages();});
+        }
+        const blob = plain.download_url || (plain.data_b64 ? new Blob([b64decode(plain.data_b64)], { type: plain.mime || 'application/octet-stream' }) : null);
+        if(!blob){body=esc(m.attachmentError||'Загрузка файла…');} else {
+        const url = typeof blob==='string'?blob:URL.createObjectURL(blob); if(typeof blob!=='string')blobUrls.push(url);
+        const preview=String(plain.mime||'').startsWith('video/')?`<video controls preload="none" playsinline src="${url}" data-ui="max-width-100%-max-height-320px"></video><br>`:'';
+        body = `${preview}<a class="file-link" href="${url}" download="${esc(plain.name)}">📎 ${esc(plain.name)} <span class="muted">(${(plain.size/1024/1024).toFixed(1)} МБ)</span></a>`;
+        }
       } else if (plain) {
         body = esc(plain.text);
       } else {
@@ -377,13 +462,14 @@
         </span>
       </div>`).join('') : '<div class="muted" data-ui="padding-12px">Чатов пока нет</div>';
   }
+  window.addEventListener('error', event => console.error('[chat] client error', event.error || event.message));
 
   // Drafts stay in this tab's memory; no plaintext is written to storage.
   const drafts=new Map();
   function updateComposer(){
     const hint=document.getElementById('composer-hint');
     hint.textContent=!currentRoom?'Откройте чат, чтобы написать сообщение.':
-      !identity?'Для отправки подключите этот браузер по коду с доверенного устройства или импортируйте резервную копию ключа.':'';
+      !identity?'Для отправки сообщений сгенерируйте ключ кнопкой «Сгенерировать ключ».':'';
     hint.hidden=!hint.textContent;
     document.querySelectorAll('#input-bar button').forEach(b=>b.disabled=!currentRoom || !identity);
   }
@@ -618,13 +704,14 @@
   };
   document.getElementById('file-input').onchange = async e => {
     const file=e.target.files[0], rid=currentRoom, quoted=reply; e.target.value=''; if(!file)return;
-    try {if(file.size>1024*1024)throw Error('Максимальный размер файла — 1 МиБ');
-      await send(rid,{type:'file',name:file.name,size:file.size,data_b64:b64encode(new Uint8Array(await file.arrayBuffer())),...(quoted?{reply:quoted}:{})});
+    try {if(file.size>200*1024*1024)throw Error('Максимальный размер файла — 200 МБ');
+      if(file.size>1024*1024)await sendLargeAttachment(rid,file,quoted);
+      else await send(rid,{type:'file',name:file.name,size:file.size,data_b64:b64encode(new Uint8Array(await file.arrayBuffer())),...(quoted?{reply:quoted}:{})});
       if(currentRoom===rid && reply===quoted)setReply(null);}
     catch(err){alert(err.message);}
   };
   window.setupBroadcast({api,send,refresh,ready:()=>Boolean(identity)});
-  try {await initIdentity();} catch(e){status('Ключ чата: '+e.message);}
+  try {await initIdentity();} catch(e) {offerNewDeviceKey('Не удалось загрузить ключ: '+e.message+' Нажмите «Сгенерировать ключ», чтобы создать ключ на этом устройстве.');}
   updateComposer();
   await Promise.all([loadRooms(),loadContacts(),loadFavorites()]);
   const previous=Number(sessionStorage.getItem('chat.room.'+ME));

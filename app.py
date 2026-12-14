@@ -7,6 +7,7 @@ from templates.base.database_helper import db, init_db
 import socket
 import time
 from datetime import datetime, timedelta
+import os
 from sqlalchemy import func
 
 from flask_socketio import SocketIO
@@ -41,7 +42,6 @@ from templates.admin.settings_routes import bluprint_admin_settings
 from templates.time_tracking.time_tracking import bluprint_time_tracking
 from templates.documents.documents import bluprint_documents
 from templates.kkm.kkm_routes import bluprint_kkm
-from templates.kkm.kkm_service import start_background_poller as start_kkm_poller
 
 from excel_utils import (
     excel_scope, export_any_type_to_exel, import_from_excel
@@ -142,13 +142,20 @@ app.register_blueprint(expenses_bp)
 app.register_blueprint(bluprint_kkm)
 app.register_blueprint(bluprint_chat_routes)   
 
+# Запускаем опрос ККМ только при первом обращении к его маршрутам.
+@app.before_request
+def start_kkm_on_first_request():
+    if request.blueprint == 'kkm':
+        from templates.kkm.kkm_service import start_background_poller
+        start_background_poller()
+
 # ========== Инициализация БД при запуске ==========
 with app.app_context():
     db.init_app(app)
+    from migrate_database import apply_sql_migrations
+    apply_sql_migrations(app)
     db.create_all()
     init_db(app)
-    start_kkm_poller()
-
     from templates.checklist.checklist import init_checklist_db, import_initial_checklist_data
     init_checklist_db()
     import_initial_checklist_data()
@@ -168,8 +175,8 @@ register_chat_handlers(socketio)
 @app.context_processor
 def utility_processor():
     def generate_wtware_config(wtware_config):
-        from wtware_ssh import generate_wtware_config as gen_config
-        return gen_config(dict(wtware_config))
+        from templates.wtware.profile_service import render_profile
+        return render_profile(wtware_config)
     return dict(generate_wtware_config=generate_wtware_config)
 
 @app.context_processor
@@ -591,5 +598,13 @@ def get_local_ip():
 if __name__ == '__main__':
     # Local development only. Deployment uses Gunicorn, not the Werkzeug server.
     app.config['DIRECT_SERVER_NAME'] = socket.gethostname().lower()
-    socketio.run(app, host='0.0.0.0', port=8000, debug=False,
+    tls_cert = os.environ.get('TLS_CERT_FILE')
+    tls_key = os.environ.get('TLS_KEY_FILE')
+    if bool(tls_cert) != bool(tls_key):
+        raise RuntimeError('Для HTTPS задайте оба параметра TLS_CERT_FILE и TLS_KEY_FILE.')
+    tls_context = (tls_cert, tls_key) if tls_cert else None
+    if tls_context:
+        logger.info('Локальный сервер запускается с HTTPS (сертификат: %s)', tls_cert)
+    socketio.run(app, host='0.0.0.0', port=int(os.environ.get('PORT', '8000')),
+                 ssl_context=tls_context, debug=False,
                  use_reloader=False, allow_unsafe_werkzeug=True)

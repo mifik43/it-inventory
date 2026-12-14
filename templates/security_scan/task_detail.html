@@ -43,10 +43,23 @@
                         {% if task.completed_at %}
                         <tr><th>Завершено</th><td>{{ task.completed_at.strftime('%d.%m.%Y %H:%M:%S') }}</td></tr>
                         {% endif %}
-                        {% if task.error_message %}
+                        {% if task.error_message and task.scan_type == 'port' %}
                         <tr><th>Ошибка</th><td class="text-danger">{{ task.error_message }}</td></tr>
                         {% endif %}
                     </table>
+                    {% if task.password_entry_id in choices %}
+                    <a href="{{ url_for('password_manager.view_entry', entry_id=task.password_entry_id) }}">Открыть в хранилище: {{ choices[task.password_entry_id] }}</a>
+                    {% endif %}
+                    {% if can_link %}
+                    <form method="post" action="{{ url_for('security_scan.link_credential', task_id=task.id) }}">
+                        <label for="credential">Учётная запись организации</label>
+                        <select id="credential" name="password_entry_id" class="form-select">
+                            <option value="">Без привязки</option>
+                            {% for id, name in choices.items() %}<option value="{{ id }}" {% if id == task.password_entry_id %}selected{% endif %}>{{ name }}</option>{% endfor %}
+                        </select>
+                        <button class="btn btn-outline-primary mt-2">Сохранить привязку</button>
+                    </form>
+                    {% endif %}
                 </div>
             </div>
         </div>
@@ -67,10 +80,7 @@
                             <h3 class="text-danger">{{ task.vulnerabilities|length }}</h3>
                             <small>Уязвимостей</small>
                         </div>
-                        <div class="col-4">
-                            <h3 class="text-success">{{ task.brute_force_results|length }}</h3>
-                            <small>Учётных записей</small>
-                        </div>
+
                     </div>
                 </div>
             </div>
@@ -92,7 +102,7 @@
                             <th>Порт</th>
                             <th>Протокол</th>
                             <th>Сервис</th>
-                            <th>Версия</th>
+                            <th>Что проверить</th>
                             <th>Состояние</th>
                         </tr>
                     </thead>
@@ -103,7 +113,7 @@
                             <td>{{ port.port }}</td>
                             <td>{{ port.protocol }}</td>
                             <td>{{ port.service }}</td>
-                            <td>{{ port.version or '-' }}</td>
+                            <td>{% if port.port in [21, 23] %}Проверьте, не передаются ли учётные данные без шифрования.{% elif port.port in [22, 3389] %}Проверьте, ограничен ли административный доступ.{% else %}Сверьте сервис с назначением узла.{% endif %}</td>
                             <td><span class="badge bg-success">{{ port.state }}</span></td>
                         </tr>
                         {% endfor %}
@@ -159,53 +169,5 @@
     </div>
     {% endif %}
 
-    <!-- Брутфорс результаты -->
-    {% if task.brute_force_results %}
-    <div class="card shadow mb-4">
-        <div class="card-header">
-            <h5 class="mb-0"><i class="fas fa-key"></i> Найденные учётные записи</h5>
-        </div>
-        <div class="card-body">
-            <div class="table-responsive">
-                <table class="table table-sm table-hover">
-                    <thead>
-                        <tr>
-                            <th>Сервис</th>
-                            <th>Цель</th>
-                            <th>Логин</th>
-                            <th>Пароль</th>
-                            <th>Инструмент</th>
-                            <th>Дата</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for bf in task.brute_force_results %}
-                        <tr>
-                            <td>{{ bf.service }}</td>
-                            <td>{{ bf.target }}</td>
-                            <td><code>{{ bf.username }}</code></td>
-                            <td><code>{{ bf.password }}</code></td>
-                            <td>{{ bf.source }}</td>
-                            <td>{{ bf.timestamp.strftime('%d.%m.%Y %H:%M') }}</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-    {% endif %}
-
-    <!-- Сырой вывод -->
-    {% if task.raw_output %}
-    <div class="card shadow">
-        <div class="card-header">
-            <h5 class="mb-0"><i class="fas fa-terminal"></i> Сырой вывод</h5>
-        </div>
-        <div class="card-body">
-            <pre class="bg-light p-3" data-ui="max-height-400px-overflow-auto">{{ task.raw_output }}</pre>
-        </div>
-    </div>
-    {% endif %}
 </div>
 {% endblock %}

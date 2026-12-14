@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from flask import render_template, request, redirect, url_for, flash, session, Blueprint
+from flask import render_template, request, redirect, url_for, flash, Blueprint
 from sqlalchemy import or_
 
 from templates.base.database_helper import db
@@ -66,6 +66,19 @@ def _read_provider_form(form):
     }
 
 
+def _provider_organization_id(form):
+    """Возвращает существующую организацию либо None для снятия привязки."""
+    raw_id = (form.get('organization_id') or '').strip()
+    if not raw_id:
+        return None
+    if not raw_id.isdigit():
+        raise ValueError('Выбрана некорректная организация')
+    organization_id = int(raw_id)
+    if not db.session.get(Organization, organization_id):
+        raise ValueError('Выбранная организация не найдена')
+    return organization_id
+
+
 # ============================================================
 # СПИСОК
 # ============================================================
@@ -115,13 +128,13 @@ def add_provider():
                 logger.error(f'Ошибка шифрования пароля ЛК: {e}')
 
         # Организация
-        org_id = request.form.get('organization_id')
-        if org_id and org_id.isdigit():
-            organization_id = int(org_id)
-        else:
-            organization_id = session.get('current_org_id')
-            if organization_id == 'all' or not organization_id:
-                organization_id = None
+        try:
+            organization_id = _provider_organization_id(request.form)
+        except ValueError as e:
+            flash(str(e), 'error')
+            organizations = Organization.query.order_by(Organization.name).all()
+            return render_template('providers/add_provider.html', organizations=organizations,
+                                   form_data=request.form)
 
         try:
             provider = Provider(
@@ -209,9 +222,14 @@ def edit_provider(provider_id):
                 logger.error(f'Ошибка шифрования пароля ЛК: {e}')
 
         # Организация
-        org_id = request.form.get('organization_id')
-        if org_id and org_id.isdigit():
-            provider.organization_id = int(org_id)
+        try:
+            organization_id = _provider_organization_id(request.form)
+        except ValueError as e:
+            flash(str(e), 'error')
+            organizations = Organization.query.order_by(Organization.name).all()
+            return render_template('providers/edit_provider.html', provider=provider,
+                                   organizations=organizations, lk_password_decrypted='')
+        provider.organization_id = organization_id
 
         try:
             # Применяем все поля

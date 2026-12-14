@@ -20,10 +20,12 @@
                 <div class="card-body">
                     <form method="POST" action="{{ url_for('security_scan.whitelist') }}">
                         <div class="mb-3">
+                            <label for="organization_id">Организация</label>
+                            <select class="form-select" id="organization_id" name="organization_id" required><option value="">Выберите организацию</option>{% for org in orgs %}<option value="{{ org.id }}">{{ org.name }}</option>{% endfor %}</select>
                             <label for="network" class="form-label">Сеть (CIDR)</label>
-                            <input type="text" class="form-control" id="network" name="network" 
+                            <input type="text" class="form-control" id="network" name="network"
                                    placeholder="192.168.1.0/24" required>
-                            <div class="form-text">Примеры: 10.0.0.0/8, 192.168.0.0/16, 172.16.0.0/12</div>
+                            <div class="form-text">Только частные IPv4-подсети до 256 адресов (/24 или меньше).</div>
                         </div>
                         <div class="mb-3">
                             <label for="description" class="form-label">Описание</label>
@@ -56,7 +58,7 @@
                             <tbody>
                                 {% for wl in whitelist %}
                                 <tr>
-                                    <td><code>{{ wl.network }}</code></td>
+                                    <td><code>{{ wl.network }}</code><br>{{ wl.organization.name }}</td>
                                     <td>{{ wl.description or '-' }}</td>
                                     <td>
                                         {% if wl.is_active %}

@@ -28,6 +28,7 @@ dockerfile
 *.yaml
 
 .env
+certs-local/
 
 instance/
 static/uploads/password_files/

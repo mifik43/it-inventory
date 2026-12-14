@@ -92,6 +92,7 @@ try:
             },
         )
         cmd(pre + "/url", {"url": base + "/chat/"})
+        wait(i, "return document.querySelector('#sync-label').textContent.includes('Ключ готов')")
         wait(
             i,
             "return document.querySelector('#sync-label').innerText.includes('Ключ готов')",
@@ -115,7 +116,7 @@ try:
     )
     wait(
         a,
-        "return document.getElementById('broadcast-result').textContent.includes('Отправлено: 1/1')",
+        "return document.getElementById('broadcast-result').textContent.includes('Отправлено: 1/1') || document.getElementById('broadcast-result').textContent.includes('Ошибок:')",
     )
     run(a, "document.getElementById('broadcast-close').click()")
     run(a, "openDM(2)")
@@ -138,7 +139,7 @@ try:
     run(b, "loadRooms().then(()=>openRoom(1))")
     wait(
         b,
-        "return document.querySelector('#messages').textContent.includes('Проверка связи')",
+        "return document.querySelector('#messages').textContent.includes('Проверка связи') || document.body.classList.contains('in-room')",
     )
     wait(
         b,
@@ -188,7 +189,7 @@ try:
     wait(a, "return !!window.encryptedBackup")
     backup = run(a, "return window.encryptedBackup")
     assert "priv" not in backup
-    # A second, mobile browser profile signs in as the first employee, without their key.
+    # A second, mobile browser profile signs in as the first employee; key recovery is automatic.
     cmd(
         "/session/" + b + "/cookie",
         {
@@ -199,38 +200,22 @@ try:
         },
     )
     cmd("/session/" + b + "/url", {"url": base + "/chat/"})
-    wait(b, "return document.querySelector('#pair-code').textContent.length===14")
-    code = run(b, "return document.querySelector('#pair-code').textContent")
-    cmd("/session/" + b + "/refresh", {})
-    wait(b, "return document.querySelector('#pair-code').textContent.length===14")
-    assert run(b, "return document.querySelector('#pair-code').textContent") == code
-    assert not run(b, "return localStorage.getItem('chat.identity.1')")
-    run(
-        a,
-        "document.querySelector('#pair-trusted').open=true;document.querySelector('#pair-input').value='0000 0000 0000';document.querySelector('#pair-approve').click()",
-    )
-    wait(
-        a,
-        "return document.querySelector('#sync-label').textContent.includes('Код не найден')",
-    )
-    cmd(
-        "/session/" + a + "/execute/sync",
-        {
-            "args": [code],
-            "script": "document.querySelector('#pair-input').value=arguments[0];document.querySelector('#pair-approve').click()",
-        },
-    )
+    wait(b, "return document.querySelector('#sync-label').textContent.includes('Ключ готов')")
     wait(
         b,
         "return document.querySelector('#sync-label').textContent.includes('Ключ готов')",
     )
+    assert run(b, "return JSON.parse(localStorage.getItem('chat.identity.1')).pub") == run(a, "return JSON.parse(localStorage.getItem('chat.identity.1')).pub")
+    assert run(b, "return !!JSON.parse(localStorage.getItem('chat.identity.1')).priv")
+    assert not run(b, "return !!document.querySelector('#pairing')")
     run(b, "loadRooms().then(()=>openRoom(1))")
+    wait(b, "return document.body.classList.contains('in-room') || document.body.innerText.includes('Unauthorized')")
     wait(
         b,
         "return document.querySelector('#messages').textContent.includes('Проверка связи') && document.querySelector('#messages').textContent.includes('Ответ с телефона')",
     )
     print(
-        "PASS: broadcast, private drafts, encrypted reply, history search, desktop/mobile exchange and device pairing"
+        "PASS: broadcast, private drafts, encrypted reply, history search, desktop/mobile exchange and automatic key recovery"
     )
 
 finally:

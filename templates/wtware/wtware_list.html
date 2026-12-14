@@ -95,6 +95,7 @@
                 <thead class="table-light">
                     <tr>
                         <th>Название</th>
+                        <th>Платформа / протокол</th>
                         <th>Версия</th>
                         <th>Сервер</th>
                         <th>Разрешение</th>
@@ -112,6 +113,7 @@
                             <br><small class="text-muted">{{ wtware_config.notes[:50] }}{% if wtware_config.notes|length > 50 %}...{% endif %}</small>
                             {% endif %}
                         </td>
+                        <td>{{ 'WTware OS' if wtware_config.platform == 'wtware' else 'Linux' }} / {{ (wtware_config.connection_protocol or 'rdp')|upper }}</td>
                         <td>{{ wtware_config.version or 'Не указана' }}</td>
                         <td>
                             {% if wtware_config.server_ip %}
@@ -147,8 +149,8 @@
                                 <a href="{{ url_for('wtware.download_wtware_config', config_id=wtware_config.id) }}" class="btn btn-outline-success" title="Скачать конфиг">
                                     <i class="bi bi-download"></i>
                                 </a>
-                                <a href="{{ url_for('wtware.wtware_connect', config_id=wtware_config.id) }}" class="btn btn-outline-warning" title="Подключиться к устройству">
-                                    <i class="bi bi-plug"></i>
+                                <a href="{{ url_for('wtware.wtware_revisions', config_id=wtware_config.id) }}" class="btn btn-outline-secondary" title="История версий">
+                                    <i class="bi bi-clock-history"></i>
                                 </a>
                                 <a href="{{ url_for('wtware.edit_wtware', config_id=wtware_config.id) }}" class="btn btn-outline-primary">
                                     <i class="bi bi-pencil"></i>
@@ -240,7 +242,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" class="text-center text-muted py-4">
+                        <td colspan="9" class="text-center text-muted py-4">
                             <i class="bi bi-terminal fs-1 d-block mb-2"></i>
                             Конфигурации WTware не найдены
                         </td>

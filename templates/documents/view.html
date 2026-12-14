@@ -214,6 +214,7 @@
                                 <strong>{{ step.order_index + 1 }}. {{ step.approver.username if step.approver else '?' }}</strong>
                                 <br>
                                 <small class="text-muted">
+                                    {% if step.position %}Должность: {{ step.position }} · {% endif %}
                                     {% if step.status == 'approved' %}
                                         Согласовано {{ step.decided_at.strftime('%d.%m.%Y %H:%M') if step.decided_at else '' }}
                                     {% elif step.status == 'rejected' %}
@@ -221,7 +222,7 @@
                                     {% elif step.status == 'skipped' %}
                                         Пропущен
                                     {% else %}
-                                        Ожидает решения
+                                        Ожидает решения{% if step.due_at %} · срок {{ step.due_at.strftime('%d.%m.%Y') }}{% if step.due_at < now %} · просрочено{% endif %}{% endif %}
                                     {% endif %}
                                 </small>
                                 {% if step.comment %}
