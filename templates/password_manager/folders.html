@@ -23,7 +23,7 @@
             <input type="text" class="form-control" id="folderSearch"
                    placeholder="Поиск папок..." oninput="filterFolders()">
         </div>
-        {% if session.role in ('admin', 'superadmin') %}
+        {% if is_super_admin %}
         <div class="col-md-7 d-flex gap-2 justify-content-end">
             <div class="form-check form-check-inline align-self-center">
                 <input class="form-check-input" type="checkbox" id="selectAll"
@@ -41,7 +41,7 @@
     </div>
 
     <!-- Скрытая форма для массового удаления -->
-    {% if session.role in ('admin', 'superadmin') %}
+    {% if is_super_admin %}
     <form method="POST" action="{{ url_for('password_manager.bulk_delete_folders') }}"
           id="bulkDeleteForm" data-ui="display-none"></form>
     {% endif %}
@@ -51,7 +51,7 @@
         {% for folder in folders %}
         <div class="col-md-4 col-lg-3 mb-3 folder-card" data-name="{{ folder.name.lower() }}">
             <div class="card shadow-sm h-100">
-                {% if session.role in ('admin', 'superadmin') %}
+                {% if is_super_admin %}
                 <div class="card-header py-1 d-flex justify-content-between align-items-center bg-light">
                     <div class="form-check">
                         <input class="form-check-input folder-checkbox" type="checkbox"
@@ -88,7 +88,7 @@
                         <span class="badge bg-secondary">{{ folder.entries.count() }} записей</span>
                     </div>
 
-                    {% if session.role in ('admin', 'superadmin') %}
+                    {% if is_super_admin %}
                     <hr class="my-2">
                     <div class="btn-group btn-group-sm w-100">
                         <button type="button" class="btn btn-outline-info"
@@ -115,7 +115,7 @@
             </div>
         </div>
 
-        {% if session.role in ('admin', 'superadmin') %}
+        {% if is_super_admin %}
         <!-- Модалка переименования -->
         <div class="modal fade" id="renameFolderModal{{ folder.id }}" tabindex="-1">
             <div class="modal-dialog">
@@ -313,7 +313,7 @@
 </div>
 
 <!-- Модалка подтверждения массового удаления -->
-{% if session.role in ('admin', 'superadmin') %}
+{% if is_super_admin %}
 <div class="modal fade" id="bulkDeleteModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">

@@ -6,6 +6,15 @@
         <h2>Редактировать провайдера</h2>
         
         <form method="POST">
+            <div class="mb-3">
+                <label for="organization_id" class="form-label">Организация</label>
+                <select class="form-select" id="organization_id" name="organization_id">
+                    <option value="">Без организации</option>
+                    {% for organization in organizations %}
+                    <option value="{{ organization.id }}" {% if provider.organization_id == organization.id %}selected{% endif %}>{{ organization.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
             <div class="row">
                 <div class="col-md-6">
                     <div class="mb-3">

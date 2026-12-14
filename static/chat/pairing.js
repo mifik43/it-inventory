@@ -1,6 +1,7 @@
 // Nothing private is sent to the mailbox. The code is derived independently on both screens.
 window.setupChatPairing = function ({S, me, api, encode, decode, status}) {
   const panel = document.getElementById('pairing');
+  if (!panel) return {request: async () => { throw Error('Ключ чата недоступен. Обновите страницу и попробуйте снова.'); }, trusted: () => {}};
   const byId = id => document.getElementById(id);
   const slot = 'chat.pairing.' + me;
   const post = (path, body) => api(path, {method:'POST', body:JSON.stringify(body)});

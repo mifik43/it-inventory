@@ -4,40 +4,23 @@ import platform
 import socket
 import threading
 import time
+import re
 from datetime import datetime, timedelta
 import json
-import base64
-import hashlib
-
+from flask import abort
+from templates.network_scan.scope import organizations, scoped, selected_org, allowed_target, resolve_target
+from templates.network_scan.scope import vault_choices
 from flask import (Blueprint, flash, redirect, render_template, request,
                    url_for, jsonify, current_app, session)
 
 from templates.base.database_helper import db
-from templates.base.requirements import permissions_required, get_current_user
+from templates.base.requirements import permissions_required, get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
 
 from models import (NetworkScan, NetworkDevice, Organization, NetworkGraph,
-                    NetworkGraphDevice, PasswordFolder, PasswordEntry,
-                    PasswordHistory)
+                    NetworkGraphDevice, WhitelistNetwork, ScanTask)
 
 from sqlalchemy import desc
-
-# --- Шифрование (для fallback, если PasswordEntry недоступен по какой-то причине)
-try:
-    from templates.password_manager.crypto import (
-        encrypt_password as _encrypt_password_pm,
-        decrypt_password as _decrypt_password_pm,
-    )
-    HAS_PM_CRYPTO = True
-except Exception:
-    HAS_PM_CRYPTO = False
-
-try:
-    from cryptography.fernet import Fernet
-    HAS_FERNET = True
-except ImportError:
-    HAS_FERNET = False
-
 
 bluprint_network_scan_routes = Blueprint("network_scan", __name__)
 
@@ -49,165 +32,16 @@ DEVICE_ROLES = ('router', 'switch', 'server', 'cloud',
 
 # ========== УТИЛИТЫ ПАРОЛЕЙ ==========
 
-def _current_user_id(default=1):
-    try:
-        u = get_current_user()
-        return getattr(u, 'id', default)
-    except Exception:
-        return default
+def graph_entries(graph):
+    return graph.devices.join(NetworkDevice).join(NetworkScan).filter(NetworkScan.organization_id == graph.organization_id)
 
 
-def _fernet():
-    if not HAS_FERNET:
-        raise RuntimeError("Установите cryptography: pip install cryptography")
-    key = hashlib.sha256(current_app.config['SECRET_KEY'].encode('utf-8')).digest()
-    return Fernet(base64.urlsafe_b64encode(key))
+def graph_by_id(graph_id):
+    return scoped(NetworkGraph).filter_by(id=graph_id).first_or_404()
 
 
-def _fallback_encrypt(pw: str) -> str:
-    return _fernet().encrypt(pw.encode('utf-8')).decode('utf-8')
-
-
-def _fallback_decrypt(token: str) -> str:
-    return _fernet().decrypt(token.encode('utf-8')).decode('utf-8')
-
-
-def _get_or_create_device_folder(organization_id=None):
-    """Папка паролей для устройств. Одна на организацию (или общая)."""
-    q = PasswordFolder.query.filter_by(name=DEVICE_PASSWORD_FOLDER_NAME)
-    if organization_id:
-        q = q.filter_by(organization_id=organization_id)
-    else:
-        q = q.filter(PasswordFolder.organization_id.is_(None))
-
-    folder = q.first()
-    if folder:
-        return folder
-
-    folder = PasswordFolder(
-        name=DEVICE_PASSWORD_FOLDER_NAME,
-        organization_id=organization_id,
-    )
-    db.session.add(folder)
-    db.session.flush()
-    return folder
-
-
-def _entry_name_for_device(device):
-    if device.hostname and device.hostname != 'Unknown':
-        return f"{device.hostname} ({device.ip_address})"
-    return device.ip_address
-
-
-def _save_device_credentials(entry, graph, login, password, user_id=None):
-    """
-    Сохраняет логин/пароль узла графа в менеджер паролей.
-    Пустой пароль = «не менять существующий».
-    """
-    entry.login = (login or '').strip()
-
-    # если нет ни пароля, ни готовой записи — нечего создавать
-    if not password and not entry.password_entry_id:
-        return
-
-    folder = _get_or_create_device_folder(graph.organization_id)
-    device = entry.device
-    entry_name = _entry_name_for_device(device)
-
-    # --- обновление существующей записи ---
-    if entry.password_entry_id:
-        pentry = PasswordEntry.query.get(entry.password_entry_id)
-        if pentry:
-            if login:
-                pentry.username = login
-            pentry.name = entry_name
-            pentry.url = f"http://{device.ip_address}"
-
-            if password:
-                old = pentry.password_encrypted
-                new = _encrypt_password_pm(password) if HAS_PM_CRYPTO else _fallback_encrypt(password)
-                if old != new:
-                    db.session.add(PasswordHistory(
-                        entry_id=pentry.id,
-                        old_password_encrypted=old,
-                        changed_by=user_id or 1,
-                    ))
-                    pentry.password_encrypted = new
-            db.session.flush()
-            return
-
-    # --- создание новой записи ---
-    if not password:
-        return
-
-    encrypted = _encrypt_password_pm(password) if HAS_PM_CRYPTO else _fallback_encrypt(password)
-
-    # уже есть запись с тем же именем в папке?
-    existing = PasswordEntry.query.filter_by(
-        folder_id=folder.id, name=entry_name
-    ).first()
-
-    if existing:
-        entry.password_entry_id = existing.id
-        existing.username = login or existing.username
-        old = existing.password_encrypted
-        if old != encrypted:
-            db.session.add(PasswordHistory(
-                entry_id=existing.id,
-                old_password_encrypted=old,
-                changed_by=user_id or 1,
-            ))
-            existing.password_encrypted = encrypted
-    else:
-        pentry = PasswordEntry(
-            folder_id=folder.id,
-            name=entry_name,
-            username=login,
-            url=f"http://{device.ip_address}",
-            password_encrypted=encrypted,
-            tags=f'network,scanner,{device.vendor or ""}'.strip(','),
-            importance='medium',
-            comment=(f'Сетевое устройство\n'
-                     f'IP: {device.ip_address}\n'
-                     f'MAC: {device.mac_address}\n'
-                     f'Vendor: {device.vendor}\n'
-                     f'OS: {device.os_info}'),
-            created_by=user_id or 1,
-        )
-        db.session.add(pentry)
-        db.session.flush()
-        entry.password_entry_id = pentry.id
-
-
-def _load_device_password(entry):
-    if not entry.password_entry_id:
-        return None
-    pentry = PasswordEntry.query.get(entry.password_entry_id)
-    if not pentry:
-        return None
-    try:
-        if HAS_PM_CRYPTO:
-            return _decrypt_password_pm(pentry.password_encrypted)
-        if HAS_FERNET and entry.password_encrypted:
-            return _fallback_decrypt(entry.password_encrypted)
-    except Exception:
-        return None
-    return None
-
-
-def _delete_device_credentials(entry, delete_from_pm=False):
-    """Обнуляет связь. По умолчанию запись в менеджере паролей НЕ трогаем."""
-    if delete_from_pm and entry.password_entry_id:
-        pentry = PasswordEntry.query.get(entry.password_entry_id)
-        if pentry:
-            db.session.delete(pentry)
-    entry.password_entry_id = None
-    entry.password_encrypted = None
-    entry.login = ''
-
-
-def _has_credentials(entry):
-    return bool(entry.password_entry_id or entry.password_encrypted)
+def devices_query():
+    return NetworkDevice.query.join(NetworkScan).filter(NetworkScan.organization_id.in_([o.id for o in organizations()]))
 
 
 # ========== АВТООПРЕДЕЛЕНИЕ РОЛИ И РОУТЕРА ==========
@@ -279,15 +113,8 @@ def _pick_router(devices):
 
 def validate_network_range(network_range):
     try:
-        if '/' in network_range:
-            ipaddress.ip_network(network_range, strict=False)
-            return True
-        if '-' in network_range:
-            base_ip, end = network_range.split('-')
-            ipaddress.ip_address(base_ip)
-            return 1 <= int(end) <= 255
-        ipaddress.ip_address(network_range)
-        return True
+        network = ipaddress.IPv4Network(network_range, strict=False)
+        return network.num_addresses <= 256
     except Exception:
         return False
 
@@ -306,6 +133,7 @@ class NetworkScanner:
     def __init__(self):
         self.is_scanning = False
         self.scan_progress = 0
+        self.cancelled = False
 
     def ping_sweep(self, network_range, timeout=2):
         try:
@@ -321,65 +149,35 @@ class NetworkScanner:
     def _ping_cidr_format(self, cidr_range, timeout=2):
         results = []
         network = ipaddress.ip_network(cidr_range, strict=False)
-        hosts = list(network.hosts())
+        hosts = list(network.hosts()) if network.prefixlen <= 30 else list(network)
         total = len(hosts) or 1
-        scanned = 0
+        scanned = [0]
         threads = []
+        progress_lock = threading.Lock()
 
         def check_host(host):
-            nonlocal scanned
+            if not self.is_scanning:
+                return
             ip = str(host)
-            if self._ping_host(ip, timeout):
+            if self._ping_host(ip, timeout) and self.is_scanning:
                 results.append(self._get_device_info(ip))
-            scanned += 1
-            self.scan_progress = (scanned / total) * 100
+            with progress_lock:
+                scanned[0] += 1
+                self.scan_progress = min(100, scanned[0] / total * 100)
 
         for host in hosts:
             if not self.is_scanning:
                 break
-            t = threading.Thread(target=check_host, args=(host,))
-            threads.append(t)
-            t.start()
+            thread = threading.Thread(target=check_host, args=(host,))
+            threads.append(thread)
+            thread.start()
             if len(threads) >= 50:
-                for t in threads: t.join()
+                for thread in threads:
+                    thread.join()
                 threads = []
 
-        for t in threads: t.join()
-        return results
-
-    def _ping_range_format(self, range_str, timeout=2):
-        results = []
-        base_ip, range_part = range_str.split('-')
-        ip_parts = base_ip.split('.')
-        if len(ip_parts) != 4:
-            raise ValueError("Invalid IP format")
-        start_ip = int(ip_parts[3])
-        end_ip = int(range_part)
-        if start_ip > end_ip:
-            start_ip, end_ip = end_ip, start_ip
-        total = end_ip - start_ip + 1
-        scanned = 0
-        threads = []
-
-        def check_ip(i):
-            nonlocal scanned
-            ip = f"{ip_parts[0]}.{ip_parts[1]}.{ip_parts[2]}.{i}"
-            if self._ping_host(ip, timeout):
-                results.append(self._get_device_info(ip))
-            scanned += 1
-            self.scan_progress = (scanned / total) * 100 if total else 0
-
-        for i in range(start_ip, end_ip + 1):
-            if not self.is_scanning:
-                break
-            t = threading.Thread(target=check_ip, args=(i,))
-            threads.append(t)
-            t.start()
-            if len(threads) >= 50:
-                for t in threads: t.join()
-                threads = []
-
-        for t in threads: t.join()
+        for thread in threads:
+            thread.join()
         return results
 
     def _ping_single_ip(self, ip, timeout=2):
@@ -393,9 +191,9 @@ class NetworkScanner:
                 param = f"-n 2 -w {timeout * 1000}"
             else:
                 param = f"-c 2 -W {timeout}"
-            command = f"ping {param} {ip}"
+            command = ["ping", *param.split(), str(ipaddress.IPv4Address(ip))]
             result = subprocess.run(command, capture_output=True, text=True,
-                                     shell=True, timeout=timeout + 1)
+                                     timeout=timeout + 1)
             return result.returncode == 0
         except Exception:
             return False
@@ -406,6 +204,8 @@ class NetworkScanner:
             'mac_address': 'Unknown', 'vendor': 'Unknown',
             'os_info': 'Unknown', 'response_time': 0, 'ports': []
         }
+        if not self.is_scanning:
+            return info
         try:
             info['hostname'] = socket.gethostbyaddr(ip)[0]
         except Exception:
@@ -424,7 +224,6 @@ class NetworkScanner:
                 result = subprocess.run(["ping", "-c", "1", "-W", "1", ip],
                                          capture_output=True, text=True, timeout=2)
             if result.returncode == 0:
-                import re
                 m = re.search(r'ttl=(\d+)', result.stdout, re.IGNORECASE)
                 if m:
                     ttl = int(m.group(1))
@@ -437,7 +236,8 @@ class NetworkScanner:
         start = time.time()
         if self._ping_host(ip, 1):
             info['response_time'] = round((time.time() - start) * 1000, 2)
-        info['ports'] = self._port_scan(ip, "21,22,23,80,443,3389,8080")
+        if self.is_scanning:
+            info['ports'] = self._port_scan(ip, "21,22,23,80,443,3389,8080")
         return info
 
     def _get_mac_from_arp(self, ip):
@@ -559,6 +359,7 @@ class NetworkScanner:
     def start_scan(self, scan_type, target):
         self.is_scanning = True
         self.scan_progress = 0
+        self.cancelled = False
         devices = []
         try:
             if scan_type == 'ping':
@@ -569,17 +370,29 @@ class NetworkScanner:
         except Exception as e:
             print(f"Scan error: {e}")
         finally:
+            self.cancelled = self.cancelled or not self.is_scanning
             self.is_scanning = False
         return devices
 
 
-network_scanner = NetworkScanner()
+active_scans = {}
+active_lock = threading.Lock()
 
 
 def run_network_scan_background(app, scan_id, scan_type, target_range):
     with app.app_context():
         try:
-            devices = network_scanner.start_scan(scan_type, target_range)
+            scan = db.session.get(NetworkScan, scan_id)
+            if not scan or not allowed_target(target_range, scan.organization_id) or scan_type != 'ping':
+                raise ValueError('Цель не разрешена')
+            scanner = NetworkScanner()
+            with active_lock:
+                active_scans[scan_id] = scanner
+            scan.status = 'running'
+            db.session.commit()
+            devices = scanner.start_scan(scan_type, target_range)
+            if scan_id not in active_scans:
+                return
             for device in devices:
                 db.session.add(NetworkDevice(
                     scan_id=scan_id,
@@ -592,81 +405,156 @@ def run_network_scan_background(app, scan_id, scan_type, target_range):
                     response_time=device.get('response_time', 0),
                     last_seen=datetime.utcnow(),
                 ))
-            scan = NetworkScan.query.get(scan_id)
+            scan = db.session.get(NetworkScan, scan_id)
+            if scan and scanner.cancelled:
+                scan.status = 'cancelled'
+                scan.completed_at = datetime.utcnow()
+                db.session.commit()
+                return
+            scan = db.session.get(NetworkScan, scan_id)
             scan.status = 'completed'
             scan.devices_found = len(devices)
             scan.completed_at = datetime.utcnow()
             db.session.commit()
         except Exception as e:
-            scan = NetworkScan.query.get(scan_id)
+            db.session.rollback()
+            scan = db.session.get(NetworkScan, scan_id)
+            if not scan:
+                return
             scan.status = 'failed'
             scan.notes = str(e)
             db.session.commit()
+        finally:
+            with active_lock:
+                active_scans.pop(scan_id, None)
+            db.session.remove()
 
 
 # ========== МАРШРУТЫ: СКАНИРОВАНИЕ ==========
 
 @bluprint_network_scan_routes.route('/network_scan')
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read,
+                       Permissions.security_scan_manage, Permissions.security_scan_read])
 def network_scan():
-    scans = NetworkScan.query.order_by(desc(NetworkScan.created_at)).limit(10).all()
-    organizations = Organization.query.order_by(Organization.name).all()
-    return render_template('network_scan/network_scan.html',
-                            scans=scans, organizations=organizations)
+    scans = scoped(NetworkScan).order_by(desc(NetworkScan.created_at)).limit(50).all()
+    orgs = organizations()
+    organization_id = request.args.get('organization_id', type=int)
+    if organization_id not in {org.id for org in orgs}:
+        preferred_id = get_current_user().organization_id if get_current_user() else None
+        organization_id = preferred_id if preferred_id in {org.id for org in orgs} else (orgs[0].id if orgs else None)
+    networks = (WhitelistNetwork.query.filter_by(organization_id=organization_id)
+                .order_by(WhitelistNetwork.network).all()) if organization_id else []
+    scan_summary = {
+        'devices': sum(scan.devices_found or 0 for scan in scans),
+        'running': sum(scan.status == 'running' for scan in scans),
+        'failed': sum(scan.status == 'failed' for scan in scans),
+    }
+    security_tasks = scoped(ScanTask).filter_by(organization_id=organization_id).order_by(desc(ScanTask.started_at)).limit(30).all() if organization_id else []
+    permissions = get_current_user_permissions()
+    return render_template('network_scan/network_scan.html', scans=scans,
+                           organizations=orgs, selected_organization_id=organization_id,
+                           networks=networks, scan_summary=scan_summary,
+                           security_tasks=security_tasks,
+                           can_manage=(Permissions.network_scan_manage in permissions
+                                       or Permissions.security_scan_manage in permissions),
+                           can_manage_network=Permissions.network_scan_manage in permissions,
+                           can_manage_ports=Permissions.security_scan_manage in permissions)
 
 
 @bluprint_network_scan_routes.route('/network_scan/start', methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.security_scan_manage])
 def start_network_scan():
     scan_type = request.form.get('scan_type')
     target_range = request.form.get('target_range')
     scan_name = request.form.get('scan_name',
                                   f'Scan {datetime.now().strftime("%Y-%m-%d %H:%M")}')
-    org_id = request.form.get('organization_id')
-    organization_id = int(org_id) if org_id and org_id.isdigit() else None
-
-    if scan_type == 'ping':
-        if not target_range:
-            flash('Укажите сетевой диапазон', 'error')
-            return redirect(url_for('network_scan.network_scan'))
-        if not validate_network_range(target_range):
-            flash('Неверный формат. Пример: 192.168.1.0/24, 192.168.1.1-100', 'error')
-            return redirect(url_for('network_scan.network_scan'))
-    elif scan_type == 'arp' and not target_range:
-        target_range = 'auto'
+    scan_mode = request.form.get('scan_mode', 'devices')
+    profile = request.form.get('profile', 'quick')
+    organization_id = selected_org()
+    if scan_mode not in ('devices', 'ports', 'both') or profile not in ('quick', 'default'):
+        abort(400, 'Неизвестный режим сканирования')
+    permissions = get_current_user_permissions()
+    if scan_mode in ('devices', 'both') and Permissions.network_scan_manage not in permissions:
+        if scan_mode == 'both' or Permissions.security_scan_manage not in permissions:
+            abort(403)
+        scan_mode = 'ports'
+    if scan_mode in ('ports', 'both') and Permissions.security_scan_manage not in permissions:
+        abort(403)
+    if not target_range:
+        flash('Укажите сеть для сканирования', 'error')
+        return redirect(url_for('network_scan.network_scan', organization_id=organization_id))
+    if scan_type not in (None, '', 'ping'):
+        abort(400, 'Неизвестный тип сканирования')
+    target_range, network_added = resolve_target(
+        target_range, organization_id, get_current_user().username,
+        allow_register=request.form.get('add_network') == 'yes',
+        description=request.form.get('network_description', ''),
+    )
+    if not target_range:
+        flash('Выберите зарегистрированную сеть либо подтвердите добавление внутренней IPv4-сети до 256 адресов.', 'error')
+        return redirect(url_for('network_scan.network_scan', organization_id=organization_id))
 
     try:
-        scan = NetworkScan(
-            name=scan_name, scan_type=scan_type,
-            target_range=target_range, status='running',
-            organization_id=organization_id,
-        )
-        db.session.add(scan)
+        if network_added:
+            db.session.flush()
+        if not scan_name or len(scan_name) > 200:
+            abort(400, 'Название сканирования должно быть от 1 до 200 символов')
+        network_record = WhitelistNetwork.query.filter_by(
+            organization_id=organization_id, network=target_range
+        ).first()
+        network_description = request.form.get('network_description', '').strip()[:200]
+        if network_added and network_record and network_description:
+            network_record.description = network_description
+        scan = None
+        task = None
+        if scan_mode in ('devices', 'both'):
+            scan = NetworkScan(name=scan_name, scan_type='ping', target_range=target_range,
+                               status='pending', organization_id=organization_id)
+            db.session.add(scan)
+        if scan_mode in ('ports', 'both'):
+            task = ScanTask(name=scan_name, scan_type='port', target=target_range,
+                            profile=profile, status='pending', user_id=get_current_user().id,
+                            organization_id=organization_id)
+            db.session.add(task)
         db.session.commit()
 
         app = current_app._get_current_object()
-        t = threading.Thread(target=run_network_scan_background,
-                              args=(app, scan.id, scan_type, target_range))
-        t.daemon = True
-        t.start()
-        flash('Сканирование сети запущено!', 'success')
+        if scan:
+            threading.Thread(target=run_network_scan_background,
+                             args=(app, scan.id, 'ping', target_range), daemon=True).start()
+        if task:
+            from templates.security_scan.security_scan import run_scan_task
+            threading.Thread(target=run_scan_task, args=(app, task.id), daemon=True).start()
+        mode_label = {'devices': 'обнаружение устройств', 'ports': 'проверка портов',
+                      'both': 'обнаружение устройств и проверка портов'}[scan_mode]
+        flash(('Сеть добавлена. ' if network_added else '') + f'Запущено: {mode_label}.', 'success')
     except Exception as e:
-        flash(f'Ошибка: {e}', 'error')
+        db.session.rollback()
+        current_app.logger.exception('Network scan creation failed')
+        flash('Не удалось создать сканирование. Проверьте журнал приложения.', 'error')
 
-    return redirect(url_for('network_scan.network_scan'))
+    return redirect(url_for('network_scan.network_scan', organization_id=organization_id))
 
 
 @bluprint_network_scan_routes.route('/network_scan/delete_old', methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def delete_old_scans():
     days = request.form.get('days', 30, type=int)
+    if not 1 <= days <= 36500:
+        abort(400, 'Некорректный срок хранения')
     cutoff = datetime.utcnow() - timedelta(days=days)
-    old_scans = NetworkScan.query.filter(NetworkScan.created_at < cutoff).all()
+    old_scans = scoped(NetworkScan).filter(
+        NetworkScan.status.notin_(('running', 'pending')),
+        NetworkScan.created_at < cutoff,
+    ).all()
     if not old_scans:
         flash(f'Нет сканирований старше {days} дней', 'info')
         return redirect(url_for('network_scan.network_scan'))
     for scan in old_scans:
-        NetworkDevice.query.filter_by(scan_id=scan.id).delete()
+        device_ids = [device.id for device in NetworkDevice.query.filter_by(scan_id=scan.id).all()]
+        if device_ids:
+            NetworkGraphDevice.query.filter(NetworkGraphDevice.device_id.in_(device_ids)).delete(synchronize_session=False)
+        NetworkDevice.query.filter_by(scan_id=scan.id).delete(synchronize_session=False)
         db.session.delete(scan)
     db.session.commit()
     flash(f'Удалено {len(old_scans)} сканирований', 'success')
@@ -674,14 +562,14 @@ def delete_old_scans():
 
 
 @bluprint_network_scan_routes.route('/network_scan/<int:scan_id>')
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
 def network_scan_results(scan_id):
-    scan = NetworkScan.query.get_or_404(scan_id)
+    scan = scoped(NetworkScan).filter_by(id=scan_id).first_or_404()
     devices = NetworkDevice.query.filter_by(scan_id=scan_id)\
         .order_by(NetworkDevice.ip_address).all()
     processed = []
     for d in devices:
-        row = d.__dict__
+        row = {c.name: getattr(d, c.name) for c in NetworkDevice.__table__.columns}
         if row.get('ports'):
             try: row['ports'] = json.loads(row['ports'])
             except Exception: row['ports'] = []
@@ -691,53 +579,99 @@ def network_scan_results(scan_id):
 
 
 @bluprint_network_scan_routes.route('/network_scan/progress')
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
 def network_scan_progress():
-    return jsonify({'is_scanning': network_scanner.is_scanning,
-                     'progress': network_scanner.scan_progress})
+    network_ids = [s.id for s in scoped(NetworkScan).filter(NetworkScan.status.in_(('running', 'pending')))]
+    port_ids = [t.id for t in scoped(ScanTask).filter(ScanTask.status.in_(('running', 'pending')))]
+    if not network_ids and not port_ids:
+        return jsonify(is_scanning=False, scan_id=None, progress=0)
+    with active_lock:
+        running = next(((i, active_scans[i]) for i in network_ids if i in active_scans), None)
+        from templates.security_scan.security_scan import active_port_scans
+        running_port = next((i for i in port_ids if i in active_port_scans), None)
+        pending = next((i for i in network_ids if i not in active_scans), None)
+        pending_port = next((i for i in port_ids if i not in active_port_scans), None)
+        scan_id = running[0] if running else (running_port or pending or pending_port)
+        return jsonify(is_scanning=bool(scan_id), scan_id=scan_id,
+                       progress=running[1].scan_progress if running else (100 if running_port else 0))
 
 
 @bluprint_network_scan_routes.route('/network_scan/stop', methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.security_scan_manage])
 def stop_network_scan():
-    network_scanner.is_scanning = False
-    flash('Сканирование остановлено', 'info')
+    scan_id = request.form.get('scan_id', type=int)
+    scan = scoped(NetworkScan).filter_by(id=scan_id).first()
+    task = scoped(ScanTask).filter_by(id=scan_id).first()
+    if not scan and not task:
+        abort(404)
+    with active_lock:
+        if scan:
+            if Permissions.network_scan_manage not in get_current_user_permissions():
+                abort(403)
+            if scan.id in active_scans:
+                scanner = active_scans[scan.id]
+                scanner.cancelled = True
+                scanner.is_scanning = False
+            elif scan.status == 'pending':
+                scan.status = 'cancelled'
+                scan.completed_at = datetime.utcnow()
+                db.session.commit()
+                flash('Ожидающее обнаружение устройств отменено', 'info')
+                return redirect(url_for('network_scan.network_scan'))
+            else:
+                abort(409, 'Сканирование уже не выполняется')
+        else:
+            if Permissions.security_scan_manage not in get_current_user_permissions():
+                abort(403)
+            if task.status not in ('running', 'pending'):
+                abort(409, 'Проверка портов уже завершена')
+            from templates.security_scan.security_scan import cancel_scan_task
+            running = cancel_scan_task(task.id)
+            if not running:
+                task.status = 'cancelled'
+                task.completed_at = datetime.utcnow()
+                db.session.commit()
+            flash('Проверка портов остановлена', 'info')
+            return redirect(url_for('network_scan.network_scan'))
+    flash('Сканирование остановлено; завершение текущих проверок может занять несколько секунд', 'info')
     return redirect(url_for('network_scan.network_scan'))
 
 
 @bluprint_network_scan_routes.route('/network_devices')
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
 def network_devices():
-    rows = db.session.query(NetworkDevice, NetworkScan.name.label('scan_name'))\
-        .join(NetworkScan, NetworkDevice.scan_id == NetworkScan.id)\
-        .order_by(desc(NetworkDevice.last_seen)).all()
+    rows = db.session.query(NetworkDevice, NetworkScan.name.label('scan_name'), Organization.name)\
+        .join(NetworkScan, NetworkDevice.scan_id == NetworkScan.id).filter(NetworkScan.organization_id.in_([o.id for o in organizations()]))\
+        .join(Organization, NetworkScan.organization_id == Organization.id).order_by(desc(NetworkDevice.last_seen)).all()
     processed, vendors = [], set()
-    for dev, scan_name in rows:
-        row = dev.__dict__
+    for dev, scan_name, org_name in rows:
+        row = {c.name: getattr(dev, c.name) for c in NetworkDevice.__table__.columns}
         if row.get('ports'):
             try: row['ports'] = json.loads(row['ports'])
             except Exception: row['ports'] = []
+        row['organization_name'] = org_name
         row['scan_name'] = scan_name
         processed.append(row)
         if dev.vendor != 'Unknown':
             vendors.add(dev.vendor)
-    last = NetworkScan.query.order_by(desc(NetworkScan.created_at)).first()
+    last = scoped(NetworkScan).order_by(desc(NetworkScan.created_at)).first()
     return render_template('network_scan/devices_list.html',
                             devices=processed,
                             vendors_count=len(vendors),
-                            scans_count=NetworkScan.query.count(),
+                            scans_count=scoped(NetworkScan).count(),
                             last_scan_date=(last.created_at.strftime('%Y-%m-%d')
                                              if last else 'Нет данных'))
 
 
-@bluprint_network_scan_routes.route('/network_scan/delete/<int:scan_id>')
-@permissions_required(Permissions.guest_wifi_manage)
+@bluprint_network_scan_routes.route('/network_scan/delete/<int:scan_id>', methods=['POST'])
+@permissions_required(Permissions.network_scan_manage)
 def delete_network_scan(scan_id):
-    scan = NetworkScan.query.get_or_404(scan_id)
-    for device in NetworkDevice.query.filter_by(scan_id=scan_id).all():
-        for entry in NetworkGraphDevice.query.filter_by(device_id=device.id).all():
-            _delete_device_credentials(entry, delete_from_pm=False)
-            db.session.delete(entry)
+    scan = scoped(NetworkScan).filter_by(id=scan_id).first_or_404()
+    if scan.status == 'running':
+        abort(409, 'Дождитесь завершения сканирования')
+    device_ids = [device.id for device in NetworkDevice.query.filter_by(scan_id=scan_id).all()]
+    if device_ids:
+        NetworkGraphDevice.query.filter(NetworkGraphDevice.device_id.in_(device_ids)).delete(synchronize_session=False)
     NetworkDevice.query.filter_by(scan_id=scan_id).delete()
     db.session.delete(scan)
     db.session.commit()
@@ -746,13 +680,19 @@ def delete_network_scan(scan_id):
 
 
 @bluprint_network_scan_routes.route('/network_scan/ping/<ip>')
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def ping_device(ip):
+    try:
+        ip = str(ipaddress.IPv4Address(ip))
+    except ipaddress.AddressValueError:
+        abort(404)
+    if not any(allowed_target(ip, o.id) == ip for o in organizations()):
+        abort(404)
     try:
         param = "-n 1 -w 2000" if platform.system().lower() == "windows" else "-c 1 -W 2"
         start = time.time()
-        r = subprocess.run(f"ping {param} {ip}", capture_output=True,
-                            text=True, shell=True, timeout=5)
+        r = subprocess.run(["ping", *param.split(), ip], capture_output=True,
+                            text=True, timeout=5)
         elapsed = round((time.time() - start) * 1000, 2)
         return jsonify({'success': r.returncode == 0, 'ip': ip,
                          'response_time': elapsed if r.returncode == 0 else 0,
@@ -765,24 +705,22 @@ def ping_device(ip):
 
 
 @bluprint_network_scan_routes.route('/network_scan/device_info/<int:device_id>')
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
 def device_info(device_id):
-    d = NetworkDevice.query.get_or_404(device_id)
-    row = d.__dict__
+    d = devices_query().filter(NetworkDevice.id == device_id).first_or_404()
+    row = {c.name: getattr(d, c.name) for c in NetworkDevice.__table__.columns}
     if row.get('ports'):
         try: row['ports'] = json.loads(row['ports'])
         except Exception: row['ports'] = []
+    row.update(scan_name=d.scan.name, organization_name=d.scan.organization.name)
     return jsonify({'success': True, 'device': row})
 
 
 @bluprint_network_scan_routes.route('/network_scan/delete_device/<int:device_id>',
                                      methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def delete_device(device_id):
-    for entry in NetworkGraphDevice.query.filter_by(device_id=device_id).all():
-        _delete_device_credentials(entry, delete_from_pm=False)
-        db.session.delete(entry)
-    d = NetworkDevice.query.get_or_404(device_id)
+    d = devices_query().filter(NetworkDevice.id == device_id).first_or_404()
     db.session.delete(d)
     db.session.commit()
     return jsonify({'success': True})
@@ -791,36 +729,36 @@ def delete_device(device_id):
 # ========== МАРШРУТЫ: ГРАФЫ ==========
 
 @bluprint_network_scan_routes.route('/network_graph')
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
 def graph_list():
-    graphs = NetworkGraph.query.all()
-    organizations = Organization.query.all()
+    graphs = scoped(NetworkGraph).all()
+    orgs = organizations()
     stats = {}
     for g in graphs:
-        entries = g.devices.all()
+        entries = graph_entries(g).all()
+        choices = vault_choices(g.organization_id)
         stats[g.id] = {
             'total': len(entries),
-            'with_credentials': sum(1 for e in entries if _has_credentials(e)),
+            'with_credentials': sum(1 for e in entries if e.password_entry_id in choices),
             'hierarchy': sum(1 for e in entries if e.parent_device_id),
         }
     return render_template('network_scan/graph_list.html',
-                            graphs=graphs, organizations=organizations,
+                            graphs=graphs, organizations=orgs,
                             graph_stats=stats)
 
 
 @bluprint_network_scan_routes.route('/network_graph/create',
                                      methods=['GET', 'POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def create_graph():
     if request.method == 'POST':
         name = request.form.get('name')
         if not name:
             flash('Название обязательно', 'error')
             return redirect(url_for('network_scan.create_graph'))
-        org_id = request.form.get('organization_id')
         graph = NetworkGraph(
             name=name,
-            organization_id=int(org_id) if org_id and org_id.isdigit() else None,
+            organization_id=selected_org(),
             description=request.form.get('description'),
         )
         db.session.add(graph)
@@ -828,16 +766,17 @@ def create_graph():
         flash('Граф создан', 'success')
         return redirect(url_for('network_scan.graph_list'))
     return render_template('network_scan/create_graph.html',
-                            organizations=Organization.query.all())
+                            organizations=organizations())
 
 
 @bluprint_network_scan_routes.route('/network_graph/<int:graph_id>')
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
 def view_graph(graph_id):
-    graph = NetworkGraph.query.get_or_404(graph_id)
-    entries = graph.devices.all()
+    graph = graph_by_id(graph_id)
+    entries = graph_entries(graph).all()
+    choices = vault_choices(graph.organization_id)
     devices = [e.device for e in entries]
-    scans = NetworkScan.query.order_by(desc(NetworkScan.created_at)).all()
+    scans = scoped(NetworkScan).filter_by(organization_id=graph.organization_id).order_by(desc(NetworkScan.created_at)).all()
 
     # словарь: entry.id -> device.id (для иерархии на фронте)
     entry_to_device = {e.id: e.device_id for e in entries}
@@ -856,33 +795,33 @@ def view_graph(graph_id):
             'response_time': device.response_time or 0,
             'ports': json.loads(device.ports) if device.ports else [],
             'comment': entry.comment or '',
-            'login': entry.login or '',
-            'has_password': _has_credentials(entry),
-            'password_entry_id': entry.password_entry_id,
+            'login': '',
+            'has_password': entry.password_entry_id in choices,
+            'password_entry_id': entry.password_entry_id if entry.password_entry_id in choices else None,
             'parent_device_id': parent_device_id,
             'device_role': entry.device_role or 'other',
         })
 
     return render_template('network_scan/view_graph.html',
-                            graph=graph, devices=devices,
+                            graph=graph, devices=devices, entries=entries, choices=choices,
                             devices_json=devices_json, scans=scans,
                             device_roles=DEVICE_ROLES)
 
 
 @bluprint_network_scan_routes.route('/network_graph/<int:graph_id>/add_scan',
                                      methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def add_scan_to_graph(graph_id):
     scan_id = request.form.get('scan_id')
     if not scan_id:
         flash('Не выбрано сканирование', 'error')
         return redirect(url_for('network_scan.view_graph', graph_id=graph_id))
-    scan = NetworkScan.query.get(scan_id)
+    scan = scoped(NetworkScan).filter_by(id=request.form.get("scan_id", type=int), organization_id=graph_by_id(graph_id).organization_id).first()
     if not scan:
         flash('Сканирование не найдено', 'error')
         return redirect(url_for('network_scan.view_graph', graph_id=graph_id))
 
-    graph = NetworkGraph.query.get_or_404(graph_id)
+    graph = graph_by_id(graph_id)
     devices = NetworkDevice.query.filter_by(scan_id=scan_id).all()
     if not devices:
         flash('В сканировании нет устройств', 'info')
@@ -927,10 +866,9 @@ def add_scan_to_graph(graph_id):
 @bluprint_network_scan_routes.route(
     '/network_graph/<int:graph_id>/remove_device/<int:device_id>',
     methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def remove_device_from_graph(graph_id, device_id):
-    entry = NetworkGraphDevice.query.filter_by(
-        graph_id=graph_id, device_id=device_id).first()
+    entry = graph_entries(graph_by_id(graph_id)).filter(NetworkGraphDevice.device_id == device_id).first()
     if not entry:
         flash('Устройство не найдено в графе', 'error')
         return redirect(url_for('network_scan.view_graph', graph_id=graph_id))
@@ -940,7 +878,6 @@ def remove_device_from_graph(graph_id, device_id):
             graph_id=graph_id, parent_device_id=entry.id).all():
         child.parent_device_id = entry.parent_device_id
 
-    _delete_device_credentials(entry, delete_from_pm=False)
     db.session.delete(entry)
     db.session.commit()
     flash('Устройство удалено из графа (пароль в менеджере сохранён)', 'success')
@@ -949,11 +886,9 @@ def remove_device_from_graph(graph_id, device_id):
 
 @bluprint_network_scan_routes.route('/network_graph/<int:graph_id>/delete',
                                      methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def delete_graph(graph_id):
-    graph = NetworkGraph.query.get_or_404(graph_id)
-    for entry in graph.devices.all():
-        _delete_device_credentials(entry, delete_from_pm=False)
+    graph = graph_by_id(graph_id)
     db.session.delete(graph)
     db.session.commit()
     flash('Граф удалён (пароли в менеджере сохранены)', 'success')
@@ -961,10 +896,11 @@ def delete_graph(graph_id):
 
 
 @bluprint_network_scan_routes.route('/network_graph/<int:graph_id>/data')
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
 def graph_data(graph_id):
-    graph = NetworkGraph.query.get_or_404(graph_id)
-    entries = graph.devices.all()
+    graph = graph_by_id(graph_id)
+    choices = vault_choices(graph.organization_id)
+    entries = graph_entries(graph).all()
     entry_to_device = {e.id: e.device_id for e in entries}
 
     nodes, edges = [], []
@@ -992,10 +928,6 @@ def graph_data(graph_id):
             f"Vendor: {device.vendor or 'Unknown'}",
             f"OS: {device.os_info or 'Unknown'}",
         ]
-        if entry.login:
-            title_parts.append(f"Login: {entry.login}")
-        if _has_credentials(entry):
-            title_parts.append("🔑 Пароль сохранён в менеджере")
 
         parent_device_id = (entry_to_device.get(entry.parent_device_id)
                             if entry.parent_device_id else None)
@@ -1009,9 +941,9 @@ def graph_data(graph_id):
             'size': 22 if role == 'router' else 14,
             'role': role,
             'parent_device_id': parent_device_id,
-            'login': entry.login or '',
-            'has_password': _has_credentials(entry),
-            'password_entry_id': entry.password_entry_id,
+            'login': '',
+            'has_password': entry.password_entry_id in choices,
+            'password_entry_id': entry.password_entry_id if entry.password_entry_id in choices else None,
             'comment': entry.comment or '',
         })
 
@@ -1032,10 +964,9 @@ def graph_data(graph_id):
 @bluprint_network_scan_routes.route(
     '/network_graph/<int:graph_id>/device/<int:device_id>/comment',
     methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def update_device_comment(graph_id, device_id):
-    entry = NetworkGraphDevice.query.filter_by(
-        graph_id=graph_id, device_id=device_id).first()
+    entry = graph_entries(graph_by_id(graph_id)).filter(NetworkGraphDevice.device_id == device_id).first()
     if not entry:
         return jsonify({'error': 'Устройство не найдено'}), 404
     entry.comment = (request.get_json() or {}).get('comment', '')
@@ -1046,58 +977,31 @@ def update_device_comment(graph_id, device_id):
 @bluprint_network_scan_routes.route(
     '/network_graph/<int:graph_id>/device/<int:device_id>/credentials',
     methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def update_device_credentials(graph_id, device_id):
-    entry = NetworkGraphDevice.query.filter_by(
-        graph_id=graph_id, device_id=device_id).first()
-    if not entry:
-        return jsonify({'error': 'Устройство не найдено'}), 404
-    graph = NetworkGraph.query.get_or_404(graph_id)
-
-    data = request.get_json() or {}
-    login = (data.get('login') or '').strip()
-    password = data.get('password') or ''
-
-    try:
-        _save_device_credentials(entry, graph, login, password,
-                                  user_id=_current_user_id())
-        db.session.commit()
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({'error': f'Ошибка сохранения: {e}'}), 500
-
-    return jsonify({
-        'success': True,
-        'login': entry.login or '',
-        'has_password': _has_credentials(entry),
-        'password_entry_id': entry.password_entry_id,
-    })
-
-
-@bluprint_network_scan_routes.route(
-    '/network_graph/<int:graph_id>/device/<int:device_id>/password',
-    methods=['GET'])
-@permissions_required(Permissions.guest_wifi_manage)
-def get_device_password(graph_id, device_id):
-    entry = NetworkGraphDevice.query.filter_by(
-        graph_id=graph_id, device_id=device_id).first()
-    if not entry:
-        return jsonify({'error': 'Устройство не найдено'}), 404
-    if not _has_credentials(entry):
-        return jsonify({'error': 'Пароль не задан'}), 404
-    pw = _load_device_password(entry)
-    if pw is None:
-        return jsonify({'error': 'Не удалось расшифровать пароль'}), 500
-    return jsonify({'success': True, 'login': entry.login or '', 'password': pw})
+    graph = graph_by_id(graph_id)
+    entry = graph_entries(graph).filter(NetworkGraphDevice.device_id == device_id).first_or_404()
+    if Permissions.password_manager_read not in get_current_user_permissions():
+        abort(403)
+    data = request.get_json()
+    if not isinstance(data, dict) or set(data) != {'password_entry_id'}:
+        abort(400)
+    value = data['password_entry_id']
+    if value is not None and (type(value) is not int or value not in vault_choices(graph.organization_id)):
+        abort(404)
+    entry.password_entry_id = value
+    entry.password_encrypted = None
+    entry.login = ''
+    db.session.commit()
+    return jsonify(success=True)
 
 
 @bluprint_network_scan_routes.route(
     '/network_graph/<int:graph_id>/device/<int:device_id>/hierarchy',
     methods=['POST'])
-@permissions_required(Permissions.guest_wifi_manage)
+@permissions_required(Permissions.network_scan_manage)
 def update_device_hierarchy(graph_id, device_id):
-    entry = NetworkGraphDevice.query.filter_by(
-        graph_id=graph_id, device_id=device_id).first()
+    entry = graph_entries(graph_by_id(graph_id)).filter(NetworkGraphDevice.device_id == device_id).first()
     if not entry:
         return jsonify({'error': 'Устройство не найдено'}), 404
 

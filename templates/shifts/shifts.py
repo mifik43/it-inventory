@@ -1,13 +1,133 @@
 from datetime import datetime, date, time, timedelta
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session
+from flask import Blueprint, render_template, request, redirect, url_for, flash, session, send_file, abort
 from sqlalchemy import or_
 
 from templates.base.database_helper import db
-from templates.base.requirements import permissions_required
+from templates.base.requirements import permissions_required, get_current_user
+from templates.organizations.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS
 from templates.roles.permissions import Permissions
-from models import Shift, User, WorkPattern, EmployeeStatus
+from models import Shift, User, WorkPattern, EmployeeStatus, TimeTrackingEmployee, Organization
+from io import BytesIO
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
 
 bluprint_shifts_routes = Blueprint("shifts", __name__)
+
+
+def visible_shift_organizations():
+    user = get_current_user()
+    visible = get_user_visible_organizations(user) if user else []
+    all_access = any(isinstance(org, dict) and org.get('id') == ALL_ORGANIZATIONS for org in visible)
+    organizations = [org for org in visible if isinstance(org, Organization)]
+    # Должно совпадать с приоритетом организации в контексте базового шаблона.
+    active = request.cookies.get('current_org_id') or session.get('current_org_id')
+    requested = request.args.get('organization_id', type=int)
+    if active not in (None, '', ALL_ORGANIZATIONS):
+        try:
+            active_id = int(active)
+        except (TypeError, ValueError):
+            abort(403)
+        if active_id not in {o.id for o in organizations}:
+            abort(403)
+        if requested and requested != active_id:
+            abort(403)
+        return [o for o in organizations if o.id == active_id], active_id
+    if active == ALL_ORGANIZATIONS and not all_access:
+        abort(403)
+    if requested:
+        selected = next((o for o in organizations if o.id == requested), None)
+        if not selected:
+            abort(404)
+        return [selected], requested
+    return organizations, None
+
+
+def shifts_in_scope(organizations):
+    org_ids = [org.id for org in organizations]
+    if not org_ids:
+        return Shift.query.filter(Shift.id == -1)
+    # В существующих исторических записях organization_id не заполнен,
+    # поэтому не исключаем их из графика для пользователя с доступом к сменам.
+    return Shift.query.filter(or_(
+        Shift.organization_id.in_(org_ids),
+        Shift.organization_id.is_(None),
+    ))
+
+
+def calendar_shifts_in_scope(organizations):
+    org_ids = [org.id for org in organizations]
+    if not org_ids:
+        return Shift.query.filter(Shift.id == -1)
+    # Старые смены хранят только employee_name: user_id и organization_id пусты.
+    # Включаем такие записи, иначе исторические графики остаются пустыми.
+    legacy_user_ids = db.session.query(User.id).filter(User.organization_id.in_(org_ids))
+    legacy_profile_user_ids = db.session.query(TimeTrackingEmployee.user_id).filter(
+        TimeTrackingEmployee.organization_id.in_(org_ids),
+        TimeTrackingEmployee.user_id.isnot(None),
+    )
+    legacy_employee_names = db.session.query(TimeTrackingEmployee.full_name).filter(
+        TimeTrackingEmployee.organization_id.in_(org_ids),
+        TimeTrackingEmployee.full_name.isnot(None),
+    )
+    legacy_user_names = db.session.query(User.full_name).filter(
+        User.organization_id.in_(org_ids), User.full_name.isnot(None),
+    )
+    legacy_usernames = db.session.query(User.username).filter(
+        User.organization_id.in_(org_ids), User.username.isnot(None),
+    )
+    return Shift.query.filter(or_(
+        Shift.organization_id.in_(org_ids),
+        (Shift.organization_id.is_(None) & Shift.employee_name.isnot(None)),
+        (Shift.organization_id.is_(None) & Shift.user_id.in_(legacy_user_ids)),
+        (Shift.organization_id.is_(None) & Shift.user_id.in_(legacy_profile_user_ids)),
+        (Shift.organization_id.is_(None) & Shift.employee_name.in_(legacy_employee_names)),
+        (Shift.organization_id.is_(None) & Shift.employee_name.in_(legacy_user_names)),
+        (Shift.organization_id.is_(None) & Shift.employee_name.in_(legacy_usernames)),
+    ))
+
+
+def all_organizations_mode():
+    return (
+        (request.cookies.get('current_org_id') or session.get('current_org_id')) == ALL_ORGANIZATIONS
+        and any(isinstance(item, dict) and item.get('id') == ALL_ORGANIZATIONS
+                for item in get_user_visible_organizations(get_current_user()))
+    )
+
+
+def shift_scope_for_current_user():
+    organizations, selected_org_id = visible_shift_organizations()
+    active_org_id = request.cookies.get('current_org_id') or session.get('current_org_id')
+    all_mode = active_org_id == ALL_ORGANIZATIONS and selected_org_id is None
+    if all_mode:
+        organizations = Organization.query.order_by(Organization.name).all()
+    elif selected_org_id is None and not all_mode and active_org_id in (None, ''):
+        organizations = []
+    return organizations, selected_org_id
+
+
+def scoped_shift_query_for_id(shift_id):
+    organizations, _ = shift_scope_for_current_user()
+    return shifts_in_scope(organizations).filter_by(id=shift_id).first_or_404()
+
+
+def scoped_employee_choices(organizations):
+    org_ids = [org.id for org in organizations]
+    if not org_ids:
+        return [], [], []
+    profile_user_ids = db.session.query(TimeTrackingEmployee.user_id).filter(
+        TimeTrackingEmployee.organization_id.in_(org_ids), TimeTrackingEmployee.user_id.isnot(None)
+    )
+    users = User.query.filter(
+        User.is_active.is_(True),
+        or_(User.organization_id.in_(org_ids), User.id.in_(profile_user_ids)),
+    ).order_by(User.username).all()
+    shifts = db.session.query(Shift.employee_name).filter(
+        Shift.organization_id.in_(org_ids), Shift.employee_name.isnot(None)
+    ).distinct().all()
+    patterns = db.session.query(WorkPattern.employee_name).filter(
+        WorkPattern.organization_id.in_(org_ids), WorkPattern.employee_name.isnot(None)
+    ).distinct().all()
+    return users, shifts, patterns
 
 # ============================================================
 # СТАТУСЫ СОТРУДНИКОВ
@@ -67,12 +187,24 @@ def calc_hours(start_time, end_time):
 def get_shift_employee_name(shift):
     """Возвращает отображаемое имя сотрудника для смены."""
     if shift.user_id and shift.user:
-        return shift.user.username
+        employee = TimeTrackingEmployee.query.filter_by(
+            user_id=shift.user_id, organization_id=shift.organization_id
+        ).first()
+        return employee.full_name if employee else (shift.user.full_name or shift.user.username)
     if shift.employee_name:
         return shift.employee_name
     return 'Без имени'
 
-def get_all_employees():
+
+def get_status_employee_name(status):
+    if status.user:
+        employee = TimeTrackingEmployee.query.filter_by(
+            user_id=status.user_id, organization_id=status.organization_id
+        ).first()
+        return employee.full_name if employee else (status.user.full_name or status.user.username)
+    return status.employee_name or '—'
+
+def get_all_employees(organizations=None):
     """
     Возвращает список сотрудников для выпадающих списков:
     зарегистрированные + свободные имена из смен/шаблонов.
@@ -80,25 +212,25 @@ def get_all_employees():
     result = []
     seen = set()
 
+    if organizations is None:
+        organizations, _ = shift_scope_for_current_user()
+    users, shift_names, pattern_names = scoped_employee_choices(organizations)
+
     # Зарегистрированные
-    for u in User.query.filter_by(is_active=True).order_by(User.username).all():
+    for u in users:
         result.append({'id': f'user:{u.id}', 'user_id': u.id,
                        'name': u.username, 'label': u.username})
         seen.add(u.username.lower())
 
     # Свободные имена из смен
-    for row in db.session.query(Shift.employee_name).filter(
-        Shift.employee_name.isnot(None)
-    ).distinct().all():
+    for row in shift_names:
         if row.employee_name and row.employee_name.lower() not in seen:
             result.append({'id': f'ext:{row.employee_name}', 'user_id': None,
                            'name': row.employee_name, 'label': row.employee_name})
             seen.add(row.employee_name.lower())
 
     # Свободные имена из шаблонов
-    for row in db.session.query(WorkPattern.employee_name).filter(
-        WorkPattern.employee_name.isnot(None)
-    ).distinct().all():
+    for row in pattern_names:
         if row.employee_name and row.employee_name.lower() not in seen:
             result.append({'id': f'ext:{row.employee_name}', 'user_id': None,
                            'name': row.employee_name, 'label': row.employee_name})
@@ -128,15 +260,12 @@ def calendar():
         next_month_first = date(year, month + 1, 1)
     last_day = next_month_first - timedelta(days=1)
 
-    current_org_id = session.get('current_org_id')
-
-    # Смены за месяц
-    shifts_q = Shift.query.filter(
+    organizations, _ = shift_scope_for_current_user()
+    scoped_ids = [org.id for org in organizations]
+    shifts_q = calendar_shifts_in_scope(organizations).filter(
         Shift.shift_date >= first_day,
         Shift.shift_date <= last_day,
     )
-    if current_org_id:
-        shifts_q = shifts_q.filter_by(organization_id=current_org_id)
     shifts = shifts_q.all()
 
     # Статусы за месяц
@@ -144,9 +273,18 @@ def calendar():
         EmployeeStatus.date_from <= last_day,
         EmployeeStatus.date_to >= first_day,
     )
-    if current_org_id:
-        statuses_q = statuses_q.filter_by(organization_id=current_org_id)
+    statuses_q = statuses_q.filter(EmployeeStatus.organization_id.in_(scoped_ids)) if scoped_ids else statuses_q.filter(EmployeeStatus.id == -1)
     statuses = statuses_q.all()
+    user_choices, _, _ = scoped_employee_choices(organizations)
+    employees = [{'id': f'user:{u.id}', 'user_id': u.id, 'name': u.username, 'label': u.username}
+                 for u in user_choices]
+    known_names = {u.username.lower() for u in user_choices}
+    for row in db.session.query(Shift.employee_name).filter(
+            Shift.organization_id.in_(scoped_ids), Shift.employee_name.isnot(None)).distinct():
+        if row.employee_name and row.employee_name.lower() not in known_names:
+            employees.append({'id': f'ext:{row.employee_name}', 'user_id': None,
+                              'name': row.employee_name, 'label': row.employee_name})
+            known_names.add(row.employee_name.lower())
 
     # Карта дней
     days_data = {}
@@ -156,7 +294,7 @@ def calendar():
             continue
         d = s.shift_date.day
         days_data.setdefault(d, {'shifts': [], 'statuses': []})
-        name = s.user.username if s.user else (s.employee_name or '—')
+        name = get_shift_employee_name(s)
         days_data[d]['shifts'].append({
             'id': s.id,
             'name': name,
@@ -169,7 +307,7 @@ def calendar():
     for st in statuses:
         cur = max(st.date_from, first_day)
         end = min(st.date_to, last_day)
-        name = st.user.username if st.user else (st.employee_name or '—')
+        name = get_status_employee_name(st)
         cfg = STATUS_MAP.get(st.status, {'label': st.status, 'color': 'secondary', 'icon': 'bi-circle'})
         while cur <= end:
             d = cur.day
@@ -221,7 +359,7 @@ def calendar():
         prev_year=prev_year, prev_month=prev_month,
         next_year=next_year, next_month=next_month,
         statuses=STATUS_TYPES,
-        employees=get_all_employees(),
+        employees=employees,
         MONTH_NAMES=MONTH_NAMES,   # ← добавить
     )
 
@@ -233,6 +371,7 @@ def calendar():
 @bluprint_shifts_routes.route('/shifts/statuses/add', methods=['POST'])
 @permissions_required([Permissions.shifts_manage])
 def add_status():
+    organizations, selected_org_id = shift_scope_for_current_user()
     emp_raw = request.form.get('employee', '')
     status_key = request.form.get('status', '')
     date_from = parse_date_value(request.form.get('date_from'))
@@ -259,6 +398,11 @@ def add_status():
         except (ValueError, IndexError):
             flash('Неверный формат сотрудника', 'error')
             return redirect(request.referrer or url_for('shifts.calendar'))
+        scoped_ids = {org.id for org in organizations}
+        user = User.query.filter(User.id == user_id, User.is_active.is_(True),
+                                 User.organization_id.in_(scoped_ids)).first() if scoped_ids else None
+        if not user:
+            abort(404)
     elif emp_raw.startswith('ext:'):
         employee_name = emp_raw.split(':', 1)[1].strip()
         if not employee_name:
@@ -268,9 +412,10 @@ def add_status():
         flash('Неверный формат сотрудника', 'error')
         return redirect(request.referrer or url_for('shifts.calendar'))
 
-    current_org_id = session.get('current_org_id')
-    if current_org_id == 'all' or not current_org_id:
-        current_org_id = None
+    current_org_id = selected_org_id or (organizations[0].id if len(organizations) == 1 else None)
+    if not current_org_id:
+        flash('Выберите организацию перед добавлением статуса', 'error')
+        return redirect(request.referrer or url_for('shifts.calendar'))
 
     try:
         status_obj = EmployeeStatus(
@@ -299,7 +444,9 @@ def add_status():
 @bluprint_shifts_routes.route('/shifts/statuses/<int:status_id>/delete', methods=['POST'])
 @permissions_required([Permissions.shifts_manage])
 def delete_status(status_id):
-    status_obj = EmployeeStatus.query.get_or_404(status_id)
+    organizations, _ = shift_scope_for_current_user()
+    org_ids = [org.id for org in organizations]
+    status_obj = EmployeeStatus.query.filter(EmployeeStatus.organization_id.in_(org_ids)).filter_by(id=status_id).first_or_404() if org_ids else abort(404)
     try:
         db.session.delete(status_obj)
         db.session.commit()
@@ -316,15 +463,13 @@ def delete_status(status_id):
 @bluprint_shifts_routes.route('/shifts')
 @permissions_required([Permissions.shifts_read, Permissions.shifts_manage])
 def shifts_list():
-    current_org_id = session.get('current_org_id')
+    organizations, selected_org_id = shift_scope_for_current_user()
 
     # Фильтр по дате (по умолчанию — текущая неделя)
     date_from = request.args.get('date_from')
     date_to = request.args.get('date_to')
 
-    query = Shift.query
-    if current_org_id:
-        query = query.filter_by(organization_id=current_org_id)
+    query = shifts_in_scope(organizations)
 
     if date_from:
         d = parse_date_value(date_from)
@@ -340,7 +485,63 @@ def shifts_list():
     return render_template('shifts/shifts.html',
                            shifts=shifts,
                            date_from=date_from,
-                           date_to=date_to)
+                           date_to=date_to,
+                           organizations=organizations,
+                           selected_org_id=selected_org_id)
+
+
+@bluprint_shifts_routes.route('/shifts/export.xlsx')
+@permissions_required([Permissions.shifts_read, Permissions.shifts_manage])
+def export_shifts_excel():
+    """Export shifts within the requested date range and visible organization."""
+    date_from_raw, date_to_raw = request.args.get('date_from'), request.args.get('date_to')
+    date_from = parse_date_value(date_from_raw) if date_from_raw else None
+    date_to = parse_date_value(date_to_raw) if date_to_raw else None
+    if (date_from_raw and not date_from) or (date_to_raw and not date_to) or (date_from and date_to and date_from > date_to):
+        abort(400, 'Некорректный период экспорта')
+    organizations, _ = shift_scope_for_current_user()
+    query = shifts_in_scope(organizations)
+    if date_from:
+        query = query.filter(Shift.shift_date >= date_from)
+    if date_to:
+        query = query.filter(Shift.shift_date <= date_to)
+    shifts = query.order_by(Shift.shift_date, Shift.start_time, Shift.id).all()
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'График смен'
+    sheet.append(['Дата', 'ФИО сотрудника', 'Должность', 'Организация', 'Тип смены',
+                  'Начало', 'Окончание', 'Часы', 'Примечания'])
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='244062')
+        cell.alignment = Alignment(horizontal='center', vertical='center')
+    for shift in shifts:
+        employee = TimeTrackingEmployee.query.filter_by(
+            user_id=shift.user_id, organization_id=shift.organization_id
+        ).first() if shift.user_id else None
+        org = shift.organization
+        sheet.append([
+            shift.shift_date,
+            get_shift_employee_name(shift),
+            employee.position if employee else '',
+            org.name if org else '',
+            shift.shift_type,
+            shift.start_time.strftime('%H:%M') if shift.start_time else '',
+            shift.end_time.strftime('%H:%M') if shift.end_time else '',
+            shift.hours,
+            shift.notes or '',
+        ])
+    sheet.freeze_panes = 'A2'
+    sheet.auto_filter.ref = sheet.dimensions
+    for column, width in enumerate((14, 28, 24, 24, 18, 12, 12, 10, 42), start=1):
+        from openpyxl.utils import get_column_letter
+        sheet.column_dimensions[get_column_letter(column)].width = width
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return send_file(output, as_attachment=True, download_name='grafik_smen.xlsx',
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
 # ============================================================
@@ -350,6 +551,11 @@ def shifts_list():
 @bluprint_shifts_routes.route('/add_shift', methods=['GET', 'POST'])
 @permissions_required([Permissions.shifts_manage])
 def add_shift():
+    organizations, selected_org_id = shift_scope_for_current_user()
+    if selected_org_id is None and session.get('current_org_id') not in (None, '', ALL_ORGANIZATIONS):
+        selected_org_id = int(session['current_org_id'])
+    if selected_org_id is None:
+        selected_org_id = organizations[0].id if len(organizations) == 1 else None
     if request.method == 'POST':
         # Кто работает: user_id или employee_name
         user_id = request.form.get('user_id')
@@ -384,10 +590,20 @@ def add_shift():
         else:
             hours = calc_hours(start_time, end_time)
 
-        org_id = session.get('current_org_id')
-        if org_id == 'all' or not org_id:
-            org_id = None
-
+        org_id = selected_org_id
+        if not org_id and all_organizations_mode():
+            org_id = request.form.get('organization_id', type=int)
+            if org_id not in {org.id for org in organizations}:
+                abort(403)
+        if not org_id:
+            flash('Выберите организацию перед созданием смены', 'error')
+            return redirect(url_for('shifts.add_shift'))
+        if user_id:
+            profile = TimeTrackingEmployee.query.filter_by(user_id=user_id).first()
+            user = User.query.filter(User.id == user_id, User.is_active.is_(True),
+                                     User.organization_id == org_id).first()
+            if not user and not (profile and profile.organization_id == org_id):
+                abort(404)
         try:
             shift = Shift(
                 user_id=user_id,
@@ -408,8 +624,9 @@ def add_shift():
             db.session.rollback()
             flash(f'Ошибка при добавлении: {e}', 'error')
 
-    users = User.query.filter_by(is_active=True).order_by(User.username).all()
-    return render_template('shifts/add_shift.html', users=users)
+    users, _, _ = scoped_employee_choices(organizations)
+    return render_template('shifts/add_shift.html', users=users, organizations=organizations,
+                           selected_org_id=selected_org_id)
 
 
 # ============================================================
@@ -419,14 +636,23 @@ def add_shift():
 @bluprint_shifts_routes.route('/edit_shift/<int:shift_id>', methods=['GET', 'POST'])
 @permissions_required([Permissions.shifts_manage])
 def edit_shift(shift_id):
-    shift = Shift.query.get_or_404(shift_id)
+    organizations, _ = shift_scope_for_current_user()
+    shift = shifts_in_scope(organizations).filter_by(id=shift_id).first_or_404()
 
     if request.method == 'POST':
         user_id = request.form.get('user_id')
         employee_name = (request.form.get('employee_name') or '').strip()
 
         if user_id and user_id.isdigit():
-            shift.user_id = int(user_id)
+            linked_id = int(user_id)
+            profile = TimeTrackingEmployee.query.filter_by(
+                user_id=linked_id, organization_id=shift.organization_id
+            ).first()
+            user = User.query.filter(User.id == linked_id, User.is_active.is_(True),
+                                     User.organization_id == shift.organization_id).first()
+            if not user and not profile:
+                abort(404)
+            shift.user_id = linked_id
             shift.employee_name = None
         else:
             shift.user_id = None
@@ -462,7 +688,7 @@ def edit_shift(shift_id):
             db.session.rollback()
             flash(f'Ошибка: {e}', 'error')
 
-    users = User.query.filter_by(is_active=True).order_by(User.username).all()
+    users, _, _ = scoped_employee_choices(organizations)
     return render_template('shifts/edit_shift.html', shift=shift, users=users)
 
 
@@ -473,7 +699,7 @@ def edit_shift(shift_id):
 @bluprint_shifts_routes.route('/delete_shift/<int:shift_id>')
 @permissions_required([Permissions.shifts_manage])
 def delete_shift(shift_id):
-    shift = Shift.query.get_or_404(shift_id)
+    shift = scoped_shift_query_for_id(shift_id)
     try:
         db.session.delete(shift)
         db.session.commit()
@@ -494,7 +720,8 @@ def shifts_stats():
     date_from = parse_date_value(request.args.get('date_from')) or date.today().replace(day=1)
     date_to = parse_date_value(request.args.get('date_to')) or date.today()
 
-    shifts = Shift.query.filter(
+    organizations, _ = shift_scope_for_current_user()
+    shifts = shifts_in_scope(organizations).filter(
         Shift.shift_date >= date_from,
         Shift.shift_date <= date_to,
     ).all()
@@ -526,13 +753,23 @@ def shifts_stats():
 @bluprint_shifts_routes.route('/shifts/patterns')
 @permissions_required([Permissions.shifts_read, Permissions.shifts_manage])
 def patterns_list():
-    patterns = WorkPattern.query.order_by(WorkPattern.name).all()
+    organizations, _ = shift_scope_for_current_user()
+    org_ids = [org.id for org in organizations]
+    if all_organizations_mode() and not request.args.get('organization_id', type=int):
+        patterns = WorkPattern.query.order_by(WorkPattern.name).all()
+    else:
+        patterns = WorkPattern.query.filter(WorkPattern.organization_id.in_(org_ids)).order_by(WorkPattern.name).all() if org_ids else []
     return render_template('shifts/patterns.html', patterns=patterns)
 
 
 @bluprint_shifts_routes.route('/shifts/patterns/add', methods=['GET', 'POST'])
 @permissions_required([Permissions.shifts_manage])
 def add_pattern():
+    organizations, selected_org_id = shift_scope_for_current_user()
+    if selected_org_id is None and session.get('current_org_id') not in (None, '', ALL_ORGANIZATIONS):
+        selected_org_id = int(session['current_org_id'])
+    if selected_org_id is None:
+        selected_org_id = organizations[0].id if len(organizations) == 1 else None
     if request.method == 'POST':
         try:
             work_days = int(request.form.get('work_days', 2))
@@ -568,9 +805,29 @@ def add_pattern():
                 return redirect(url_for('shifts.add_pattern'))
             employee_name_val = employee_name
 
-        org_id = session.get('current_org_id')
-        if org_id == 'all' or not org_id:
-            org_id = None
+        org_id = selected_org_id or (organizations[0].id if len(organizations) == 1 else None)
+        if not org_id and all_organizations_mode():
+            org_id = request.form.get('organization_id', type=int)
+            if org_id not in {org.id for org in organizations}:
+                abort(403)
+        if not org_id:
+            flash('Выберите организацию перед созданием шаблона', 'error')
+            return redirect(url_for('shifts.add_pattern'))
+        requested_org_id = request.form.get('organization_id', type=int)
+        if requested_org_id:
+            if requested_org_id not in {org.id for org in organizations}:
+                abort(403)
+            if selected_org_id and requested_org_id != selected_org_id:
+                abort(403)
+            org_id = requested_org_id
+        if user_id_val:
+            profile = TimeTrackingEmployee.query.filter_by(
+                user_id=user_id_val, organization_id=org_id
+            ).first()
+            user = User.query.filter(User.id == user_id_val, User.is_active.is_(True),
+                                     User.organization_id == org_id).first()
+            if not user and not profile:
+                abort(404)
 
         pattern = WorkPattern(
             name=name,
@@ -591,14 +848,18 @@ def add_pattern():
         flash(f'Шаблон «{pattern.name}» создан', 'success')
         return redirect(url_for('shifts.patterns_list'))
 
-    users = User.query.filter_by(is_active=True).order_by(User.username).all()
-    return render_template('shifts/pattern_form.html', pattern=None, users=users)
+    users, _, _ = scoped_employee_choices(organizations)
+    return render_template('shifts/pattern_form.html', pattern=None, users=users,
+                           organizations=organizations, selected_org_id=selected_org_id)
 
 
 @bluprint_shifts_routes.route('/shifts/patterns/<int:pattern_id>/edit', methods=['GET', 'POST'])
 @permissions_required([Permissions.shifts_manage])
 def edit_pattern(pattern_id):
-    pattern = WorkPattern.query.get_or_404(pattern_id)
+    organizations, _ = shift_scope_for_current_user()
+    org_ids = [org.id for org in organizations]
+    pattern_query = WorkPattern.query.filter(WorkPattern.organization_id.in_(org_ids)) if org_ids else WorkPattern.query.filter(WorkPattern.id == -1)
+    pattern = pattern_query.filter_by(id=pattern_id).first_or_404()
 
     if request.method == 'POST':
         pattern.name = (request.form.get('name') or pattern.name).strip()
@@ -618,7 +879,13 @@ def edit_pattern(pattern_id):
         user_id = request.form.get('user_id')
         employee_name = (request.form.get('employee_name') or '').strip()
         if user_id and user_id.isdigit():
-            pattern.user_id = int(user_id)
+            linked_id = int(user_id)
+            profile = TimeTrackingEmployee.query.filter_by(user_id=linked_id).first()
+            user = User.query.filter(User.id == linked_id, User.is_active.is_(True)).first()
+            if not user or (profile and profile.organization_id != pattern.organization_id) or (
+                    not profile and user.organization_id != pattern.organization_id):
+                abort(404)
+            pattern.user_id = linked_id
             pattern.employee_name = None
         elif employee_name:
             pattern.user_id = None
@@ -634,14 +901,18 @@ def edit_pattern(pattern_id):
             db.session.rollback()
             flash(f'Ошибка: {e}', 'error')
 
-    users = User.query.filter_by(is_active=True).order_by(User.username).all()
-    return render_template('shifts/pattern_form.html', pattern=pattern, users=users)
+    users, _, _ = scoped_employee_choices(organizations)
+    return render_template('shifts/pattern_form.html', pattern=pattern, users=users,
+                           organizations=organizations, selected_org_id=pattern.organization_id)
 
 
 @bluprint_shifts_routes.route('/shifts/patterns/<int:pattern_id>/delete', methods=['POST'])
 @permissions_required([Permissions.shifts_manage])
 def delete_pattern(pattern_id):
-    pattern = WorkPattern.query.get_or_404(pattern_id)
+    organizations, _ = shift_scope_for_current_user()
+    org_ids = [org.id for org in organizations]
+    pattern_query = WorkPattern.query.filter(WorkPattern.organization_id.in_(org_ids)) if org_ids else WorkPattern.query.filter(WorkPattern.id == -1)
+    pattern = pattern_query.filter_by(id=pattern_id).first_or_404()
     # Смены, созданные по этому шаблону, отвязываем (не удаляем)
     Shift.query.filter_by(pattern_id=pattern_id).update({'pattern_id': None})
     db.session.delete(pattern)
@@ -653,7 +924,9 @@ def delete_pattern(pattern_id):
 @bluprint_shifts_routes.route('/shifts/patterns/<int:pattern_id>/generate', methods=['GET', 'POST'])
 @permissions_required([Permissions.shifts_manage])
 def generate_pattern(pattern_id):
-    pattern = WorkPattern.query.get_or_404(pattern_id)
+    organizations, _ = shift_scope_for_current_user()
+    org_ids = [org.id for org in organizations]
+    pattern = WorkPattern.query.filter(WorkPattern.organization_id.in_(org_ids)).filter_by(id=pattern_id).first_or_404() if org_ids else abort(404)
 
     if request.method == 'POST':
         date_from = parse_date_value(request.form.get('date_from'))
@@ -662,6 +935,13 @@ def generate_pattern(pattern_id):
         if not date_from or not date_to or date_from > date_to:
             flash('Проверьте период', 'error')
             return redirect(url_for('shifts.generate_pattern', pattern_id=pattern_id))
+
+        if pattern.user_id:
+            profile = TimeTrackingEmployee.query.filter_by(user_id=pattern.user_id).first()
+            user = User.query.filter(User.id == pattern.user_id, User.is_active.is_(True)).first()
+            if not user or (profile and profile.organization_id != pattern.organization_id) or (
+                    not profile and user.organization_id != pattern.organization_id):
+                abort(404)
 
         overwrite = request.form.get('overwrite') == '1'
         period = pattern.work_days + pattern.rest_days
@@ -685,7 +965,7 @@ def generate_pattern(pattern_id):
 
             if is_work_day:
                 # Проверяем, есть ли уже смена у этого человека в этот день
-                existing_q = Shift.query.filter_by(shift_date=cur)
+                existing_q = Shift.query.filter_by(shift_date=cur, organization_id=pattern.organization_id)
                 if pattern.user_id:
                     existing_q = existing_q.filter_by(user_id=pattern.user_id)
                 elif pattern.employee_name:

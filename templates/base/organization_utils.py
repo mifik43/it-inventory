@@ -17,7 +17,7 @@ def get_user_visible_organizations(user:User):
         # Добавляем специальный элемент в начало списка
         return [{'id': ALL_ORGANIZATIONS, 'name': 'Все организации'}] + orgs
     orgs = set()
-    main_org = Organization.query.get(user.organization_id)
+    main_org = Organization.query.filter_by(id=user.organization_id).first() if user.organization_id is not None else None
     if main_org:
         orgs.add(main_org)
 

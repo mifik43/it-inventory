@@ -408,9 +408,28 @@ class WtwareConfig(db.Model):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    platform = Column(String(20), nullable=False, default='wtware')
+    connection_protocol = Column(String(10), nullable=False, default='rdp')
     
     organization = relationship('Organization', backref='wtware_configs')
     deployments = relationship('WtwareDeployment', backref='config', lazy=True)
+    revisions = relationship('WtwareConfigRevision', backref='config', lazy=True,
+                              order_by='WtwareConfigRevision.revision.desc()',
+                              cascade='all, delete-orphan')
+
+
+class WtwareConfigRevision(db.Model):
+    __tablename__ = 'wtware_config_revisions'
+    id = Column(Integer, primary_key=True)
+    config_id = Column(Integer, ForeignKey('wtware_configs.id', ondelete='CASCADE'), nullable=False, index=True)
+    revision = Column(Integer, nullable=False)
+    platform = Column(String(20), nullable=False)
+    connection_protocol = Column(String(10), nullable=False)
+    content = Column(Text, nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_by = Column(Integer, ForeignKey('users.id'), nullable=True)
+    __table_args__ = (db.UniqueConstraint('config_id', 'revision', name='uq_wtware_config_revision'),)
 
 
 class WtwareDeployment(db.Model):
@@ -738,6 +757,8 @@ class WhitelistNetwork(db.Model):
     __tablename__ = 'whitelist_networks'
     
     id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), index=True)
+    organization = relationship('Organization')
     network = Column(String(50), nullable=False)   # 192.168.1.0/24
     description = Column(Text)
     is_active = Column(Boolean, default=True)
@@ -757,6 +778,7 @@ class ScanTask(db.Model):
     completed_at = Column(DateTime)
     user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
     organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    password_entry_id = Column(Integer, ForeignKey('password_entries.id', ondelete='SET NULL'))
     raw_output = Column(Text)
     error_message = Column(Text)
     
@@ -907,11 +929,27 @@ class TimeTrackingEmployee(db.Model):
     is_active = Column(Boolean, default=True)
     avatar = Column(String(300))                      # Путь к фото (опционально)
     pin_code = Column(String(10))                     # Опционально: PIN-код для отметки
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=True, unique=True, index=True)
+    department_id = Column(Integer, ForeignKey('tt_departments.id'), nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     
     organization = relationship('Organization', backref='tt_employees')
+    department = relationship('TimeTrackingDepartment', backref='employees')
+    user = relationship('User', backref=backref('employee_profile', uselist=False), foreign_keys=[user_id])
     records = relationship('TimeRecord', backref='employee', lazy='dynamic',
                            cascade='all, delete-orphan')
+
+
+class TimeTrackingDepartment(db.Model):
+    __tablename__ = 'tt_departments'
+    __table_args__ = (db.UniqueConstraint('organization_id', 'name', name='uq_tt_departments_org_name'),)
+
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id', ondelete='CASCADE'), nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    organization = relationship('Organization', backref='tt_departments')
 
 class TimeRecord(db.Model):
     __tablename__ = 'tt_records'
@@ -1087,8 +1125,44 @@ class DocumentApprovalStep(db.Model):
     comment = Column(Text)                           # Комментарий согласующего
     decided_at = Column(DateTime)
     created_at = Column(DateTime, default=datetime.utcnow)
+    due_at = Column(DateTime)
+    position = Column(String(100))
     
     approver = relationship('User', foreign_keys=[approver_id])
+
+
+class DocumentRouteTemplate(db.Model):
+    """Reusable organization-specific approval route based on employee positions."""
+    __tablename__ = 'doc_route_templates'
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id', ondelete='CASCADE'), nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    created_by = Column(Integer, ForeignKey('users.id'), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    organization = relationship('Organization')
+    steps = relationship('DocumentRouteTemplateStep', backref='template', lazy='dynamic',
+                         order_by='DocumentRouteTemplateStep.order_index', cascade='all, delete-orphan')
+
+
+class DocumentRouteTemplateStep(db.Model):
+    __tablename__ = 'doc_route_template_steps'
+    id = Column(Integer, primary_key=True)
+    template_id = Column(Integer, ForeignKey('doc_route_templates.id', ondelete='CASCADE'), nullable=False, index=True)
+    order_index = Column(Integer, nullable=False, default=0)
+    position = Column(String(100), nullable=False)
+    deadline_days = Column(Integer, nullable=False, default=3)
+
+
+class DocumentNotification(db.Model):
+    __tablename__ = 'doc_notifications'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    document_id = Column(Integer, ForeignKey('documents.id', ondelete='CASCADE'), nullable=False, index=True)
+    message = Column(String(500), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    read_at = Column(DateTime)
+    user = relationship('User')
+    document = relationship('Document')
 
 
 class DocumentComment(db.Model):

@@ -17,7 +17,7 @@ from nacl.utils import random
 
 from models import Organization, User
 from templates.base.database_helper import db
-from templates.chat.chat_models import ChatMessage
+from templates.chat.chat_models import ChatIdentity, ChatMessage, ChatRoomMember
 from templates.chat.chat_events import register_chat_handlers
 from templates.chat.chat_routes import bluprint_chat_routes
 
@@ -42,7 +42,7 @@ def chat_app():
             database=name,
             query={"host": pg_socket, "port": "55432"},
         )
-    app.config.update(TESTING=True, SECRET_KEY="test-only", SQLALCHEMY_DATABASE_URI=uri)
+    app.config.update(TESTING=True, SECRET_KEY="test-only", CHAT_KEY_ENCRYPTION_KEY="cZsPpJ4lb0Y15W_xzCMx8kCDg_99lGv66UGYb8M9zGQ=", SQLALCHEMY_DATABASE_URI=uri)
     db.init_app(app)
     app.register_blueprint(bluprint_chat_routes)
     socket = SocketIO(app, async_mode="threading")
@@ -112,10 +112,28 @@ def test_encrypted_delivery(chat):
     pubs = {str(i): b64(bytes(k.public_key)) for i, k in enumerate(keys, 1)}
     for i, c in enumerate((a, b), 1):
         assert (
-            c.post("/chat/api/me/key", json={"public_key": pubs[str(i)]}).status_code
+            c.post("/chat/api/me/key", json={"public_key": pubs[str(i)], "private_key": base64.b64encode(bytes(keys[i-1])).decode()}).status_code
             == 200
         )
-    assert b.post("/chat/api/me/key", json={"public_key": pubs["1"]}).status_code == 409
+    assert b.post("/chat/api/me/key", json={"public_key": pubs["1"], "private_key": base64.b64encode(bytes(keys[0])).decode()}).status_code == 409
+    replacement = PrivateKey.generate()
+    replacement_pub = b64(bytes(replacement.public_key))
+    assert a.post("/chat/api/me/key", json={"public_key": replacement_pub, "private_key": b64(bytes(replacement))}).status_code == 409
+    restored = a.get('/chat/api/me/key').json
+    assert restored['public_key'] == pubs['1']
+    assert restored['private_key'] == base64.b64encode(bytes(keys[0])).decode()
+    with app.app_context():
+        stored = ChatIdentity.query.filter_by(user_id=1).one().private_key_encrypted
+        assert stored and base64.b64encode(bytes(keys[0])).decode() not in stored
+    replaced = a.post('/chat/api/me/key', json={
+        'public_key': replacement_pub,
+        'private_key': b64(bytes(replacement)),
+        'replace_existing': True,
+    })
+    assert replaced.status_code == 200 and replaced.json['replaced'] is True
+    assert a.get('/chat/api/me/key').json['public_key'] == replacement_pub
+    keys[0] = replacement
+    pubs['1'] = replacement_pub
     rid = a.post("/chat/api/dm/2").json["id"]
     url = f"/chat/api/rooms/{rid}/messages"
     key = random(32)
@@ -145,6 +163,54 @@ def test_encrypted_delivery(chat):
     assert a.post(url, json=packet).status_code == 409
 
 
+def test_large_attachment_chunks_require_sender_and_room_access(chat):
+    app, _ = chat
+    a, b, outsider = [signed_in(app, i) for i in (1, 2, 3)]
+    keys = [PrivateKey.generate(), PrivateKey.generate()]
+    b64 = lambda value: base64.b64encode(value).decode()
+    pubs = {str(i): b64(bytes(key.public_key)) for i, key in enumerate(keys, 1)}
+    for client, key, uid in zip((a, b), keys, (1, 2)):
+        assert client.post('/chat/api/me/key', json={'public_key': pubs[str(uid)], 'private_key': b64(bytes(key))}).status_code == 200
+    rid = a.post('/chat/api/dm/2').json['id']
+    file_key, message_key = random(32), random(32)
+    envelopes = {str(i): b64(Box(keys[0], k.public_key).encrypt(message_key)) for i, k in enumerate(keys, 1)}
+    file_envelopes = {str(i): b64(Box(keys[0], k.public_key).encrypt(file_key)) for i, k in enumerate(keys, 1)}
+    metadata = b64(bytes(41))
+    packet = dict(keys=pubs, envelopes=envelopes, ciphertext=metadata, file_envelopes=file_envelopes,
+                  size=1, chunk_count=1)
+    created = a.post(f'/chat/api/rooms/{rid}/attachments', json=packet)
+    assert created.status_code == 201
+    aid = created.json['id']
+    encrypted_chunk = random(1 + 40)
+    headers = {'X-Chat-User': '1', 'Content-Type': 'application/octet-stream'}
+    assert a.put(f'/chat/api/attachments/{aid}/chunks/0', data=encrypted_chunk, headers=headers).status_code == 204
+    assert a.post(f'/chat/api/attachments/{aid}/complete', json={}).status_code == 200
+    assert b.get(f'/chat/api/attachments/{aid}/chunks/0').data == encrypted_chunk
+    assert outsider.get(f'/chat/api/attachments/{aid}/chunks/0').status_code == 404
+
+
+def test_rtc_signaling_requires_room_membership_and_bounds_payload(chat):
+    app, socket = chat
+    a, b, outsider = [signed_in(app, i) for i in (1, 2, 3)]
+    rid = a.post('/chat/api/dm/2').json['id']
+    sa = socket.test_client(app, flask_test_client=a)
+    sb = socket.test_client(app, flask_test_client=b)
+    sx = socket.test_client(app, flask_test_client=outsider)
+    assert sa.emit('rtc_join', {'room_id':rid}, callback=True)['ok']
+    assert sb.emit('rtc_join', {'room_id':rid}, callback=True)['ok']
+    assert not sx.emit('rtc_join', {'room_id':rid}, callback=True)['ok']
+    assert not sx.emit('rtc_signal', {'room_id':rid,'target_id':1,'kind':'offer','payload':{'sdp':'offer'}}, callback=True)['ok']
+    assert sa.emit('rtc_signal', {'room_id':rid,'target_id':2,'kind':'offer','payload':{'sdp':'offer'}}, callback=True)['ok']
+    relayed = sb.get_received()
+    assert any(e['name']=='rtc_signal' and e['args'][0]['sender_id']==1 for e in relayed)
+    with app.app_context():
+        ChatRoomMember.query.filter_by(room_id=rid,user_id=2).delete()
+        db.session.commit()
+    assert not sa.emit('rtc_signal', {'room_id':rid,'target_id':2,'kind':'offer','payload':{'sdp':'offer'}}, callback=True)['ok']
+    assert not sa.emit('rtc_signal', {'room_id':rid,'target_id':2,'kind':'admin','payload':{}}, callback=True)['ok']
+    assert not sa.emit('rtc_signal', {'room_id':rid,'target_id':2,'kind':'ice','payload':{'sdp':'x'*17000}}, callback=True)['ok']
+
+
 def test_pairing_mailbox(chat):
     from templates.chat.pairing import ChatPairing
     from nacl.public import SealedBox
@@ -157,12 +223,7 @@ def test_pairing_mailbox(chat):
     def b64(data):
         return base64.b64encode(bytes(data)).decode()
 
-    assert (
-        trusted.post(
-            "/chat/api/me/key", json={"public_key": b64(key.public_key)}
-        ).status_code
-        == 200
-    )
+    assert trusted.post("/chat/api/me/key", json={"public_key": b64(key.public_key), "private_key": b64(key)}).status_code == 200
 
     def create():
         return phone.post(root, json={"public_key": b64(ephemeral.public_key)})
@@ -224,7 +285,7 @@ def test_superadmin_lists_users_and_creates_room(chat):
 @pytest.mark.parametrize('social_enabled', [False, True])
 def test_chat_menu_without_role(chat, social_enabled):
     from flask import session
-    from templates.base.navigation import create_social_menu
+    from templates.base.navigation import create_social_menu, create_chat_link
     from models import ModuleSettings
 
     app, _ = chat
@@ -237,7 +298,7 @@ def test_chat_menu_without_role(chat, social_enabled):
     with app.test_request_context('/chat/'):
         session['credential_stamp'] = credential_stamp(db.session.get(User, 2))
         session['user_id'] = 2
-        menu = create_social_menu().draw('chat.chat_page')
+        menu = create_chat_link().draw('chat.chat_page') + create_social_menu().draw('chat.chat_page')
         assert 'href="/chat/"' in menu and 'Чат' in menu
         assert 'Настройки платформ' not in menu and 'История публикаций' not in menu
     assert signed_in(app, 2).get('/chat/').status_code == 200
@@ -267,7 +328,7 @@ def test_broadcast_privacy_and_scope(chat):
     assert not any(p['ready'] for p in admin.get(url+'?scope=employees').json)
     clients={1:admin,2:bob,3:eve}; keys={uid:PrivateKey.generate() for uid in clients}
     def b64(data):return base64.b64encode(bytes(data)).decode()
-    for uid,c in clients.items():assert c.post('/chat/api/me/key',json={'public_key':b64(keys[uid].public_key)}).status_code==200
+    for uid,c in clients.items():assert c.post('/chat/api/me/key',json={'public_key':b64(keys[uid].public_key),'private_key':b64(keys[uid])}).status_code==200
     room_ids=[]
     for uid in (2,3):
         rid=admin.post(f'/chat/api/dm/{uid}').json['id'];room_ids.append(rid)

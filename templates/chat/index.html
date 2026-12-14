@@ -14,14 +14,6 @@
 <body>
   <div id="sidebar">
     <a href="/">← В инвентаризацию</a>
-    <div id="pairing" hidden data-ui="padding-12px">
-      <div id="pair-new" hidden>Код подключения: <strong id="pair-code" aria-live="polite"></strong><br>
-        <button id="pair-cancel" hidden>Отменить</button><button id="pair-retry" hidden>Получить новый код</button></div>
-      <details id="pair-trusted" hidden><summary>Подключить другое устройство</summary>
-        <label>Введите код только с экрана своего телефона или ПК. Он получит доступ ко всей переписке.
-          <input id="pair-input" placeholder="XXXX XXXX XXXX" maxlength="14" autocomplete="off" spellcheck="false"></label>
-        <button id="pair-approve">Подтвердить подключение</button></details>
-    </div>
     <details data-ui="padding-0-12px"><summary>Резервная копия ключа</summary><button id="backup">Экспорт ключа</button><label>Импорт ключа <input id="restore" type="file" accept=".json" data-ui="max-width-110px"></label></details>
     <section>Чаты <button onclick="openCreateRoomDialog()" title="новый чат">＋</button></section>
     {% if can_broadcast %}<button id="broadcast-open">Рассылка</button>{% endif %}
@@ -33,6 +25,7 @@
       <button onclick="doSync()">Синхронизация</button>
     </section>
     <div role="status" id="sync-label" class="muted" data-ui="padding-0-16px-10px"></div>
+    <button id="create-device-key" type="button" hidden data-ui="margin-8px-12px">Создать ключ на этом ПК</button>
   </div>
   <div id="main">
     <div id="chat-header"><button id="back" onclick="showRoom(null)">← Чаты</button>
@@ -52,7 +45,7 @@
     <div id="reply-bar" hidden><span id="reply-preview"></span> <button id="reply-cancel">Отменить ответ</button></div>
     <div id="composer-hint" role="status">Откройте чат, чтобы написать сообщение.</div>
     <div id="input-bar">
-      <input type="file" id="file-input" data-ui="display-none">
+      <input type="file" id="file-input" accept="*/*" data-ui="display-none">
       <button disabled onclick="document.getElementById('file-input').click()" title="прикрепить">📎</button>
       <textarea rows="2" id="msg-input" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
              onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendFromInput()}"></textarea>
@@ -74,10 +67,11 @@
     <p id="broadcast-result" role="status"></p><button id="broadcast-send" disabled>Отправить выбранным</button> <button id="broadcast-close">Закрыть</button>
   </dialog>{% endif %}
   <script>window.CURRENT_USER_ID = {{ current_user.id|tojson }};</script>
+  <script>window.CHAT_ICE_SERVERS = {{ config.get('CHAT_ICE_SERVERS', [])|tojson }};</script>
   <script src="/static/js/sodium.js"></script>
   <script src="/static/js/socket.io.js"></script>
-  <script src="/static/chat/pairing.js?v=1"></script>
-  <script src="/static/chat/broadcast.js?v=2"></script>
-  <script src="/static/chat/chat.js?v=9"></script>
+  <script src="/static/chat/pairing.js?v=2"></script>
+  <script src="/static/chat/broadcast.js?v=3"></script>
+  <script src="/static/chat/chat.js?v=15"></script>
 </body>
 </html>

@@ -3,9 +3,12 @@
 import base64
 import hashlib
 import json
+import os
+from cryptography.fernet import Fernet, InvalidToken
 
-from flask import abort, jsonify, request
+from flask import abort, current_app, jsonify, request
 from sqlalchemy.exc import IntegrityError
+from nacl.public import PrivateKey
 from models import User
 from templates.base.database_helper import db
 from templates.base.requirements import get_current_user
@@ -61,7 +64,16 @@ def serialize(msg, uid):
         key_version=msg.key_version,
         message_type=msg.message_type,
     )
-    if msg.key_version == -1:
+    if msg.key_version == -2:
+        packet = json.loads(msg.ciphertext)
+        result.update(
+            attachment_id=packet["attachment_id"],
+            sender_key=packet["sender_key"],
+            ciphertext=packet["ciphertext"],
+            envelope=packet["envelopes"].get(str(uid)),
+            file_envelope=packet["file_envelopes"].get(str(uid)),
+        )
+    elif msg.key_version == -1:
         packet = json.loads(msg.ciphertext)
         result.update(
             ciphertext=packet["ciphertext"],
@@ -82,20 +94,61 @@ def valid64(value, minimum, maximum):
         return False
 
 
+def key_vault():
+    """Use a dedicated persistent secret; never derive it from Flask SECRET_KEY."""
+    secret = current_app.config.get("CHAT_KEY_ENCRYPTION_KEY") or os.environ.get("CHAT_KEY_ENCRYPTION_KEY")
+    if not isinstance(secret, str):
+        raise RuntimeError("CHAT_KEY_ENCRYPTION_KEY must be configured")
+    try:
+        return Fernet(secret.encode("ascii"))
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise RuntimeError("CHAT_KEY_ENCRYPTION_KEY must be a Fernet key") from exc
+
+
 def register_delivery(bp):
     @bp.route("/api/me/key", methods=["GET", "POST"])
     def identity():
         uid = get_current_user().id
         identity = ChatIdentity.query.filter_by(user_id=uid).first()
+        if request.method == "GET" and identity:
+            if identity.private_key_encrypted:
+                try:
+                    private_key = key_vault().decrypt(identity.private_key_encrypted.encode()).decode("ascii")
+                except RuntimeError as exc:
+                    current_app.logger.error("Chat key vault is not configured")
+                    return jsonify(error="Автоматическое подключение не настроено администратором."), 503
+                except (InvalidToken, ValueError, UnicodeDecodeError) as exc:
+                    current_app.logger.exception("Unable to decrypt chat key for user %s", uid)
+                    return jsonify(error="Не удалось восстановить ключ чата. Обратитесь к администратору."), 503
+                response = jsonify(public_key=identity.public_key, private_key=private_key)
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["Pragma"] = "no-cache"
+                return response
+            # Existing accounts opt in through an already trusted browser.
+            return jsonify(public_key=identity.public_key, private_key=None, recovery_required=True)
         if request.method == "POST":
-            key = (request.get_json() or {}).get("public_key")
+            data = request.get_json() or {}
+            key = data.get("public_key")
+            private_key = data.get("private_key")
             if not valid64(key, 32, 32):
                 abort(400)
+            if not valid64(private_key, 32, 32):
+                abort(400)
+            try:
+                private_raw = base64.b64decode(private_key, validate=True)
+                derived_public = base64.b64encode(bytes(PrivateKey(private_raw).public_key)).decode("ascii")
+            except Exception:
+                abort(400)
+            if derived_public != key:
+                abort(400)
+            encrypted_private = key_vault().encrypt(private_key.encode("ascii")).decode("ascii")
+            replace_existing = data.get("replace_existing") is True
             if not identity:
                 db.session.add(
                     ChatIdentity(
                         user_id=uid,
                         public_key=key,
+                        private_key_encrypted=encrypted_private,
                         fingerprint=hashlib.sha256(key.encode()).hexdigest(),
                     )
                 )
@@ -105,12 +158,20 @@ def register_delivery(bp):
                     db.session.rollback()
                 identity = ChatIdentity.query.filter_by(user_id=uid).one()
             if identity.public_key != key:
-                return (
-                    jsonify(
-                        error="У аккаунта уже есть ключ. Подключите устройство через импорт."
-                    ),
-                    409,
-                )
+                if not replace_existing:
+                    return jsonify(error="Ключ аккаунта не совпадает с зарегистрированным"), 409
+                identity.public_key = key
+                identity.private_key_encrypted = encrypted_private
+                identity.fingerprint = hashlib.sha256(key.encode()).hexdigest()
+                db.session.commit()
+                return jsonify(public_key=identity.public_key, replaced=True)
+            if not identity.private_key_encrypted:
+                identity.private_key_encrypted = encrypted_private
+                db.session.commit()
+            else:
+                stored = key_vault().decrypt(identity.private_key_encrypted.encode()).decode("ascii")
+                if stored != private_key:
+                    return jsonify(error="Закрытый ключ не совпадает с зарегистрированным"), 409
         return jsonify(public_key=identity.public_key if identity else None)
 
     @bp.get("/api/rooms/<int:rid>/legacy-keys")
@@ -145,7 +206,6 @@ def register_delivery(bp):
         room = ChatRoom.query.filter_by(id=rid).with_for_update().first()
         if not user_can_access_room(user, room):
             abort(403)
-        request.max_content_length = 2_000_000
         packet = request.get_json()
         if "broadcast" in packet:
             from .broadcast import verify_target

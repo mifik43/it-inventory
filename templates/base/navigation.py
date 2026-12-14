@@ -56,9 +56,10 @@ class MenuItem(DrawableMenuItem):
             url_for_result = url_for(self.url) if self.url and self.url != 'index' else '/'
         except Exception:
             url_for_result = '#'
+        current = 'aria-current="page"' if active else ''
         return f"""
             <li>
-                <a class="{self.button_class} {active}" href="{url_for_result}">
+                <a class="{self.button_class} {active}" href="{url_for_result}" {current}>
                     <i class="bi {self.icon}"></i> {self.name}
                 </a>
             </li>
@@ -92,19 +93,13 @@ class DropDownMenu(SimpleMenu):
         self.name = name
 
     def draw(self, url):
-        if not self.is_allowed():
+        if self.module_key and not is_module_enabled(self.module_key):
             return ""
-        active = "active" if self.is_active(url) else ""
-        return f"""
-        <li class="nav-item dropdown">
-            <a class="nav-link dropdown-toggle {active}" href="#" data-bs-toggle="dropdown">
-                <i class="bi {self.icon}"></i> {self.name}
-            </a>
-            <ul class="dropdown-menu">
-                {super().draw(url)}
-            </ul>
-        </li>
-        """
+        links = super().draw(url)
+        if not links:
+            return ""
+        opened = ' open' if self.is_active(url) else ''
+        return f'<li><details{opened}><summary class="nav-link"><i class="bi {self.icon}"></i> {self.name}</summary><ul>{links}</ul></details></li>'
 
 # ========== БАЗА ЗНАНИЙ ==========
 
@@ -145,18 +140,6 @@ def create_knowledge_base_menu():
         module_key="articles",
     ))
 
-    # ✅ ГРАФ СВЯЗЕЙ (из network_scan) — тоже логично в базе знаний
-    menu.add_item(MenuItem(
-        button_class="dropdown-item", icon="bi-diagram-2", name="Граф связей",
-        url="network_scan.graph_list",
-        urls_to_be_active=[
-            'network_scan.graph_list',
-            'network_scan.create_graph',
-            'network_scan.view_graph',
-        ],
-        permissions=[],
-    ))
-
     return menu
 
 
@@ -195,24 +178,17 @@ def create_operations_menu():
         module_key="cubes",
     ))
     menu.add_item(MenuItem(
-        button_class="dropdown-item", icon="bi-check-square", name="Задачи",
-        url="todo.todo",
-        urls_to_be_active=['todo.todo', 'todo.add_todo', 'todo.edit_todo'],
-        permissions=[Permissions.todo_manage, Permissions.todo_read],
-        module_key="todo",
-    ))
-    menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-terminal", name="WTware Конфигурации",
         url="wtware.wtware_list",
         urls_to_be_active=['wtware.wtware_list', 'add_wtware', 'edit_wtware'],
-        permissions=[],
+        permissions=[Permissions.wtware_manage, Permissions.wtware_read],
         module_key="wtware",
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-clock-history", name="История развертываний",
         url="wtware.wtware_deployments",
         urls_to_be_active=['wtware.wtware_deployments'],
-        permissions=[],
+        permissions=[Permissions.wtware_manage, Permissions.wtware_read],
         module_key="wtware",
     ))
 
@@ -256,30 +232,24 @@ def create_organizations_menu():
 
 # ========== ПРОСТОЕ МЕНЮ (задачи, смены, скрипты) ==========
 
-def create_simple_menu():
-    menu = SimpleMenu(icon="bi-tools")
-    menu.add_item(MenuItem(
+def create_tasks_link():
+    return MenuItem(
         icon="bi-check-square", name="Задачи",
         url="todo.todo",
         urls_to_be_active=['todo.todo', 'todo.add_todo', 'todo.edit_todo'],
         permissions=[Permissions.todo_manage, Permissions.todo_read],
         module_key="todo",
-    ))
-    menu.add_item(MenuItem(
-        icon="bi-calendar-week", name="График смен",
-        url="shifts.shifts_list",
-        urls_to_be_active=['shifts.shifts_list', 'shifts.add_shift', 'shifts.edit_shift'],
-        permissions=[Permissions.shifts_manage, Permissions.shifts_read],
-        module_key="shifts",
-    ))
-    menu.add_item(MenuItem(
-        icon="fa-terminal", name="Скрипты",
+    )
+
+
+def create_scripts_link():
+    return MenuItem(
+        icon="bi-terminal", name="Скрипты",
         url="script.script_list",
         urls_to_be_active=['script.script_list'],
         permissions=[],
         module_key="scripts",
-    ))
-    return menu
+    )
 
 
 # ========== СКАНИРОВАНИЕ ==========
@@ -288,7 +258,7 @@ def create_scanning_menu():
     """Сканирование сети."""
     menu = DropDownMenu(name="Сканирование", icon="bi-radar")
     menu.add_item(MenuItem(
-        button_class="dropdown-item", icon="fa-network-wired", name="Сканирование сети",
+        button_class="dropdown-item", icon="bi-diagram-3", name="Сканирование сети",
         url="network_scan.network_scan",
         urls_to_be_active=[
             'network_scan.network_scan',
@@ -307,6 +277,12 @@ def create_scanning_menu():
             'network_scan.view_graph',
         ],
         permissions=[],
+    ))
+    menu.add_item(MenuItem(
+        button_class="dropdown-item", icon="bi-list-check", name="Разрешённые сети",
+        url="security_scan.whitelist",
+        urls_to_be_active=['security_scan.whitelist'],
+        permissions=[Permissions.security_scan_whitelist],
     ))
     return menu
 
@@ -414,12 +390,6 @@ def create_hr_menu():
 def create_security_menu():
     menu = DropDownMenu(name="Безопасность", icon="bi-shield-check", module_key="security_scan")
     menu.add_item(MenuItem(
-        button_class="dropdown-item", icon="bi-shield-lock", name="Сканирование безопасности",
-        url="security_scan.index",
-        urls_to_be_active=['security_scan.index', 'security_scan.task_detail'],
-        permissions=[Permissions.security_scan_read, Permissions.security_scan_manage],
-    ))
-    menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-list-check", name="Whitelist подсетей",
         url="security_scan.whitelist",
         urls_to_be_active=['security_scan.whitelist'],
@@ -440,15 +410,18 @@ def create_security_menu():
 
 # ========== СОЦСЕТИ (тест) ==========
 
-def create_social_menu():
-    menu = DropDownMenu(name="Соцсети", icon="bi-share")
-
-    menu.add_item(MenuItem(
-        button_class="dropdown-item", icon="bi-chat-dots", name="Чат",
+def create_chat_link():
+    return MenuItem(
+        icon="bi-chat-dots", name="Чат",
         url="chat.chat_page",
         urls_to_be_active=['chat.chat_page'],
         permissions=[],
-    ))
+    )
+
+
+def create_social_menu():
+    menu = DropDownMenu(name="Соцсети", icon="bi-share")
+
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-clock-history", name="История публикаций",
         url="social.social_history",
@@ -504,47 +477,38 @@ def create_main_menu():
 
     # Дашборд
     menu.add_item(MenuItem(
-        icon="bi-speedometer2", name="Дашборд",
+        icon="bi-speedometer2", name="Главная",
         url="index", urls_to_be_active=['index'], permissions=[],
     ))
 
-    # На обслуживании (рабочие инструменты)
-    menu.add_item(create_operations_menu())
-
-    # Организации
-    menu.add_item(create_organizations_menu())
-    menu.add_item(MenuItem('bi-receipt', 'Внутренние расходы', 'expenses.report',
+    menu.add_item(create_chat_link())
+    work = DropDownMenu('bi-check-square', 'Рабочий день')
+    equipment = create_operations_menu()
+    equipment.name = 'Техника и сеть'
+    resources = DropDownMenu('bi-folder2-open', 'Документы и знания')
+    management = create_administration_menu()
+    for group in (work, equipment, resources, management):
+        menu.add_item(group)
+    work.add_item(create_tasks_link())
+    work.add_item(create_checklist_menu())
+    work.add_item(create_hr_menu())
+    equipment.add_item(create_scripts_link())
+    equipment.add_item(create_scanning_menu())
+    management.add_item(create_organizations_menu())
+    management.add_item(MenuItem('bi-receipt', 'Внутренние расходы', 'expenses.report',
                            ['expenses.report'], [Permissions.expenses_view, Permissions.expenses_manage],
                            module_key='expenses'))
-
-    # База знаний (со схемами и графом связей)
-    menu.add_item(create_knowledge_base_menu())
-
-    # Простое меню (задачи/смены/скрипты)
-    menu.add_item(create_simple_menu())
-
-    # Кадровое (смены, календарь, шаблоны графиков)
-    menu.add_item(create_hr_menu())
-
-    # Сканирование (сеть, граф)
-    menu.add_item(create_scanning_menu())
-
-    # Безопасность
-    menu.add_item(create_security_menu())
-
-    # Чек-лист
-    menu.add_item(create_checklist_menu())
-
+    resources.add_item(create_knowledge_base_menu())
     # Документооборот
-    menu.add_item(MenuItem(
+    resources.add_item(MenuItem(
         icon="bi-folder2-open", name="Документооборот",
         url="documents.index",
-        urls_to_be_active=['documents.index', 'documents.view', 'documents.my_approvals'],
+        urls_to_be_active=['documents.index', 'documents.view', 'documents.my_approvals', 'documents.notifications', 'documents.read_notification', 'documents.route_templates'],
         permissions=[Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve],
     ))
 
     # ККМ Мониторинг
-    menu.add_item(MenuItem(
+    equipment.add_item(MenuItem(
         icon="bi-hdd-network", name="ККМ Мониторинг",
         url="kkm.index",
         urls_to_be_active=[
@@ -554,10 +518,7 @@ def create_main_menu():
     ))
 
     # Соцсети (тест)
-    menu.add_item(create_social_menu())
-
-    # Администрирование
-    menu.add_item(create_administration_menu())
+    resources.add_item(create_social_menu())
 
     # Справка
     menu.add_item(MenuItem(

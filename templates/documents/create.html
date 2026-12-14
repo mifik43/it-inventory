@@ -14,7 +14,7 @@
                     <div class="card-body">
                         <div class="mb-3">
                             <label for="title" class="form-label">Название *</label>
-                            <input type="text" class="form-control" id="title" name="title" required>
+                            <select name="organization_id" id="document-organization" class="form-select" onchange="location.href='{{ url_for('documents.create') }}?organization_id='+this.value">
                         </div>
                         <div class="mb-3">
                             <label for="description" class="form-label">Описание</label>
@@ -64,7 +64,7 @@
                                 <select name="responsible_id" class="form-select">
                                     <option value="">— Автор документа —</option>
                                     {% for u in users %}
-                                    <option value="{{ u.id }}">{{ u.username }}</option>
+                                    <option value="{{ u.id }}">{{ u.full_name or u.username }} ({{ u.username }})</option>
                                     {% endfor %}
                                 </select>
                             </div>
@@ -118,6 +118,9 @@
                         </div>
                     </div>
                     <div class="card-body" id="approversBlock" data-ui="display-none">
+                        <div class="mb-3"><label class="form-label">Шаблон согласования по должностям</label>
+                            <select name="route_template_id" class="form-select"><option value="">Выбрать согласующих вручную</option>{% for route in route_templates %}<option value="{{ route.id }}">{{ route.name }}</option>{% endfor %}</select>
+                            <small class="text-muted">Сотрудник должен быть активным, привязанным к аккаунту и иметь эту должность в организации.</small></div>
                         <label class="form-label">Согласующие (в порядке очереди)</label>
                         <p class="text-muted small">Выберите сотрудников. Документ должен пройти согласование у каждого по очереди.</p>
                         <div id="approversList">
@@ -167,7 +170,7 @@ function addApprover() {
             <select name="approver_id" class="form-select">
                 <option value="">Выберите согласующего</option>
                 {% for u in users %}
-                <option value="{{ u.id }}">{{ u.username }}</option>
+                <option value="{{ u.id }}">{{ u.full_name or u.username }} ({{ u.username }})</option>
                 {% endfor %}
             </select>
             <button type="button" class="btn btn-outline-danger" onclick="removeApprover(this)">

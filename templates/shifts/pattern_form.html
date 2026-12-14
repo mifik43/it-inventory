@@ -12,6 +12,17 @@
             </h2>
 
             <form method="POST">
+                {% if organizations|length > 1 %}
+                <div class="mb-3">
+                    <label class="form-label">Организация *</label>
+                    <select name="organization_id" class="form-select" required {% if pattern or selected_org_id %}disabled{% endif %}>
+                        {% for org in organizations %}<option value="{{ org.id }}" {% if (selected_org_id or pattern.organization_id if pattern else selected_org_id) == org.id %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
+                    </select>
+                    {% if pattern or selected_org_id %}<input type="hidden" name="organization_id" value="{{ pattern.organization_id if pattern else selected_org_id }}">{% endif %}
+                </div>
+                {% elif organizations|length == 0 %}
+                <div class="alert alert-warning">У пользователя нет доступных организаций для создания шаблона.</div>
+                {% endif %}
                 <div class="card shadow-sm mb-3">
                     <div class="card-header"><h6 class="mb-0">Название и кому</h6></div>
                     <div class="card-body">

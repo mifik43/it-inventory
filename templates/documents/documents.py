@@ -1,17 +1,18 @@
 from pathlib import Path
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from flask import (Blueprint, render_template, request, redirect, url_for,
                    flash, jsonify, send_file, session, current_app)
 from werkzeug.utils import secure_filename
 from sqlalchemy import desc, or_, and_, func
 from templates.base.database_helper import db
 from templates.base.requirements import (login_required, permissions_required,
-                                         get_current_user)
+                                         get_current_user, get_current_user_permissions)
 from templates.roles.permissions import Permissions
 from models import (Document, DocumentCategory, DocumentVersion, DocumentApprovalRoute,
                     DocumentApprovalStep, DocumentComment, DocumentLog,
-                    Organization, User,
+                    Organization, User, TimeTrackingEmployee, DocumentRouteTemplate,
+                    DocumentRouteTemplateStep, DocumentNotification,
                     DOC_STATUSES, DOC_PRIORITIES, DOC_ACTIONS)
 
 bluprint_documents = Blueprint('documents', __name__, url_prefix='/documents')
@@ -86,6 +87,19 @@ def log_action(document_id, action, details=None):
         details=details,
     )
     db.session.add(entry)
+
+
+def notify_user(user_id, document_id, message):
+    if user_id:
+        db.session.add(DocumentNotification(user_id=user_id, document_id=document_id,
+                                            message=message[:500]))
+
+
+def notify_current_approver(route, document):
+    next_step = route.steps.filter_by(status='pending').order_by(DocumentApprovalStep.order_index).first()
+    if next_step:
+        notify_user(next_step.approver_id, document.id,
+                    f'Требуется согласовать документ «{document.title}»')
 
 
 def can_view_document(doc, user):
@@ -224,6 +238,7 @@ def index():
                            organizations=organizations,
                            statuses=DOC_STATUSES,
                            priorities=DOC_PRIORITIES,
+                           can_manage_routes=Permissions.documents_manage in get_current_user_permissions(),
                            counters=counters,
                            status_filter=status,
                            category_id=category_id,
@@ -298,27 +313,45 @@ def create():
 
             # Если выбрана опция «сразу на согласование» — создаём маршрут
             if request.form.get('send_to_approval') == 'on':
-                approvers = request.form.getlist('approver_id')
-                approvers = [int(a) for a in approvers if a and a.isdigit()]
-                if approvers:
+                template_id = request.form.get('route_template_id', type=int)
+                template = DocumentRouteTemplate.query.filter_by(
+                    id=template_id, organization_id=doc.organization_id
+                ).first() if template_id and doc.organization_id else None
+                route_steps = []
+                if template:
+                    for template_step in template.steps.order_by(DocumentRouteTemplateStep.order_index).all():
+                        employee = TimeTrackingEmployee.query.filter_by(
+                            organization_id=doc.organization_id, position=template_step.position,
+                            is_active=True,
+                        ).filter(TimeTrackingEmployee.user_id.isnot(None)).first()
+                        if not employee or not employee.user or not employee.user.is_active:
+                            raise ValueError(f'Не найден активный сотрудник с должностью «{template_step.position}»')
+                        route_steps.append((employee.user_id, template_step.position, template_step.deadline_days))
+                else:
+                    approvers = request.form.getlist('approver_id')
+                    route_steps = [(int(a), None, 3) for a in approvers if a and a.isdigit()]
+                if route_steps:
                     route = DocumentApprovalRoute(
                         document_id=doc.id,
-                        name='Основной маршрут',
+                        name=template.name if template else 'Основной маршрут',
                         created_by=user.id,
                     )
                     db.session.add(route)
                     db.session.flush()
-                    for idx, ap_id in enumerate(approvers):
+                    for idx, (ap_id, position, deadline_days) in enumerate(route_steps):
                         step = DocumentApprovalStep(
                             route_id=route.id,
                             order_index=idx,
                             approver_id=ap_id,
+                            position=position,
+                            due_at=datetime.utcnow() + timedelta(days=max(1, min(deadline_days, 365))),
                             status='pending',
                         )
                         db.session.add(step)
                     doc.status = 'on_approval'
+                    notify_user(route_steps[0][0], doc.id, f'Требуется согласовать документ «{doc.title}»')
                     log_action(doc.id, 'sent_to_approval',
-                               f'Согласующие: {len(approvers)} чел.')
+                               f'Согласующие: {len(route_steps)} чел.')
 
             db.session.commit()
             flash('Документ создан', 'success')
@@ -332,11 +365,13 @@ def create():
     categories = DocumentCategory.query.order_by(DocumentCategory.name).all()
     organizations = Organization.query.order_by(Organization.name).all()
     users = User.query.filter_by(is_active=True).order_by(User.username).all()
+    org_id = request.args.get('organization_id', type=int)
+    route_templates = DocumentRouteTemplate.query.filter_by(organization_id=org_id).all() if org_id else []
     return render_template('documents/create.html',
                            categories=categories,
                            organizations=organizations,
                            users=users,
-                           priorities=DOC_PRIORITIES)
+                           priorities=DOC_PRIORITIES, route_templates=route_templates)
 
 
 @bluprint_documents.route('/view/<int:doc_id>')
@@ -384,7 +419,8 @@ def view(doc_id):
                            statuses=DOC_STATUSES,
                            priorities=DOC_PRIORITIES,
                            users=users,
-                           actions=DOC_ACTIONS)
+                           actions=DOC_ACTIONS,
+                           now=datetime.utcnow())
 
 
 @bluprint_documents.route('/view/<int:doc_id>/download/<int:version_id>')
@@ -529,10 +565,12 @@ def create_approval_route(doc_id):
             route_id=route.id,
             order_index=idx,
             approver_id=ap_id,
+            due_at=datetime.utcnow() + timedelta(days=3),
             status='pending',
         ))
 
     doc.status = 'on_approval'
+    notify_user(approvers[0], doc.id, f'Требуется согласовать документ «{doc.title}»')
     log_action(doc.id, 'route_created',
                f'Маршрут создан. Согласующих: {len(approvers)}')
     log_action(doc.id, 'sent_to_approval')
@@ -544,6 +582,7 @@ def create_approval_route(doc_id):
 
 @bluprint_documents.route('/view/<int:doc_id>/step/<int:step_id>/decide', methods=['POST'])
 @login_required
+@permissions_required([Permissions.documents_approve])
 def decide_step(doc_id, step_id):
     """Решение по шагу согласования (одобрить/отклонить)."""
     doc = Document.query.get_or_404(doc_id)
@@ -582,6 +621,7 @@ def decide_step(doc_id, step_id):
         DocumentApprovalStep.query.filter_by(route_id=step.route_id, status='pending')\
             .update({'status': 'skipped'})
         log_action(doc.id, 'rejected', f'{user.username}: {comment[:200]}')
+        notify_user(doc.author_id, doc.id, f'Документ «{doc.title}» отклонён')
     else:
         log_action(doc.id, 'approved', f'Шаг {step.order_index + 1}: {user.username}')
         # Проверяем, все ли шаги пройдены
@@ -593,6 +633,9 @@ def decide_step(doc_id, step_id):
             step.route.status = 'completed'
             step.route.completed_at = datetime.utcnow()
             log_action(doc.id, 'approved', 'Документ полностью согласован')
+            notify_user(doc.author_id, doc.id, f'Документ «{doc.title}» полностью согласован')
+        else:
+            notify_current_approver(step.route, doc)
 
     db.session.commit()
     return redirect(url_for('documents.view', doc_id=doc_id))
@@ -655,3 +698,65 @@ def my_approvals():
 
     return render_template('documents/my_approvals.html', steps=steps,
                            statuses=DOC_STATUSES)
+
+
+@bluprint_documents.route('/notifications')
+@login_required
+def notifications():
+    user = get_current_user()
+    rows = DocumentNotification.query.filter_by(user_id=user.id).order_by(
+        DocumentNotification.created_at.desc()).limit(100).all()
+    return render_template('documents/notifications.html', notifications=rows)
+
+
+@bluprint_documents.route('/notifications/<int:notification_id>/read', methods=['POST'])
+@login_required
+def read_notification(notification_id):
+    notification = DocumentNotification.query.filter_by(
+        id=notification_id, user_id=get_current_user().id).first_or_404()
+    notification.read_at = datetime.utcnow()
+    db.session.commit()
+    return redirect(url_for('documents.view', doc_id=notification.document_id))
+
+
+@bluprint_documents.route('/routes', methods=['GET', 'POST'])
+@login_required
+@permissions_required([Permissions.documents_manage])
+def route_templates():
+    organizations = Organization.query.order_by(Organization.name).all()
+    if request.method == 'POST':
+        org_id = request.form.get('organization_id', type=int)
+        name = request.form.get('name', '').strip()
+        positions = request.form.getlist('position[]')
+        deadlines = request.form.getlist('deadline_days[]')
+        if not Organization.query.get(org_id) or not name:
+            flash('Выберите организацию и укажите название маршрута', 'error')
+            return redirect(url_for('documents.route_templates'))
+        steps = []
+        for index, position in enumerate(positions):
+            position = position.strip()[:100]
+            if not position:
+                continue
+            try:
+                days = int(deadlines[index])
+            except (ValueError, IndexError):
+                days = 3
+            if not 1 <= days <= 365:
+                flash('Срок шага должен быть от 1 до 365 дней', 'error')
+                return redirect(url_for('documents.route_templates'))
+            steps.append((position, days))
+        if not steps:
+            flash('Добавьте хотя бы один шаг с должностью', 'error')
+            return redirect(url_for('documents.route_templates'))
+        template = DocumentRouteTemplate(organization_id=org_id, name=name[:200],
+                                         created_by=get_current_user().id)
+        db.session.add(template)
+        db.session.flush()
+        for index, (position, days) in enumerate(steps):
+            db.session.add(DocumentRouteTemplateStep(template_id=template.id,
+                order_index=index, position=position, deadline_days=days))
+        db.session.commit()
+        flash('Шаблон маршрута сохранён', 'success')
+        return redirect(url_for('documents.route_templates'))
+    templates = DocumentRouteTemplate.query.order_by(DocumentRouteTemplate.created_at.desc()).all()
+    return render_template('documents/routes.html', organizations=organizations, templates=templates)

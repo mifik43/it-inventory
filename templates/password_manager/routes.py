@@ -19,6 +19,7 @@ from .access import visible_entries, user_can_edit_entry
 from .disclosure import issue_secret
 from .crypto import encrypt_password, generate_password
 from .bearpass_import import import_bearpass_json
+from templates.roles.database_roles import read_roles_for_user
 
 
 # ============================================================
@@ -40,6 +41,14 @@ def vault_orgs():
 
 def folder_in_scope(folder):
     return folder.organization_id is None or folder.organization_id in {o.id for o in vault_orgs()}
+
+
+def is_super_admin(user):
+    admin_role_names = {'admin', 'superadmin'}
+    return bool(user and any(
+        role.name.strip().casefold() in admin_role_names
+        for role in read_roles_for_user(user.id, db=db.session)
+    ))
 
 
 ALLOWED_ATTACHMENT_EXT = {
@@ -104,6 +113,7 @@ def folders():
         'password_manager/folders.html',
         folders=folders_list,
         organizations=organizations,
+        is_super_admin=is_super_admin(user),
     )
 
 
@@ -502,13 +512,8 @@ def delete_folder(folder_id):
     """Удаление папки. Если есть вложенные папки/записи — требуется подтверждение."""
     folder = PasswordFolder.query.get_or_404(folder_id)
     user = get_current_user()
-    role = session.get('role')
-
-    # Проверка прав: только админ или владелец организации
-    if role not in ('admin', 'superadmin'):
-        if folder.organization_id and user.organization_id != folder.organization_id:
-            flash('Нет прав на удаление этой папки', 'error')
-            return redirect(url_for('password_manager.folders'))
+    if not is_super_admin(user):
+        abort(403)
 
     force = request.form.get('force') == '1'
     entries_count = PasswordEntry.query.filter_by(folder_id=folder_id).count()
@@ -638,7 +643,8 @@ def bulk_delete_folders():
         return redirect(url_for('password_manager.folders'))
 
     user = get_current_user()
-    role = session.get('role')
+    if not is_super_admin(user):
+        abort(403)
 
     deleted_count = 0
     skipped = []
@@ -650,13 +656,6 @@ def bulk_delete_folders():
             if not folder:
                 skipped.append(f'ID {fid}: не найдена')
                 continue
-
-            # Проверка прав
-            if role not in ('admin', 'superadmin'):
-                if (folder.organization_id
-                        and user.organization_id != folder.organization_id):
-                    skipped.append(f'«{folder.name}»: нет прав')
-                    continue
 
             delete_tree(folder, user, files)
             deleted_count += 1

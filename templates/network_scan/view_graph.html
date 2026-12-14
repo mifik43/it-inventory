@@ -107,10 +107,10 @@
                     </thead>
                     <tbody>
                         {% set dev_by_id = {} %}
-                        {% for e in graph.devices.all() %}
+                        {% for e in entries %}
                             {% set _ = dev_by_id.update({e.id: e.device.ip_address}) %}
                         {% endfor %}
-                        {% for entry in graph.devices.all() %}
+                        {% for entry in entries %}
                         {% set device = entry.device %}
                         <tr>
                             <td><strong>{{ device.ip_address }}</strong></td>
@@ -125,9 +125,9 @@
                                     <span class="text-muted">корень</span>
                                 {% endif %}
                             </td>
-                            <td>{{ entry.login or '—' }}</td>
+                            <td>—</td>
                             <td>
-                                {% if entry.password_entry_id %}
+                                {% if entry.password_entry_id in choices %}
                                     <a href="{{ url_for('password_manager.view_entry', entry_id=entry.password_entry_id) }}"
                                        class="badge bg-success text-decoration-none" target="_blank">
                                         <i class="bi bi-key"></i> в менеджере
@@ -220,30 +220,12 @@
 
                         <hr>
 
-                        <h6 class="text-muted">Учётные данные</h6>
-                        <div class="mb-2">
-                            <label class="form-label small">Логин</label>
-                            <input type="text" class="form-control form-control-sm"
-                                   id="cardLogin" autocomplete="off">
-                        </div>
-                        <div class="mb-2">
-                            <label class="form-label small">Пароль</label>
-                            <div class="input-group input-group-sm">
-                                <input type="password" class="form-control" id="cardPassword"
-                                       autocomplete="new-password"
-                                       placeholder="Оставьте пустым, чтобы не менять">
-                                <button class="btn btn-outline-secondary" type="button"
-                                        onclick="toggleCardPassword()" id="cardPwToggle">
-                                    <i class="bi bi-eye"></i>
-                                </button>
-                            </div>
-                            <div class="form-text" id="cardPwStatus"></div>
-                            <a id="cardPmLink" class="small" target="_blank" data-ui="display-none">
-                                <i class="bi bi-box-arrow-up-right"></i>
-                                Открыть в менеджере паролей
-                            </a>
-                        </div>
-
+                        <label for="cardEntry" class="form-label">Запись хранилища организации</label>
+                        <select id="cardEntry" class="form-select">
+                            <option value="">Без привязки</option>
+                            {% for id, name in choices.items() %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+                        </select>
+                        <div class="form-text">Пароль открывается только в менеджере паролей.</div>
                         <hr>
                         <h6 class="text-muted">Комментарий</h6>
                         <textarea class="form-control form-control-sm" id="cardComment"
@@ -273,8 +255,6 @@ DEVICES.forEach(d => DEVICE_BY_ID[d.id] = d);
 let network = null;
 let cardModal = null;
 let cardDevice = null;          // текущее устройство в модалке
-let cachedPassword = null;      // кэш расшифрованного пароля
-let passwordVisible = false;
 
 // ================ ВИЗУАЛИЗАЦИЯ ================
 
@@ -306,7 +286,7 @@ function renderGraph() {
         return {
             id: d.id,
             label,
-            title: lines.join('\n'),
+            title: Object.assign(document.createElement('span'), {textContent: lines.join('\n')}),
             shape: roleStyle.shape,
             color: roleStyle.color,
             font: {color: '#fff', bold: true},
@@ -379,8 +359,6 @@ function openDeviceCard(deviceId) {
     const d = DEVICE_BY_ID[deviceId];
     if (!d) return;
     cardDevice = d;
-    cachedPassword = null;
-    passwordVisible = false;
 
     document.getElementById('cardTitle').textContent =
         d.ip_address + (d.hostname && d.hostname !== 'Unknown' ? ` (${d.hostname})` : '');
@@ -392,19 +370,10 @@ function openDeviceCard(deviceId) {
     document.getElementById('cardRt').textContent = d.response_time ? `${d.response_time} мс` : '—';
 
     const portsDiv = document.getElementById('cardPorts');
-    if (d.ports && d.ports.length) {
-        portsDiv.innerHTML = d.ports.map(p =>
-            `<span class="badge bg-warning text-dark me-1">${p}</span>`
-        ).join('');
-    } else {
-        portsDiv.innerHTML = '<span class="text-muted">—</span>';
-    }
+    portsDiv.textContent = (d.ports || []).join(', ') || '—';
 
     document.getElementById('cardRole').value = d.device_role || 'other';
-    document.getElementById('cardLogin').value = d.login || '';
-    document.getElementById('cardPassword').value = '';
-    document.getElementById('cardPassword').type = 'password';
-    document.getElementById('cardPwToggle').innerHTML = '<i class="bi bi-eye"></i>';
+    document.getElementById('cardEntry').value = d.password_entry_id || '';
     document.getElementById('cardComment').value = d.comment || '';
 
     // parent select
@@ -420,76 +389,24 @@ function openDeviceCard(deviceId) {
         parentSel.appendChild(opt);
     });
 
-    // статус пароля
-    const status = document.getElementById('cardPwStatus');
-    const pmLink = document.getElementById('cardPmLink');
-    if (d.has_password) {
-        status.innerHTML = '<i class="bi bi-check-circle text-success"></i> Пароль сохранён. Введите новый, чтобы изменить.';
-        if (d.password_entry_id) {
-            pmLink.style.display = 'inline-block';
-            pmLink.href = `/passwords/entry/${d.password_entry_id}`;
-        } else {
-            pmLink.style.display = 'none';
-        }
-    } else {
-        status.innerHTML = '<i class="bi bi-info-circle text-muted"></i> Пароль не задан. Будет сохранён в менеджер паролей.';
-        pmLink.style.display = 'none';
-    }
-
     cardModal = new bootstrap.Modal(document.getElementById('deviceCardModal'));
     cardModal.show();
-}
-
-async function toggleCardPassword() {
-    const inp = document.getElementById('cardPassword');
-    const icon = document.getElementById('cardPwToggle').firstElementChild;
-
-    // уже что-то введено вручную — просто переключаем видимость
-    if (inp.value) {
-        passwordVisible = !passwordVisible;
-        inp.type = passwordVisible ? 'text' : 'password';
-        icon.className = passwordVisible ? 'bi bi-eye-slash' : 'bi bi-eye';
-        return;
-    }
-
-    if (!cardDevice || !cardDevice.has_password) return;
-
-    // подгружаем сохранённый пароль
-    if (cachedPassword === null) {
-        try {
-            const r = await fetch(`/network_graph/${GRAPH_ID}/device/${cardDevice.id}/password`);
-            const data = await r.json();
-            if (!r.ok) { alert(data.error || 'Ошибка'); return; }
-            cachedPassword = data.password || '';
-            if (!document.getElementById('cardLogin').value && data.login) {
-                document.getElementById('cardLogin').value = data.login;
-            }
-        } catch (e) {
-            alert('Ошибка загрузки пароля: ' + e.message);
-            return;
-        }
-    }
-    inp.value = cachedPassword;
-    inp.type = 'text';
-    passwordVisible = true;
-    icon.className = 'bi bi-eye-slash';
 }
 
 async function saveDeviceCard() {
     if (!cardDevice) return;
 
-    const login = document.getElementById('cardLogin').value.trim();
-    const password = document.getElementById('cardPassword').value;
+    const entry = Number(document.getElementById('cardEntry').value) || null;
     const role = document.getElementById('cardRole').value;
     const parentId = document.getElementById('cardParent').value || null;
     const comment = document.getElementById('cardComment').value;
 
     try {
         const results = await Promise.all([
-            fetch(`/network_graph/${GRAPH_ID}/device/${cardDevice.id}/credentials`, {
+            entry === cardDevice.password_entry_id ? Promise.resolve({}) : fetch(`/network_graph/${GRAPH_ID}/device/${cardDevice.id}/credentials`, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({login, password}),
+                body: JSON.stringify({password_entry_id: entry}),
             }).then(r => r.json()),
             fetch(`/network_graph/${GRAPH_ID}/device/${cardDevice.id}/hierarchy`, {
                 method: 'POST',
@@ -513,16 +430,6 @@ async function saveDeviceCard() {
             }
         }
 
-        // Обновляем локальные данные
-        cardDevice.login = login;
-        cardDevice.has_password = results[0].has_password;
-        cardDevice.password_entry_id = results[0].password_entry_id;
-        cardDevice.device_role = role;
-        cardDevice.parent_device_id = parentId ? parseInt(parentId) : null;
-        cardDevice.comment = comment;
-
-        cardModal.hide();
-        renderGraph();
         location.reload();
     } catch (e) {
         alert('Ошибка сохранения: ' + e.message);

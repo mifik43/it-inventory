@@ -12,11 +12,16 @@ PREFIX = 'v2:'
 
 
 def vault_cipher():
-    key = os.environ.get('PASSWORD_VAULT_KEY', '')
+    key = os.environ.get('PASSWORD_VAULT_KEY')
+    if not key:
+        raise ValueError('Не задан PASSWORD_VAULT_KEY.')
     try:
         return Fernet(key.encode('ascii'))
     except (ValueError, UnicodeError) as exc:
-        raise ValueError('Не настроен ключ PASSWORD_VAULT_KEY.') from exc
+        raise ValueError(
+            'Некорректный PASSWORD_VAULT_KEY: задайте Fernet-ключ '
+            'из 32 байт в URL-safe Base64.'
+        ) from exc
 
 
 def encrypt_password(plain):

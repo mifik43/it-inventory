@@ -3,6 +3,14 @@
     "configurations": [{
         "name": "IT Inventory (локально)", "type": "debugpy", "request": "launch",
         "program": "${workspaceFolder}/app.py", "cwd": "${workspaceFolder}",
+        "envFile": "${userHome}/.config/it-inventory/local.env",
+        "env": {
+            "PUBLIC_ORIGIN": "https://192.168.23.153:8000",
+            "SESSION_COOKIE_SECURE": "true",
+            "TLS_CERT_FILE": "${workspaceFolder}/certs-local/192.168.23.153.crt",
+            "TLS_KEY_FILE": "${workspaceFolder}/certs-local/192.168.23.153.key",
+            "PORT": "8000"
+        },
         "python": "${workspaceFolder}/.venv/bin/python", "console": "integratedTerminal"
     }]
 }

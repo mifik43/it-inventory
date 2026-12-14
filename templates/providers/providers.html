@@ -32,6 +32,7 @@
         <thead>
             <tr>
                 <th>Провайдер</th>
+                <th>Организация</th>
                 <th>Услуга</th>
                 <th>Договор</th>
                 <th>Скорость</th>
@@ -52,6 +53,7 @@
                         <br><small class="text-muted">{{ provider.notes }}</small>
                     {% endif %}
                 </td>
+                <td>{{ provider.organization.name if provider.organization else '—' }}</td>
                 <td>{{ provider.service_type }}</td>
                 <td>
                     {% if provider.contract_number %}
