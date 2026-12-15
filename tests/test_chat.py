@@ -367,3 +367,24 @@ def test_invite_across_sites_and_without_site(chat):
     assert admin.delete(root+'/members/2').status_code == 200
     assert invited.get(root+'/messages').status_code == 403
     assert invited.get('/chat/api/broadcast/organizations').status_code == 403
+
+
+def test_room_owner_transfer_is_limited_to_owner(chat):
+    app, _ = chat
+    owner, member, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
+    room = owner.post('/chat/api/rooms', json={'name':'Передача','is_group':True,'is_private':True,'member_ids':[2]}).json['id']
+    endpoint=f'/chat/api/rooms/{room}/owner'
+    assert member.post(endpoint, json={'user_id':1}).status_code == 403
+    assert owner.post(endpoint, json={'user_id':3}).status_code == 400
+    assert owner.post(endpoint, json={'user_id':2}).json['owner_id'] == 2
+    assert member.delete(f'/chat/api/rooms/{room}/members/1').status_code == 200
+    assert outsider.post(endpoint, json={'user_id':2}).status_code == 403
+
+
+def test_any_authenticated_user_can_join_public_room(chat):
+    app, _ = chat
+    owner, outsider = [signed_in(app, uid) for uid in (1, 3)]
+    room = owner.post('/chat/api/rooms', json={'name':'Общий','is_group':True,'is_private':False}).json['id']
+    assert room in [r['id'] for r in outsider.get('/chat/api/rooms').json]
+    assert outsider.post(f'/chat/api/rooms/{room}/join', json={}).status_code == 200
+    assert outsider.get(f'/chat/api/rooms/{room}/messages').status_code == 200

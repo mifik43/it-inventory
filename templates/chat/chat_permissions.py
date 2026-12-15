@@ -37,7 +37,9 @@ def user_can_access_room(user, room):
     if not room or not user or not user.is_active:
         return False
     return (
-        (not room.is_private and room.organization_id in get_user_org_ids(user))
+        # Public rooms are discoverable to every authenticated active user;
+        # private rooms remain restricted to explicit memberships.
+        (not room.is_private)
         or ChatRoomMember.query.filter_by(room_id=room.id, user_id=user.id).first()
         is not None
     )
@@ -45,7 +47,7 @@ def user_can_access_room(user, room):
 
 def user_can_manage_room_members(user, room):
     from .broadcast import can_broadcast
-    return user_can_access_room(user, room) and (room.creator_id == user.id or ((room.is_group or not room.is_private) and can_broadcast()))
+    return user_can_access_room(user, room) and (room.creator_id == user.id or (room.is_group and can_broadcast()))
 
 
 def user_can_delete_room(user, room):

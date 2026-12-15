@@ -166,7 +166,7 @@ def api_rooms():
     member_rooms = db.session.query(ChatRoomMember.room_id).filter_by(user_id=user.id)
     visible = (
         ChatRoom.query.filter(
-            ((~ChatRoom.is_private) & ChatRoom.organization_id.in_(get_user_org_ids(user))) | ChatRoom.id.in_(member_rooms),
+            (~ChatRoom.is_private) | ChatRoom.id.in_(member_rooms),
         )
         .order_by(ChatRoom.created_at.desc())
         .all()
@@ -192,13 +192,29 @@ def api_rooms():
                 "name": names.get(r.id, r.name),
                 "is_group": r.is_group,
                 "is_private": r.is_private,
+                "is_broadcast": r.is_broadcast,
+                "joined": ChatRoomMember.query.filter_by(room_id=r.id,user_id=user.id).first() is not None,
                 "organization_id": r.organization_id,
                 "creator_id": r.creator_id,
-                "can_manage_members": (r.is_group or not r.is_private) and (r.creator_id == user.id or global_manager),
+                "last_message_at": (db.session.query(db.func.max(ChatMessage.created_at)).filter_by(room_id=r.id).scalar() or r.created_at).isoformat(),
+                "last_message_id": db.session.query(db.func.max(ChatMessage.id)).filter_by(room_id=r.id).scalar() or 0,
+                "can_manage_members": (r.is_group or not r.is_private) and r.creator_id == user.id,
             }
             for r in visible
         ]
     )
+
+
+@bluprint_chat_routes.post('/api/rooms/<int:room_id>/join')
+@login_required
+def api_join_public_room(room_id):
+    user=get_current_user(); room=db.session.get(ChatRoom,room_id)
+    if not room or room.is_private:
+        return jsonify(error='Публичная комната не найдена или нет доступа'),404
+    if not ChatRoomMember.query.filter_by(room_id=room_id,user_id=user.id).first():
+        db.session.add(ChatRoomMember(room_id=room_id,user_id=user.id,role='member'))
+        db.session.commit()
+    return jsonify(ok=True)
 
 
 @bluprint_chat_routes.route("/api/rooms", methods=["POST"])
@@ -510,6 +526,31 @@ def api_remove_member(room_id, user_id):
 
     notify_member_removed(room.organization_id, room.id, user_id)
     return jsonify({"ok": True, "user_id": user_id})
+
+
+@bluprint_chat_routes.post("/api/rooms/<int:room_id>/owner")
+@login_required
+def api_transfer_room_owner(room_id):
+    user = get_current_user()
+    room = ChatRoom.query.filter_by(id=room_id).with_for_update().first()
+    if not room:
+        return jsonify(error="Чат не найден"), 404
+    if room.creator_id != user.id:
+        return jsonify(error="Передать права может только владелец комнаты"), 403
+    try:
+        new_owner_id = int((request.get_json() or {}).get("user_id"))
+    except (TypeError, ValueError):
+        return jsonify(error="Выберите участника"), 400
+    member = ChatRoomMember.query.filter_by(room_id=room_id, user_id=new_owner_id).first()
+    if not member or new_owner_id == user.id:
+        return jsonify(error="Новый владелец должен быть другим участником комнаты"), 400
+    old_member = ChatRoomMember.query.filter_by(room_id=room_id, user_id=user.id).first()
+    if old_member:
+        old_member.role = "member"
+    member.role = "owner"
+    room.creator_id = new_owner_id
+    db.session.commit()
+    return jsonify(ok=True, owner_id=new_owner_id)
 
 
 # ---------- Избранное ----------

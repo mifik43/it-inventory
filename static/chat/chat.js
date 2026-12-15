@@ -451,10 +451,11 @@
     catch (e) { if(e.status===401 || e.status===403){location.reload();return;} status('Список чатов: '+e.message);return; }
     const el = document.getElementById('rooms-list');
     if (!el) return;
+    rooms.sort((a,b) => Number(b.is_broadcast)-Number(a.is_broadcast) || Number(b.last_message_id||0)-Number(a.last_message_id||0) || b.id-a.id);
     el.innerHTML = rooms.length ? rooms.map(r => `
-      <div class="room-item ${r.id === currentRoom ? 'active' : ''}">
+      <div class="room-item ${r.id === currentRoom ? 'active' : ''} ${r.is_broadcast ? 'broadcast-room' : ''} ${r.last_message_id > Number(localStorage.getItem('chat.read.'+ME+'.'+r.id)||0) && r.id!==currentRoom ? 'has-unread' : ''}">
         <span class="room-name" onclick="openRoom(${r.id})">
-          ${r.is_group ? '👥' : '💬'} ${esc(r.name)}${r.is_private ? ' 🔒' : ''}
+          ${r.is_broadcast ? '📣 ' : ''}${r.is_group ? '👥' : '💬'} ${esc(r.name)}${r.is_private ? ' 🔒' : ''}${r.last_message_id > Number(localStorage.getItem('chat.read.'+ME+'.'+r.id)||0) && r.id!==currentRoom ? ' <b class="unread-badge">новое</b>' : ''}
         </span>
         <span class="room-actions">
           <button class="btn-leave" title="выйти" onclick="leaveRoom(${r.id})">⎋</button>
@@ -481,6 +482,10 @@
   }
   async function openRoom(roomId) {
     const room = rooms.find(r => r.id === roomId);
+    if(room && !room.joined){
+      if(!confirm(`Вступить в публичную комнату «${room.name}»?`))return;
+      try{await api(`/api/rooms/${roomId}/join`,{method:'POST',body:JSON.stringify({})});room.joined=true;}catch(e){alert(e.message);return;}
+    }
     sessionStorage.setItem('chat.room.'+ME, String(roomId));
     switchComposer(roomId); beforeId=null; currentRoom = roomId;
     updateComposer();
@@ -489,6 +494,9 @@
     document.body.classList.add('in-room');
     document.getElementById('members-panel').style.display = 'none'; membersPanelVisible = false;
     renderMessages(); await refresh();
+    const newest=currentMessages.reduce((max,m)=>Math.max(max,m.id||0),0);
+    localStorage.setItem('chat.read.'+ME+'.'+roomId,String(newest));
+    await loadRooms();
   }
   function showRoom(id) {
     if(!id) sessionStorage.removeItem('chat.room.'+ME);
@@ -619,8 +627,8 @@
           <div class="member-item">
             <span class="avatar" data-avatar="${avatarColor(m.user_id)}">${esc(firstLetter(m.username))}</span>
             <span>${esc(m.username)}${m.role === 'owner' ? ' <b class="badge ok">владелец</b>' : ''}</span>
-            ${amOwner && m.role !== 'owner'
-              ? `<button class="btn-kick" data-uid="${m.user_id}">✕</button>` : ''}
+            ${room?.creator_id===ME && m.role !== 'owner' ? `<button class="btn-transfer" data-uid="${m.user_id}">Передать права</button>` : ''}
+            ${amOwner && m.role !== 'owner' ? `<button class="btn-kick" data-uid="${m.user_id}">✕</button>` : ''}
           </div>`).join('')}
         ${virtual.length ? `<div class="muted" data-ui="margin-top-8px">Доступ через организацию:</div>
           ${virtual.map(m => `
@@ -638,21 +646,24 @@
   async function addMemberPrompt() {
     try {
       const users = await api(`/api/users?room_id=${currentRoom}`);
-      if (!users.length) return alert('Нет доступных пользователей');
-      const list = users.map(u =>
-        `${u.id}: ${u.username} ${u.has_identity === false ? '(НЕТ КЛЮЧА)' : ''}`
-      ).join('\n');
-      const id = prompt('ID пользователя:\n' + list);
-      if (!id) return;
-      await api(`/api/rooms/${currentRoom}/members`, {
-        method: 'POST',
-        body: JSON.stringify({ user_id: parseInt(id, 10) }),
-      });
-      await renderMembersPanel();
+      const overlay=document.getElementById('add-member-overlay'), list=document.getElementById('add-member-list');
+      list.replaceChildren();
+      if (!users.length) list.textContent='Нет доступных пользователей';
+      for(const u of users){const row=document.createElement('label');row.className='user-row';const cb=document.createElement('input');cb.type='checkbox';cb.value=u.id;
+        row.append(cb,document.createTextNode(` ${u.username} · ${u.organization_name||'Без организации'}${u.has_identity?'':' — нет ключа'}`));list.append(row);}
+      overlay.style.display='flex';
     } catch (e) { alert('Не удалось добавить: ' + e.message); }
   }
+  document.getElementById('add-member-close').onclick=async()=>{
+    const overlay=document.getElementById('add-member-overlay');
+    try{for(const cb of overlay.querySelectorAll('input[type=checkbox]:checked'))await api(`/api/rooms/${currentRoom}/members`,{method:'POST',body:JSON.stringify({user_id:Number(cb.value)})});await renderMembersPanel();}
+    catch(e){alert('Не удалось добавить участника: '+e.message);}finally{overlay.style.display='none';}
+  };
+  document.getElementById('add-member-search').oninput=e=>{const q=e.target.value.toLocaleLowerCase();for(const row of document.querySelectorAll('#add-member-list label'))row.hidden=!row.textContent.toLocaleLowerCase().includes(q);};
 
   document.addEventListener('click', async e => {
+    const transfer=e.target.closest('.btn-transfer');
+    if(transfer){e.stopPropagation();if(confirm('Передать этому участнику права владельца комнаты?'))try{await api(`/api/rooms/${currentRoom}/owner`,{method:'POST',body:JSON.stringify({user_id:Number(transfer.dataset.uid)})});await loadRooms();await renderMembersPanel();}catch(err){alert(err.message);}return;}
     const kick = e.target.closest('.btn-kick');
     if (kick) {
       e.stopPropagation();
@@ -716,7 +727,9 @@
   await Promise.all([loadRooms(),loadContacts(),loadFavorites()]);
   const previous=Number(sessionStorage.getItem('chat.room.'+ME));
   if(rooms.some(r=>r.id===previous)) await openRoom(previous);
-  if(window.io){const sock=io();sock.on('chat_refresh',refresh);sock.on('connect',refresh);}
+  if(window.io){const sock=io();sock.on('chat_refresh',async()=>{const previousUnread=rooms.some(r=>r.id!==currentRoom&&r.last_message_id>Number(localStorage.getItem('chat.read.'+ME+'.'+r.id)||0));await refresh();await loadRooms();const newUnread=rooms.some(r=>r.id!==currentRoom&&r.last_message_id>Number(localStorage.getItem('chat.read.'+ME+'.'+r.id)||0));if(newUnread){document.title='🟢 Новое сообщение · Чаты';if(document.hidden&&!previousUnread)playNotice();}});sock.on('connect',refresh);}
+  let audioContext; function playNotice(){try{audioContext ||= new AudioContext();const osc=audioContext.createOscillator(),gain=audioContext.createGain();osc.frequency.value=880;gain.gain.value=.08;osc.connect(gain);gain.connect(audioContext.destination);osc.start();osc.stop(audioContext.currentTime+.12);}catch(_){}}
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){document.title='Чаты · IT Inventory';refresh();}});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
   setInterval(()=>{if(!document.hidden)refresh();},15000);
 })().catch(e=>{document.getElementById('sync-label').textContent='Чат: '+e.message;});

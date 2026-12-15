@@ -45,7 +45,7 @@
     <div id="reply-bar" hidden><span id="reply-preview"></span> <button id="reply-cancel">Отменить ответ</button></div>
     <div id="composer-hint" role="status">Откройте чат, чтобы написать сообщение.</div>
     <div id="input-bar">
-      <input type="file" id="file-input" accept="*/*" data-ui="display-none">
+      <input type="file" id="file-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip,*/*" data-ui="display-none">
       <button disabled onclick="document.getElementById('file-input').click()" title="прикрепить">📎</button>
       <textarea rows="2" id="msg-input" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
              onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendFromInput()}"></textarea>
@@ -56,6 +56,10 @@
   <div id="create-overlay" role="dialog" aria-label="Участники нового чата"><div>
     <b>Выберите участников</b><div id="create-users-list"></div>
     <button onclick="submitCreateRoom()">Создать</button><button onclick="closeCreateDialog()">Отмена</button>
+  </div></div>
+  <div id="add-member-overlay" role="dialog" aria-label="Добавить участников"><div>
+    <h3>Добавить участников</h3><input id="add-member-search" type="search" placeholder="Поиск по имени">
+    <div id="add-member-list"></div><button id="add-member-close" type="button">Закрыть</button>
   </div></div>
   {% if can_broadcast %}<dialog id="broadcast-dialog" aria-labelledby="broadcast-title">
     <h3 id="broadcast-title">Рассылка в личные диалоги</h3>
