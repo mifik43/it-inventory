@@ -1,5 +1,9 @@
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session
+from flask import Blueprint, render_template, request, redirect, url_for, flash, session, send_from_directory, abort, current_app
 from secrets import token_hex
+from pathlib import Path
+from io import BytesIO
+import os
+from PIL import Image, UnidentifiedImageError
 from werkzeug.security import check_password_hash
 from templates.base.database_helper import db
 from models import User, Role, UserRole, Organization
@@ -67,6 +71,91 @@ def logout():
 def profile():
     user = get_current_user()
     return render_template('auth/profile.html', user=user)
+
+
+@bluprint_user_routes.route('/profile/full-name', methods=['POST'])
+@login_required
+def update_profile_full_name():
+    """Update only the signed-in user's display name; account status is untouched."""
+    user = get_current_user()
+    data = request.get_json(silent=True) if request.is_json else request.form
+    data = data or {}
+    full_name = data.get('full_name', '')
+    if not isinstance(full_name, str):
+        full_name = ''
+    full_name = ' '.join(full_name.split())
+    if len(full_name) > 200:
+        message = 'ФИО не должно превышать 200 символов.'
+        if request.is_json:
+            return {'error': message}, 400
+        flash(message, 'error')
+        return redirect(url_for('users.profile'))
+
+    user.full_name = full_name or None
+    db.session.commit()
+    logger.info('Пользователь обновил ФИО: id=%s', user.id)
+    if request.is_json:
+        return {'ok': True, 'full_name': user.full_name, 'is_active': user.is_active}
+    flash('ФИО сохранено. Учётная запись осталась активной.', 'success')
+    return redirect(url_for('users.profile'))
+
+
+@bluprint_user_routes.route('/profile/avatar', methods=['POST'])
+@login_required
+def upload_profile_avatar():
+    user = get_current_user()
+    # Include multipart headers/boundaries in the request cap; file data itself
+    # is separately limited below to 5 MiB.
+    if request.content_length and request.content_length > 5 * 1024 * 1024 + 128 * 1024:
+        flash('Размер изображения должен быть не более 5 МиБ.', 'error')
+        return redirect(url_for('users.profile'))
+    upload = request.files.get('avatar')
+    if not upload or not upload.filename:
+        flash('Выберите изображение для аватара.', 'error')
+        return redirect(url_for('users.profile'))
+    raw = upload.read(5 * 1024 * 1024 + 1)
+    if not raw or len(raw) > 5 * 1024 * 1024:
+        flash('Размер изображения должен быть не более 5 МиБ.', 'error')
+        return redirect(url_for('users.profile'))
+    try:
+        image = Image.open(BytesIO(raw))
+        if image.format not in {'JPEG', 'PNG', 'WEBP'}:
+            raise ValueError('Поддерживаются только JPEG, PNG и WebP.')
+        if image.width < 1 or image.height < 1 or image.width * image.height > 25_000_000:
+            raise ValueError('Слишком большое разрешение изображения.')
+        image = image.convert('RGB')
+        image.thumbnail((512, 512))
+        output = BytesIO()
+        image.save(output, format='JPEG', quality=88, optimize=True)
+    except (UnidentifiedImageError, OSError, ValueError):
+        flash('Не удалось прочитать изображение. Выберите JPEG, PNG или WebP.', 'error')
+        return redirect(url_for('users.profile'))
+
+    avatar_dir = Path(current_app.instance_path) / 'avatars'
+    avatar_dir.mkdir(parents=True, exist_ok=True)
+    filename = f'user-{user.id}.jpg'
+    temporary = avatar_dir / f'.{filename}.{token_hex(8)}.tmp'
+    temporary.write_bytes(output.getvalue())
+    os.replace(temporary, avatar_dir / filename)
+    user.avatar = filename
+    db.session.commit()
+    flash('Аватар обновлён.', 'success')
+    return redirect(url_for('users.profile'))
+
+
+@bluprint_user_routes.get('/avatar/<int:user_id>')
+@login_required
+def profile_avatar(user_id):
+    # Avatars are user profile data; only authenticated users may view them.
+    user = db.session.get(User, user_id)
+    if not user or not user.avatar or user.avatar != f'user-{user.id}.jpg':
+        abort(404)
+    response = send_from_directory(
+        Path(current_app.instance_path) / 'avatars', user.avatar,
+        mimetype='image/jpeg', max_age=3600,
+    )
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 
 def _reauth_limit(username):

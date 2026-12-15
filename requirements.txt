@@ -3,6 +3,7 @@ pandas
 paramiko
 jsonify
 openpyxl
+Pillow==11.3.0
 gunicorn
 Flask-SQLAlchemy==3.0.5
 Flask-Login

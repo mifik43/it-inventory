@@ -1,0 +1,3 @@
+BEGIN;
+ALTER TABLE chat_room ADD COLUMN IF NOT EXISTS is_broadcast boolean NOT NULL DEFAULT false;
+COMMIT;

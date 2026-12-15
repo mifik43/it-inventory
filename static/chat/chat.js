@@ -180,11 +180,11 @@
   function decodeMessage(m,key){
     const raw=b64decode(m.ciphertext);return JSON.parse(utf8dec(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key)));
   }
-  async function sendLargeAttachment(rid,file,quoted){
+  async function sendLargeAttachment(rid,file,quoted,displayMode='link'){
     const members=await api(`/api/rooms/${rid}/members`),keys={};
     for(const member of members)if(member.public_key)keys[member.user_id]=member.public_key;
     if(!keys[ME]||Object.keys(keys).length!==members.length)throw Error('Сначала все участники должны открыть чат и создать ключи.');
-    const chunkSize=256*1024,count=Math.ceil(file.size/chunkSize),metadata={type:'file',room_id:rid,sender_id:ME,name:file.name,mime:file.type||'application/octet-stream',size:file.size,chunk_count:count,...(quoted?{reply:quoted}:{})};
+    const chunkSize=256*1024,count=Math.ceil(file.size/chunkSize),metadata={type:'file',room_id:rid,sender_id:ME,name:file.name,mime:file.type||'application/octet-stream',size:file.size,chunk_count:count,display_mode:displayMode,...(quoted?{reply:quoted}:{})};
     const fileKey=S.randombytes_buf(32),messageKey=S.randombytes_buf(32),fileEnvelopes={},envelopes={};
     for(const [uid,pub] of Object.entries(keys)){let n=S.randombytes_buf(24);fileEnvelopes[uid]=b64encode(concat(n,S.crypto_box_easy(fileKey,n,b64decode(pub),myPriv)));n=S.randombytes_buf(24);envelopes[uid]=b64encode(concat(n,S.crypto_box_easy(messageKey,n,b64decode(pub),myPriv)));}
     const packet={keys,envelopes,ciphertext:'',message_type:'file',file_envelopes:fileEnvelopes,chunk_count:count,size:file.size};
@@ -231,6 +231,35 @@
     }catch(_){}return null;
   }
   let beforeId = null;
+  let keepMessagesAtBottom = true;
+  let suppressScrollUpdates = false;
+  let suppressScrollTimer = 0;
+  const messagesBox = document.getElementById('messages');
+  messagesBox?.addEventListener('scroll', () => {
+    if (suppressScrollUpdates) return;
+    keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+  }, {passive: true});
+  function scrollMessagesToBottom() {
+    const box = document.getElementById('messages');
+    if (!box) return;
+    keepMessagesAtBottom = true;
+    suppressScrollUpdates = true;
+    clearTimeout(suppressScrollTimer);
+    box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(() => {
+      box.scrollTop = box.scrollHeight;
+      requestAnimationFrame(() => {
+        box.scrollTop = box.scrollHeight;
+        suppressScrollTimer = setTimeout(() => {
+          suppressScrollUpdates = false;
+        }, 100);
+      });
+    });
+  }
+  function stickToBottomSoon() {
+    scrollMessagesToBottom();
+    [50, 150, 350].forEach(delay => setTimeout(scrollMessagesToBottom, delay));
+  }
   document.getElementById('older').onclick=()=>{
     if(currentMessages.length){beforeId=currentMessages[0].id;refresh();}
   };
@@ -244,6 +273,13 @@
       const old=list.some(m=>m.key_version!==-1)?await api(`/api/rooms/${rid}/legacy-keys`):[];
       if(currentRoom!==rid||sequence!==seq)return;
       currentMessages=list;legacy=old;renderMessages();
+      // Reading advances only while this room is actually open and visible.
+      // Merely refreshing the sidebar must never clear another room's unread state.
+      if(!document.hidden){
+        const newest=list.reduce((max,message)=>Math.max(max,message.id||0),0);
+        const readKey='chat.read.'+ME+'.'+rid;
+        localStorage.setItem(readKey,String(Math.max(newest,Number(localStorage.getItem(readKey)||0))));
+      }
       document.getElementById('older').hidden=list.length<40;
       document.getElementById('latest').hidden=!beforeId;
     }catch(e){if(sequence===seq)status(e.message);}
@@ -386,6 +422,10 @@
   function renderMessages() {
     const box = document.getElementById('messages');
     if (!box) return;
+    const oldRows = [...box.querySelectorAll('.msg[id]')];
+    const anchor = oldRows.find(row => row.getBoundingClientRect().bottom > box.getBoundingClientRect().top);
+    const anchorId = anchor?.id;
+    const anchorOffset = anchor ? anchor.getBoundingClientRect().top - box.getBoundingClientRect().top : 0;
     blobUrls.forEach(url => URL.revokeObjectURL(url)); blobUrls = [];
     if (!currentRoom){box.textContent='Выберите чат';return;}
     if (!currentMessages.length) {
@@ -409,7 +449,9 @@
         if(!blob){body=esc(m.attachmentError||'Загрузка файла…');} else {
         const url = typeof blob==='string'?blob:URL.createObjectURL(blob); if(typeof blob!=='string')blobUrls.push(url);
         const preview=String(plain.mime||'').startsWith('video/')?`<video controls preload="none" playsinline src="${url}" data-ui="max-width-100%-max-height-320px"></video><br>`:'';
-        body = `${preview}<a class="file-link" href="${url}" download="${esc(plain.name)}">📎 ${esc(plain.name)} <span class="muted">(${(plain.size/1024/1024).toFixed(1)} МБ)</span></a>`;
+        const imagePreview=plain.display_mode==='inline' && String(plain.mime||'').startsWith('image/')
+          ? `<img class="chat-image" src="${url}" alt="${esc(plain.name)}" loading="lazy">` : '';
+        body = `${imagePreview}${imagePreview?'<br>':''}${preview}<a class="file-link" href="${url}" download="${esc(plain.name)}">📎 ${esc(plain.name)} <span class="muted">(${(plain.size/1024/1024).toFixed(1)} МБ)</span></a>`;
         }
       } else if (plain) {
         body = esc(plain.text);
@@ -438,7 +480,14 @@
           </div>
         </div>`;
     }).join('') || '<div class="empty-chat">На этой странице совпадений нет</div>';
-    box.scrollTop = box.scrollHeight;
+    if (keepMessagesAtBottom) {
+      scrollMessagesToBottom();
+    } else if (anchorId) {
+      const restored = document.getElementById(anchorId);
+      if (restored) {
+        box.scrollTop += restored.getBoundingClientRect().top - box.getBoundingClientRect().top - anchorOffset;
+      }
+    }
   }
 
   async function deleteOwn(id) {
@@ -488,6 +537,7 @@
     }
     sessionStorage.setItem('chat.room.'+ME, String(roomId));
     switchComposer(roomId); beforeId=null; currentRoom = roomId;
+    keepMessagesAtBottom = true;
     updateComposer();
     document.getElementById('chat-title').textContent = room ? room.name : '';
     currentMessages = [];
@@ -495,7 +545,8 @@
     document.getElementById('members-panel').style.display = 'none'; membersPanelVisible = false;
     renderMessages(); await refresh();
     const newest=currentMessages.reduce((max,m)=>Math.max(max,m.id||0),0);
-    localStorage.setItem('chat.read.'+ME+'.'+roomId,String(newest));
+    const readKey='chat.read.'+ME+'.'+roomId;
+    localStorage.setItem(readKey,String(Math.max(newest,Number(localStorage.getItem(readKey)||0))));
     await loadRooms();
   }
   function showRoom(id) {
@@ -709,18 +760,32 @@
     if (!text || busy || !rid || !identity) return;
     busy = true;
     const quoted=reply;
-    try {beforeId=null;await send(rid,{type:'text',text,...(quoted?{reply:quoted}:{})}); if(currentRoom===rid && reply===quoted)setReply(null); if(currentRoom===rid && input.value.trim()===text) input.value='';
+    try {beforeId=null;keepMessagesAtBottom=true;await send(rid,{type:'text',text,...(quoted?{reply:quoted}:{})});stickToBottomSoon(); if(currentRoom===rid && reply===quoted)setReply(null); if(currentRoom===rid && input.value.trim()===text) input.value='';
       if(currentRoom!==rid && drafts.get(rid)?.text.trim()===text && drafts.get(rid)?.reply===quoted) drafts.delete(rid);}
     catch(e){alert(e.message);} finally {busy=false;}
   };
+  async function sendFile(file){
+    const rid=currentRoom, quoted=reply;
+    if(!rid)throw Error('Сначала откройте чат.');
+    if(file.size>200*1024*1024)throw Error('Максимальный размер файла — 200 МБ');
+    // Older/cached templates may not contain the display preference yet.
+    // Prefer inline images in that case instead of aborting the upload.
+    const inlineImages=document.getElementById('show-images-inline')?.checked ?? true;
+    const displayMode=inlineImages?'inline':'link';
+    if(file.size>1024*1024)await sendLargeAttachment(rid,file,quoted,displayMode);
+    else await send(rid,{type:'file',name:file.name,mime:file.type||'application/octet-stream',display_mode:displayMode,size:file.size,data_b64:b64encode(new Uint8Array(await file.arrayBuffer())),...(quoted?{reply:quoted}:{})});
+    stickToBottomSoon();
+    if(currentRoom===rid && reply===quoted)setReply(null);
+  }
   document.getElementById('file-input').onchange = async e => {
-    const file=e.target.files[0], rid=currentRoom, quoted=reply; e.target.value=''; if(!file)return;
-    try {if(file.size>200*1024*1024)throw Error('Максимальный размер файла — 200 МБ');
-      if(file.size>1024*1024)await sendLargeAttachment(rid,file,quoted);
-      else await send(rid,{type:'file',name:file.name,size:file.size,data_b64:b64encode(new Uint8Array(await file.arrayBuffer())),...(quoted?{reply:quoted}:{})});
-      if(currentRoom===rid && reply===quoted)setReply(null);}
-    catch(err){alert(err.message);}
+    const files=[...e.target.files];e.target.value='';
+    for(const file of files)try{await sendFile(file);}catch(err){alert(`${file.name}: ${err.message}`);}
   };
+  const dropTarget=document.getElementById('main');let dragDepth=0;
+  dropTarget.addEventListener('dragenter',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();dragDepth++;dropTarget.classList.add('chat-drop-active');});
+  dropTarget.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault();});
+  dropTarget.addEventListener('dragleave',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();if(--dragDepth<=0){dragDepth=0;dropTarget.classList.remove('chat-drop-active');}});
+  dropTarget.addEventListener('drop',async e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;dropTarget.classList.remove('chat-drop-active');for(const file of [...e.dataTransfer.files])try{await sendFile(file);}catch(err){alert(`${file.name}: ${err.message}`);}});
   window.setupBroadcast({api,send,refresh,ready:()=>Boolean(identity)});
   try {await initIdentity();} catch(e) {offerNewDeviceKey('Не удалось загрузить ключ: '+e.message+' Нажмите «Сгенерировать ключ», чтобы создать ключ на этом устройстве.');}
   updateComposer();

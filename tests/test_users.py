@@ -58,6 +58,7 @@ def test_profile_unauthorized(client):
     response = client.get('/users/profile')
     assert response.status_code == 401  # Redirect to login
 
+
 def test_change_password(logged_in_admin):
     """Тест изменения пароля"""
     from models import User, db

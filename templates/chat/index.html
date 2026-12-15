@@ -45,8 +45,9 @@
     <div id="reply-bar" hidden><span id="reply-preview"></span> <button id="reply-cancel">Отменить ответ</button></div>
     <div id="composer-hint" role="status">Откройте чат, чтобы написать сообщение.</div>
     <div id="input-bar">
-      <input type="file" id="file-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip,*/*" data-ui="display-none">
+      <input type="file" id="file-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip,*/*" multiple data-ui="display-none">
       <button disabled onclick="document.getElementById('file-input').click()" title="прикрепить">📎</button>
+      <label id="image-display-choice" title="Как показывать отправленные изображения"><input type="checkbox" id="show-images-inline" checked> Показывать изображения в чате</label>
       <textarea rows="2" id="msg-input" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
              onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendFromInput()}"></textarea>
       <button disabled class="send" onclick="sendFromInput()" title="отправить">➤</button>
@@ -76,6 +77,6 @@
   <script src="/static/js/socket.io.js"></script>
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
-  <script src="/static/chat/chat.js?v=15"></script>
+  <script src="/static/chat/chat.js?v=19"></script>
 </body>
 </html>

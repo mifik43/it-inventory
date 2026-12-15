@@ -136,6 +136,10 @@ try:
         a,
         "return document.querySelector('#messages').textContent.includes('Проверка связи')",
     )
+    assert run(
+        a,
+        "return document.querySelector('#messages').scrollHeight-document.querySelector('#messages').scrollTop-document.querySelector('#messages').clientHeight<80",
+    )
     run(b, "loadRooms().then(()=>openRoom(1))")
     wait(
         b,

@@ -4,6 +4,7 @@ import base64
 import os
 import subprocess
 import uuid
+from io import BytesIO
 from sqlalchemy.engine import URL
 from pathlib import Path
 
@@ -45,6 +46,8 @@ def chat_app():
     app.config.update(TESTING=True, SECRET_KEY="test-only", CHAT_KEY_ENCRYPTION_KEY="cZsPpJ4lb0Y15W_xzCMx8kCDg_99lGv66UGYb8M9zGQ=", SQLALCHEMY_DATABASE_URI=uri)
     db.init_app(app)
     app.register_blueprint(bluprint_chat_routes)
+    from templates.auth.users import bluprint_user_routes
+    app.register_blueprint(bluprint_user_routes)
     socket = SocketIO(app, async_mode="threading")
     register_chat_handlers(socket)
     with app.app_context():
@@ -388,3 +391,77 @@ def test_any_authenticated_user_can_join_public_room(chat):
     assert room in [r['id'] for r in outsider.get('/chat/api/rooms').json]
     assert outsider.post(f'/chat/api/rooms/{room}/join', json={}).status_code == 200
     assert outsider.get(f'/chat/api/rooms/{room}/messages').status_code == 200
+
+
+def test_room_list_is_ordered_by_latest_message(chat):
+    app, _ = chat
+    client = signed_in(app, 1)
+    first = client.post('/chat/api/rooms', json={'name':'Первая','is_group':True}).json['id']
+    second = client.post('/chat/api/rooms', json={'name':'Вторая','is_group':True}).json['id']
+    with app.app_context():
+        db.session.add(ChatMessage(room_id=first, sender_id=1, ciphertext='x', counter=0))
+        db.session.commit()
+        db.session.add(ChatMessage(room_id=second, sender_id=1, ciphertext='x', counter=0))
+        db.session.commit()
+    response = client.get('/chat/api/rooms')
+    assert response.status_code == 200
+    assert response.json[0]['id'] == second
+    assert response.json[0]['last_message_id'] > response.json[1]['last_message_id']
+
+
+def test_profile_full_name_update_does_not_deactivate_account(chat):
+    app, _ = chat
+    client = signed_in(app, 1)
+    response = client.post('/users/profile/full-name', json={'full_name':'  Петров   Пётр Петрович '})
+    assert response.status_code == 200
+    assert response.json == {'ok':True,'full_name':'Петров Пётр Петрович','is_active':True}
+    with app.app_context():
+        assert db.session.get(User, 1).is_active is True
+
+
+def test_profile_edit_button_opens_name_form(chat):
+    from jinja2 import DictLoader, ChoiceLoader
+
+    app, _ = chat
+    app.jinja_loader = ChoiceLoader([
+        DictLoader({'base/base.html': '{% block content %}{% endblock %}'}),
+        app.jinja_loader,
+    ])
+    client = signed_in(app, 1)
+    response = client.get('/users/profile')
+    assert response.status_code == 200
+    assert b'id="edit-profile-button"' in response.data
+    assert b'id="edit-profile-details"' in response.data
+    assert b"document.getElementById('edit-profile-details').open = true" in response.data
+
+
+def test_profile_full_name_update_requires_login(chat):
+    app, _ = chat
+    assert app.test_client().post('/users/profile/full-name', json={'full_name':'Иванов Иван'}).status_code == 401
+
+
+def test_avatar_upload_is_validated_private_and_keeps_account_active(chat, tmp_path):
+    from PIL import Image
+
+    app, _ = chat
+    app.instance_path = str(tmp_path)
+    client = signed_in(app, 1)
+    image = Image.new('RGB', (32, 24), color='blue')
+    content = BytesIO()
+    image.save(content, format='PNG')
+    response = client.post('/users/profile/avatar', data={
+        'avatar': (BytesIO(content.getvalue()), 'avatar.png')
+    }, content_type='multipart/form-data')
+    assert response.status_code == 302
+    with app.app_context():
+        user = db.session.get(User, 1)
+        assert user.avatar == 'user-1.jpg'
+        assert user.is_active is True
+    assert client.get('/users/avatar/1').status_code == 200
+    assert app.test_client().get('/users/avatar/1').status_code == 401
+
+    invalid = client.post('/users/profile/avatar', data={
+        'avatar': (BytesIO(b'not an image'), 'avatar.png')
+    }, content_type='multipart/form-data')
+    assert invalid.status_code == 302
+    assert client.get('/users/avatar/1').status_code == 200

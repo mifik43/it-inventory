@@ -11,10 +11,9 @@
                     <h5 class="mb-0"><i class="bi bi-person-circle me-2"></i>Профиль пользователя</h5>
                 </div>
                 <div class="card-body text-center">
-                    <!-- Аватар (временный вариант - иконка или Gravatar) -->
                     <div class="mb-3">
                         {% if user.avatar %}
-                            <img src="{{ user.avatar }}" alt="Avatar" class="rounded-circle img-fluid" data-ui="width-120px-height-120px-object-fit-cover">
+                            <img src="{{ url_for('users.profile_avatar', user_id=user.id) }}" alt="Аватар {{ user.username }}" class="rounded-circle img-fluid" data-ui="width-120px-height-120px-object-fit-cover">
                         {% else %}
                             <div class="bg-secondary rounded-circle d-inline-flex align-items-center justify-content-center" data-ui="width-120px-height-120px">
                                 <i class="bi bi-person-fill text-white" data-ui="font-size-4rem"></i>
@@ -22,6 +21,7 @@
                         {% endif %}
                     </div>
                     <h4>{{ user.username }}</h4>
+                    <p class="mb-1"><strong>ФИО:</strong> {{ user.full_name or 'Не указано' }}</p>
                     <p class="text-muted">{{ user.email }}</p>
                     
                     <!-- Дополнительная информация -->
@@ -41,9 +41,26 @@
                     </div>
 
                     <hr>
-                    <a href="{{ url_for('users.profile') }}" class="btn btn-outline-primary btn-sm">
+                    <button type="button" id="edit-profile-button" class="btn btn-outline-primary btn-sm"
+                            onclick="document.getElementById('edit-profile-details').open = true; document.getElementById('profile-full-name').focus();">
                         <i class="bi bi-pencil-square"></i> Редактировать профиль
-                    </a>
+                    </button>
+                    <form method="post" action="{{ url_for('users.upload_profile_avatar') }}" enctype="multipart/form-data" class="mt-3 text-start">
+                        <label for="profile-avatar" class="form-label">Установить аватар</label>
+                        <input id="profile-avatar" type="file" name="avatar" class="form-control mb-2"
+                               accept="image/jpeg,image/png,image/webp" required>
+                        <div class="form-text mb-2">JPEG, PNG или WebP; не более 5 МиБ. Изображение будет приведено к квадратному аватару.</div>
+                        <button type="submit" class="btn btn-outline-primary btn-sm">Загрузить аватар</button>
+                    </form>
+                    <details id="edit-profile-details" class="text-start mt-3">
+                        <summary class="btn btn-outline-secondary btn-sm">Изменить ФИО</summary>
+                        <form method="post" action="{{ url_for('users.update_profile_full_name') }}" class="mt-2" autocomplete="on">
+                            <label for="profile-full-name" class="form-label">Фамилия, имя, отчество</label>
+                            <input id="profile-full-name" name="full_name" class="form-control mb-2"
+                                   maxlength="200" autocomplete="name" value="{{ user.full_name or '' }}" required>
+                            <button type="submit" class="btn btn-primary btn-sm">Сохранить ФИО</button>
+                        </form>
+                    </details>
                 </div>
             </div>
 
