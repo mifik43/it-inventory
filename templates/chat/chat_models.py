@@ -35,6 +35,7 @@ class ChatRoom(db.Model):
     organization_id = db.Column(db.Integer, db.ForeignKey('organizations.id'), nullable=False)
     is_group = db.Column(db.Boolean, default=False)
     is_private = db.Column(db.Boolean, default=False, nullable=False)
+    is_broadcast = db.Column(db.Boolean, default=False, nullable=False)
     creator_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 

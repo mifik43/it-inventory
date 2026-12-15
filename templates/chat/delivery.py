@@ -211,6 +211,7 @@ def register_delivery(bp):
             from .broadcast import verify_target
 
             verify_target(user, room, packet["broadcast"])
+            room.is_broadcast = True
         people = roster(room)
         keys = {str(p["user_id"]): p["public_key"] for p in people if p["public_key"]}
         if str(user.id) not in keys or (room.is_private and len(keys) != len(people)):

@@ -280,6 +280,11 @@ def activity_report():
 @bluprint_organizations_routes.route('/switch/<org_id>')
 @login_required
 def switch_organization(org_id):
+    # Keep the user on the page where the organization switch was initiated.
+    # Accept only local paths to prevent an open-redirect vulnerability.
+    next_url = request.args.get('next', '')
+    if not next_url.startswith('/') or next_url.startswith('//') or '\\' in next_url:
+        next_url = url_for('index')
     user = get_current_user()
     user_permissions = get_current_user_permissions()
     logger.info(f"Переключение организации: пользователь {user.username}, роль {user}, целевая организация {org_id}")
@@ -289,16 +294,16 @@ def switch_organization(org_id):
             session['current_org_id'] = org_id
             session.modified = True
             logger.info(f"SESSION после установки (superadmin all): {dict(session)}")
-            return redirect(url_for('index'))
+            return redirect(next_url)
         org = Organization.query.get(org_id)
         if org:
             session['current_org_id'] = org_id
             session.modified = True
             logger.info(f"SESSION после установки (superadmin org): {dict(session)}")
-            return redirect(url_for('index'))
+            return redirect(next_url)
         else:
             flash('Организация не найдена', 'error')
-            return redirect(url_for('index'))
+            return redirect(next_url)
 
     # Для остальных — проверка доступа
     visible = get_user_visible_organizations(user)
@@ -311,11 +316,11 @@ def switch_organization(org_id):
 
     if str(org_id) not in visible_ids:
         flash('Нет доступа к этой организации', 'error')
-        return redirect(url_for('index'))
+        return redirect(next_url)
 
     
 
     session['current_org_id'] = org_id
     session.modified = True
     logger.info(f"SESSION после установки (обычный пользователь): {dict(session)}")
-    return redirect(url_for('index'))
+    return redirect(next_url)

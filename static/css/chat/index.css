@@ -59,6 +59,13 @@ body {
   background: var(--panel-2);
   border-left-color: var(--accent);
 }
+.room-item.has-unread { animation: unread-green 1s ease-in-out infinite alternate; }
+.room-item.broadcast-room { order: -1; border-left-color: #dc3545; }
+.room-item.broadcast-room.has-unread { animation: broadcast-red .7s ease-in-out infinite alternate; }
+.unread-badge { color: #fff; background: #198754; padding: 2px 6px; border-radius: 999px; font-size: 10px; }
+@keyframes unread-green { from { background: transparent; } to { background: rgba(25,135,84,.28); } }
+@keyframes broadcast-red { from { background: transparent; } to { background: rgba(220,53,69,.38); } }
+@media (prefers-reduced-motion: reduce) { .room-item.has-unread { animation: none; outline: 2px solid #198754; } }
 .room-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-actions { display: none; gap: 4px; }
 .room-item:hover .room-actions, .room-item.active .room-actions { display: flex; }
