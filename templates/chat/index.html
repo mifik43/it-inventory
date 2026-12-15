@@ -10,13 +10,17 @@
   <link rel="manifest" href="/static/chat/manifest.json">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
+  <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
 <body>
   <div id="sidebar">
     <a href="/">← В инвентаризацию</a>
     <details data-ui="padding-0-12px"><summary>Резервная копия ключа</summary><button id="backup">Экспорт ключа</button><label>Импорт ключа <input id="restore" type="file" accept=".json" data-ui="max-width-110px"></label></details>
     <section>Чаты <button onclick="openCreateRoomDialog()" title="новый чат">＋</button></section>
+    <section>Сообщества <button type="button" onclick="createCommunity()" title="создать сообщество">＋</button></section>
     {% if can_broadcast %}<button id="broadcast-open">Рассылка</button>{% endif %}
+    <label class="chat-search-label" for="room-search">Поиск по чатам</label>
+    <input id="room-search" type="search" placeholder="Название чата…" autocomplete="off">
     <div id="rooms-list"></div>
     <section>Контакты</section>
     <div id="contacts-list"></div>
@@ -37,8 +41,10 @@
     </div>
     <div id="members-panel" data-ui="display-none"></div>
     <div><button hidden id="older">← Более ранние</button> <button hidden id="latest">К последним</button></div>
-    <details><summary>Поиск и избранное</summary><label>На этой странице истории: <input type="search" id="message-search" placeholder="Текст или название файла"></label>
+    <details id="chat-tools"><summary>Поиск и избранное</summary><label>Поиск по текущему чату: <input type="search" id="message-search" placeholder="Текст или название файла"></label>
       <label><input type="checkbox" id="only-favorites"> Только избранное</label>
+      <button id="show-favorites" type="button">Быстро найти избранное</button>
+      <button id="show-pinned" type="button">📌 Закреплённые сообщения</button>
       <button id="history-search">Искать по всей истории</button><button hidden id="stop-search">Остановить</button>
       <span id="history-status" role="status"></span><div id="history-results" data-ui="max-height-20dvh-overflow-auto"></div></details>
     <div id="messages"></div>
@@ -77,6 +83,6 @@
   <script src="/static/js/socket.io.js"></script>
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
-  <script src="/static/chat/chat.js?v=19"></script>
+  <script src="/static/chat/chat.js?v=23"></script>
 </body>
 </html>

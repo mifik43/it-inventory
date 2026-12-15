@@ -36,11 +36,32 @@ class ChatRoom(db.Model):
     is_group = db.Column(db.Boolean, default=False)
     is_private = db.Column(db.Boolean, default=False, nullable=False)
     is_broadcast = db.Column(db.Boolean, default=False, nullable=False)
+    community_id = db.Column(db.Integer, db.ForeignKey('chat_community.id', ondelete='SET NULL'), nullable=True, index=True)
     creator_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     organization = db.relationship('Organization')
     creator = db.relationship('User')
+    community = db.relationship('ChatCommunity', backref='rooms')
+
+
+class ChatCommunity(db.Model):
+    __tablename__ = 'chat_community'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    organization_id = db.Column(db.Integer, db.ForeignKey('organizations.id'), nullable=False)
+    creator_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    is_private = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ChatCommunityMember(db.Model):
+    __tablename__ = 'chat_community_member'
+    id = db.Column(db.Integer, primary_key=True)
+    community_id = db.Column(db.Integer, db.ForeignKey('chat_community.id', ondelete='CASCADE'), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    role = db.Column(db.String(20), nullable=False, default='member')
+    __table_args__ = (db.UniqueConstraint('community_id', 'user_id', name='uq_community_member'),)
 
 
 class ChatRoomMember(db.Model):
@@ -135,6 +156,16 @@ class FavoriteMessage(db.Model):
     __table_args__ = (
         db.UniqueConstraint('user_id', 'message_id', name='uq_favorite_pair'),
     )
+
+
+class PinnedMessage(db.Model):
+    __tablename__ = 'chat_pinned_message'
+    id = db.Column(db.Integer, primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'), nullable=False, index=True)
+    message_id = db.Column(db.Integer, db.ForeignKey('chat_message.id', ondelete='CASCADE'), nullable=False)
+    pinned_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    __table_args__ = (db.UniqueConstraint('room_id', 'message_id', name='uq_room_pinned_message'),)
 
 
 class Contact(db.Model):

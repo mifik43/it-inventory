@@ -78,14 +78,15 @@ def register_chat_handlers(socketio):
         return {"ok": True}
 
 
-def notify_users(user_ids):
+def notify_users(user_ids, room_id=None, sender_id=None):
     if _socketio_ref:
+        payload = {"room_id": room_id, "sender_id": sender_id}
         for uid in set(user_ids):
-            _socketio_ref.emit("chat_refresh", room=f"user_{uid}")
+            _socketio_ref.emit("chat_refresh", payload, room=f"user_{uid}")
 
 
 def notify_member_added(org_id, room_id, user_id):
-    notify_users([user_id])
+    notify_users([user_id], room_id=room_id)
 
 
 notify_member_removed = notify_member_added

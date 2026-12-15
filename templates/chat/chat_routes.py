@@ -1,6 +1,5 @@
 from .broadcast import can_broadcast, register_broadcast
 from flask import Blueprint, render_template, request, jsonify, abort, Response
-import base64
 import json
 import secrets
 from templates.base.requirements import login_required, get_current_user
@@ -16,6 +15,9 @@ from templates.chat.chat_models import (
     Contact,
     ChatAttachment,
     ChatAttachmentChunk,
+    PinnedMessage,
+    ChatCommunity,
+    ChatCommunityMember,
 )
 from templates.chat.chat_permissions import (
     get_user_org_ids,
@@ -23,6 +25,8 @@ from templates.chat.chat_permissions import (
     user_can_delete_room,
     user_can_manage_room_members,
     get_default_creation_org_id,
+    user_can_access_community,
+    user_can_manage_community,
 )
 
 # Имя с опечаткой оставлено как основной экспорт (совместимость с app.py),
@@ -105,7 +109,7 @@ def create_chat_attachment(room_id):
     row.message_id = message.id
     db.session.commit()
     from templates.chat.chat_events import notify_users
-    notify_users(int(i) for i in expected)
+    notify_users((int(i) for i in expected), room_id=room_id, sender_id=user.id)
     return jsonify(id=attachment_id), 201
 
 
@@ -166,10 +170,15 @@ def api_rooms():
     member_rooms = db.session.query(ChatRoomMember.room_id).filter_by(user_id=user.id)
     visible = (
         ChatRoom.query.filter(
-            (~ChatRoom.is_private) | ChatRoom.id.in_(member_rooms),
+            ((~ChatRoom.is_private) & ChatRoom.community_id.is_(None)) | ChatRoom.id.in_(member_rooms),
         )
         .all()
     )
+    community_room_ids = db.session.query(ChatRoom.id).join(
+        ChatCommunityMember, ChatCommunityMember.community_id == ChatRoom.community_id
+    ).filter(ChatCommunityMember.user_id == user.id)
+    community_rooms = ChatRoom.query.filter(ChatRoom.id.in_(community_room_ids)).all()
+    visible = list({room.id: room for room in [*visible, *community_rooms]}.values())
     from models import User
 
     dm_ids = [r.id for r in visible if r.is_private and not r.is_group]
@@ -183,7 +192,6 @@ def api_rooms():
         if dm_ids
         else {}
     )
-    global_manager = can_broadcast()
     last_message_ids = {
         room_id: message_id
         for room_id, message_id in db.session.query(
@@ -191,6 +199,24 @@ def api_rooms():
         ).filter(ChatMessage.room_id.in_([r.id for r in visible] or [-1]))
          .group_by(ChatMessage.room_id).all()
     }
+    import json
+    try:
+        read_markers = json.loads(request.args.get("read_after", "{}"))
+        if not isinstance(read_markers, dict):
+            read_markers = {}
+    except (TypeError, ValueError):
+        read_markers = {}
+    unread_counts = {}
+    for room in visible:
+        try:
+            read_id = max(0, int(read_markers.get(str(room.id), 0)))
+        except (TypeError, ValueError):
+            read_id = 0
+        unread_counts[room.id] = db.session.query(db.func.count(ChatMessage.id)).filter(
+            ChatMessage.room_id == room.id,
+            ChatMessage.id > read_id,
+            ChatMessage.sender_id != user.id,
+        ).scalar() or 0
     visible.sort(key=lambda room: (
         bool(room.is_broadcast),
         last_message_ids.get(room.id, 0),
@@ -204,11 +230,15 @@ def api_rooms():
                 "is_group": r.is_group,
                 "is_private": r.is_private,
                 "is_broadcast": r.is_broadcast,
+                "community_id": r.community_id,
+                "community_name": r.community.name if r.community_id and r.community else None,
+                "pinned_count": PinnedMessage.query.filter_by(room_id=r.id).count(),
                 "joined": ChatRoomMember.query.filter_by(room_id=r.id,user_id=user.id).first() is not None,
                 "organization_id": r.organization_id,
                 "creator_id": r.creator_id,
                 "last_message_at": (db.session.query(db.func.max(ChatMessage.created_at)).filter_by(room_id=r.id).scalar() or r.created_at).isoformat(),
                 "last_message_id": last_message_ids.get(r.id, 0),
+                "unread_count": unread_counts.get(r.id, 0),
                 "can_manage_members": (r.is_group or not r.is_private) and r.creator_id == user.id,
             }
             for r in visible
@@ -220,7 +250,7 @@ def api_rooms():
 @login_required
 def api_join_public_room(room_id):
     user=get_current_user(); room=db.session.get(ChatRoom,room_id)
-    if not room or room.is_private:
+    if not room or room.is_private or room.community_id:
         return jsonify(error='Публичная комната не найдена или нет доступа'),404
     if not ChatRoomMember.query.filter_by(room_id=room_id,user_id=user.id).first():
         db.session.add(ChatRoomMember(room_id=room_id,user_id=user.id,role='member'))
@@ -245,6 +275,16 @@ def api_create_room():
     # Пользователь без видимых организаций создавать чаты не может.
     if org_id is None:
         return jsonify({"error": "Нет доступных организаций для создания чата"}), 403
+    community_id = data.get('community_id')
+    community = None
+    if community_id is not None:
+        try: community_id = int(community_id)
+        except (TypeError, ValueError): return jsonify(error='Неверный ID сообщества'), 400
+        community = db.session.get(ChatCommunity, community_id)
+        if not user_can_access_community(user, community) or not user_can_manage_community(user, community):
+            return jsonify(error='Нет прав создавать чат в этом сообществе'), 403
+        if community.organization_id != org_id:
+            return jsonify(error='Организация сообщества не совпадает'), 400
 
     # Список участников, выбранных при создании
     member_ids = data.get("member_ids") or []
@@ -286,6 +326,7 @@ def api_create_room():
             is_group=bool(data.get("is_group", False)),
             is_private=bool(data.get("is_private", False)),
             creator_id=user.id,
+            community_id=community.id if community else None,
         )
         db.session.add(room)
         db.session.flush()
@@ -297,7 +338,13 @@ def api_create_room():
                 role="owner",
             )
         )
+        if community:
+            for community_member in ChatCommunityMember.query.filter_by(community_id=community.id).all():
+                if community_member.user_id != user.id and community_member.user_id not in member_ids:
+                    member_ids.append(community_member.user_id)
         for mid in member_ids:
+            if ChatRoomMember.query.filter_by(room_id=room.id, user_id=mid).first():
+                continue
             db.session.add(
                 ChatRoomMember(
                     room_id=room.id,
@@ -370,8 +417,10 @@ def api_room_messages(room_id):
     messages = (query.order_by(ChatMessage.id.desc()).limit(limit).all())[::-1]
 
     from templates.chat.delivery import serialize
-
-    return jsonify([serialize(m, user.id) for m in messages])
+    pinned_ids = {row[0] for row in db.session.query(PinnedMessage.message_id).filter_by(room_id=room.id).all()}
+    result = [serialize(message, user.id) for message in messages]
+    for item in result: item['pinned'] = item['id'] in pinned_ids
+    return jsonify(result)
 
 
 @bluprint_chat_routes.route("/api/rooms/<int:room_id>", methods=["DELETE"])
@@ -397,6 +446,7 @@ def api_delete_room(room_id):
         )
     ).delete(synchronize_session=False)
     ChatMessage.query.filter_by(room_id=rid).delete(synchronize_session=False)
+    PinnedMessage.query.filter_by(room_id=rid).delete(synchronize_session=False)
     ChatRoomMember.query.filter_by(room_id=rid).delete(synchronize_session=False)
     GroupSenderKey.query.filter_by(room_id=rid).delete(synchronize_session=False)
     db.session.delete(room)
@@ -445,6 +495,7 @@ def api_list_users():
             {
                 "id": u.id,
                 "username": getattr(u, "username", None) or f"user#{u.id}",
+                "avatar": f"/users/avatar/{u.id}" if u.avatar else None,
                 "organization_id": getattr(u, "organization_id", None),
                 "organization_name": org_names.get(getattr(u, "organization_id", None)),
                 "has_identity": u.id in identity_ids,
@@ -453,6 +504,210 @@ def api_list_users():
             if u.id not in exclude_ids
         ]
     )
+
+
+@bluprint_chat_routes.get('/api/communities')
+@login_required
+def api_communities():
+    user = get_current_user()
+    member_ids = db.session.query(ChatCommunityMember.community_id).filter_by(user_id=user.id)
+    communities = ChatCommunity.query.filter(
+        ChatCommunity.id.in_(member_ids) | (ChatCommunity.is_private.is_(False))
+    ).order_by(ChatCommunity.name).all()
+    return jsonify([{
+        'id': community.id, 'name': community.name, 'is_private': community.is_private,
+        'creator_id': community.creator_id,
+        'joined': ChatCommunityMember.query.filter_by(community_id=community.id, user_id=user.id).first() is not None,
+        'rooms': [{'id': room.id, 'name': room.name} for room in ChatRoom.query.filter_by(community_id=community.id).order_by(ChatRoom.name)],
+    } for community in communities])
+
+
+@bluprint_chat_routes.post('/api/communities/<int:community_id>/members')
+@login_required
+def api_add_community_member(community_id):
+    user = get_current_user(); community = db.session.get(ChatCommunity, community_id)
+    if not user_can_manage_community(user, community): abort(403)
+    try: member_id = int((request.get_json() or {}).get('user_id'))
+    except (TypeError, ValueError): return jsonify(error='user_id обязателен'), 400
+    from models import User
+    person = db.session.get(User, member_id)
+    if not person or not person.is_active or (not can_broadcast() and person.organization_id != community.organization_id):
+        abort(403)
+    existing = ChatCommunityMember.query.filter_by(community_id=community.id, user_id=member_id).first()
+    if not existing:
+        db.session.add(ChatCommunityMember(community_id=community.id, user_id=member_id))
+        room_ids = []
+        for room in ChatRoom.query.filter_by(community_id=community.id).all():
+            room_ids.append(room.id)
+            if not ChatRoomMember.query.filter_by(room_id=room.id, user_id=member_id).first():
+                db.session.add(ChatRoomMember(room_id=room.id, user_id=member_id))
+        db.session.commit()
+        from templates.chat.chat_events import notify_member_added
+        for room_id in room_ids: notify_member_added(community.organization_id, room_id, member_id)
+    return jsonify(ok=True, user_id=member_id)
+
+
+@bluprint_chat_routes.post('/api/communities/<int:community_id>/join')
+@login_required
+def api_join_community(community_id):
+    user=get_current_user(); community=db.session.get(ChatCommunity, community_id)
+    if not community or community.is_private: abort(404)
+    if not ChatCommunityMember.query.filter_by(community_id=community_id, user_id=user.id).first():
+        db.session.add(ChatCommunityMember(community_id=community_id, user_id=user.id))
+        for room in ChatRoom.query.filter_by(community_id=community_id).all():
+            db.session.add(ChatRoomMember(room_id=room.id, user_id=user.id, role='member'))
+        db.session.commit()
+    return jsonify(ok=True)
+
+
+@bluprint_chat_routes.post('/api/communities/<int:community_id>/leave')
+@login_required
+def api_leave_community(community_id):
+    user=get_current_user(); community=db.session.get(ChatCommunity, community_id)
+    if not community: abort(404)
+    if community.creator_id == user.id: return jsonify(error='Владелец не может выйти из сообщества'), 400
+    member=ChatCommunityMember.query.filter_by(community_id=community_id, user_id=user.id).first()
+    if not member: abort(404)
+    room_ids=[room.id for room in ChatRoom.query.filter_by(community_id=community_id).all()]
+    db.session.delete(member)
+    if room_ids:
+        ChatRoomMember.query.filter(ChatRoomMember.room_id.in_(room_ids), ChatRoomMember.user_id==user.id).delete(synchronize_session=False)
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@bluprint_chat_routes.delete('/api/communities/<int:community_id>/members/<int:member_id>')
+@login_required
+def api_remove_community_member(community_id, member_id):
+    user = get_current_user(); community = db.session.get(ChatCommunity, community_id)
+    if not user_can_manage_community(user, community): abort(403)
+    if member_id == community.creator_id: return jsonify(error='Нельзя удалить владельца сообщества'), 400
+    room_ids = [r.id for r in ChatRoom.query.filter_by(community_id=community_id).all()]
+    ChatCommunityMember.query.filter_by(community_id=community_id, user_id=member_id).delete()
+    if room_ids:
+        ChatRoomMember.query.filter(ChatRoomMember.room_id.in_(room_ids), ChatRoomMember.user_id == member_id).delete(synchronize_session=False)
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@bluprint_chat_routes.get('/api/rooms/<int:room_id>/pinned')
+@login_required
+def api_list_pinned(room_id):
+    user=get_current_user(); room=db.session.get(ChatRoom, room_id)
+    if not user_can_access_room(user, room): abort(403)
+    rows=PinnedMessage.query.filter_by(room_id=room_id).order_by(PinnedMessage.created_at.desc()).all()
+    from templates.chat.delivery import serialize
+    return jsonify([{'pinned_by': row.pinned_by, 'created_at': row.created_at.isoformat(),
+                     'message': {'id': row.message_id}} for row in rows])
+
+
+@bluprint_chat_routes.post('/api/rooms/<int:room_id>/pinned/<int:message_id>')
+@login_required
+def api_pin_message(room_id, message_id):
+    user=get_current_user(); room=db.session.get(ChatRoom, room_id)
+    message=db.session.get(ChatMessage, message_id)
+    if not user_can_access_room(user, room): abort(403)
+    if not message or message.room_id != room_id: abort(404)
+    if room.community_id and not user_can_manage_community(user, room.community):
+        return jsonify(error='Закреплять сообщения может владелец сообщества'), 403
+    if not (room.creator_id == user.id or ChatRoomMember.query.filter_by(room_id=room_id, user_id=user.id, role='owner').first()):
+        abort(403)
+    if not PinnedMessage.query.filter_by(room_id=room_id, message_id=message_id).first():
+        db.session.add(PinnedMessage(room_id=room_id, message_id=message_id, pinned_by=user.id))
+        db.session.commit()
+    return jsonify(ok=True)
+
+
+@bluprint_chat_routes.delete('/api/rooms/<int:room_id>/pinned/<int:message_id>')
+@login_required
+def api_unpin_message(room_id, message_id):
+    user=get_current_user(); room=db.session.get(ChatRoom, room_id)
+    if not user_can_access_room(user, room): abort(403)
+    if not (room and (room.creator_id == user.id or ChatRoomMember.query.filter_by(room_id=room_id, user_id=user.id, role='owner').first())):
+        abort(403)
+    if room.community_id and not user_can_manage_community(user, room.community): abort(403)
+    PinnedMessage.query.filter_by(room_id=room_id, message_id=message_id).delete()
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@bluprint_chat_routes.delete('/api/communities/<int:community_id>')
+@login_required
+def api_delete_community(community_id):
+    user=get_current_user(); community=db.session.get(ChatCommunity, community_id)
+    if not community: abort(404)
+    if not user_can_manage_community(user, community): abort(403)
+    for room in ChatRoom.query.filter_by(community_id=community_id).all():
+        message_ids = db.session.query(ChatMessage.id).filter_by(room_id=room.id)
+        FavoriteMessage.query.filter(FavoriteMessage.message_id.in_(message_ids)).delete(synchronize_session=False)
+        PinnedMessage.query.filter_by(room_id=room.id).delete(synchronize_session=False)
+        GroupSenderKeyEnvelope.query.filter(
+            GroupSenderKeyEnvelope.sender_key_id.in_(
+                db.session.query(GroupSenderKey.id).filter_by(room_id=room.id)
+            )
+        ).delete(synchronize_session=False)
+        GroupSenderKey.query.filter_by(room_id=room.id).delete(synchronize_session=False)
+        ChatMessage.query.filter_by(room_id=room.id).delete(synchronize_session=False)
+        ChatRoomMember.query.filter_by(room_id=room.id).delete(synchronize_session=False)
+        db.session.delete(room)
+    ChatCommunityMember.query.filter_by(community_id=community_id).delete(synchronize_session=False)
+    db.session.delete(community); db.session.commit()
+    return jsonify(ok=True)
+
+
+@bluprint_chat_routes.post('/api/communities')
+@login_required
+def api_create_community():
+    user = get_current_user(); data = request.get_json() or {}
+    name = data.get('name')
+    name = name.strip() if isinstance(name, str) else ''
+    if not name or len(name) > 120:
+        return jsonify(error='Название сообщества обязательно (до 120 символов)'), 400
+    organization_id = get_default_creation_org_id(user, data.get('organization_id'))
+    if organization_id is None:
+        return jsonify(error='Нет доступной организации'), 403
+    member_ids = data.get('member_ids') or []
+    if not isinstance(member_ids, list):
+        return jsonify(error='member_ids должен быть списком'), 400
+    try: member_ids = {int(member_id) for member_id in member_ids if int(member_id) != user.id}
+    except (TypeError, ValueError): return jsonify(error='Неверный ID участника'), 400
+    if member_ids:
+        from models import User
+        allowed = User.query.filter(User.id.in_(member_ids), User.is_active.is_(True))
+        if not can_broadcast(): allowed = allowed.filter_by(organization_id=organization_id)
+        if {person.id for person in allowed.all()} != member_ids:
+            return jsonify(error='Есть недоступные участники'), 403
+    community = ChatCommunity(name=name, organization_id=organization_id, creator_id=user.id,
+                              is_private=bool(data.get('is_private', True)))
+    db.session.add(community); db.session.flush()
+    db.session.add(ChatCommunityMember(community_id=community.id, user_id=user.id, role='owner'))
+    db.session.add_all(ChatCommunityMember(community_id=community.id, user_id=member_id) for member_id in member_ids)
+    db.session.commit()
+    return jsonify(id=community.id, name=community.name), 201
+
+
+@bluprint_chat_routes.post('/api/communities/<int:community_id>/rooms')
+@login_required
+def api_create_community_room(community_id):
+    user = get_current_user(); community = db.session.get(ChatCommunity, community_id)
+    if not user_can_access_community(user, community): abort(404)
+    if not user_can_manage_community(user, community): abort(403)
+    data = request.get_json() or {}; name = data.get('name')
+    name = name.strip() if isinstance(name, str) else ''
+    if not name or len(name) > 120:
+        return jsonify(error='Название чата обязательно (до 120 символов)'), 400
+    room = ChatRoom(name=name, organization_id=community.organization_id, is_group=True,
+                    is_private=community.is_private, creator_id=user.id, community_id=community.id)
+    db.session.add(room); db.session.flush()
+    db.session.add(ChatRoomMember(room_id=room.id, user_id=user.id, role='owner'))
+    community_members = ChatCommunityMember.query.filter_by(community_id=community.id).all()
+    db.session.add_all(ChatRoomMember(room_id=room.id, user_id=member.user_id, role='member')
+                       for member in community_members if member.user_id != user.id)
+    db.session.commit()
+    from templates.chat.chat_events import notify_member_added
+    for member in community_members:
+        if member.user_id != user.id: notify_member_added(room.organization_id, room.id, member.user_id)
+    return jsonify(id=room.id, name=room.name, community_id=community.id), 201
 
 
 @bluprint_chat_routes.route("/api/rooms/<int:room_id>/members", methods=["POST"])
@@ -652,6 +907,7 @@ def api_contacts_list():
                     if u
                     else f"user#{c.contact_id}"
                 ),
+                "avatar": f"/users/avatar/{c.contact_id}" if u.avatar else None,
                 "has_identity": c.contact_id in identity_ids,
             }
         )

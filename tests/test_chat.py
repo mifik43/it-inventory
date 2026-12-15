@@ -18,7 +18,7 @@ from nacl.utils import random
 
 from models import Organization, User
 from templates.base.database_helper import db
-from templates.chat.chat_models import ChatIdentity, ChatMessage, ChatRoomMember
+from templates.chat.chat_models import ChatIdentity, ChatMessage, ChatRoomMember, ChatCommunity, ChatCommunityMember, PinnedMessage
 from templates.chat.chat_events import register_chat_handlers
 from templates.chat.chat_routes import bluprint_chat_routes
 
@@ -26,7 +26,7 @@ from templates.chat.chat_routes import bluprint_chat_routes
 def chat_app():
     root = Path(__file__).resolve().parents[1]
     app = Flask("chat-test", root_path=str(root))
-    uri = "sqlite://"
+    uri = os.getenv("CHAT_TEST_DATABASE_URI", "sqlite://")
     pg_socket = os.getenv("CHAT_TEST_PG_SOCKET")
     if pg_socket:
         # Only a private Unix socket explicitly supplied by the test runner.
@@ -152,7 +152,10 @@ def test_encrypted_delivery(chat):
         message_type="text",
     )
     assert a.post(url, json=packet).status_code == 201
-    assert any(e["name"] == "chat_refresh" for e in sub.get_received())
+    notifications = [e for e in sub.get_received() if e["name"] == "chat_refresh"]
+    assert notifications
+    assert notifications[-1]["args"][0]["room_id"] == rid
+    assert notifications[-1]["args"][0]["sender_id"] == 1
     for c, k in zip((a, b), keys):
         msg = c.get(url).json[0]
         unwrapped = Box(k, keys[0].public_key).decrypt(
@@ -409,6 +412,68 @@ def test_room_list_is_ordered_by_latest_message(chat):
     assert response.json[0]['last_message_id'] > response.json[1]['last_message_id']
 
 
+def test_room_list_reports_unread_counts_after_per_room_read_markers(chat):
+    app, _ = chat
+    owner, recipient = signed_in(app, 1), signed_in(app, 2)
+    room = owner.post('/chat/api/rooms', json={
+        'name': 'Счётчик непрочитанных', 'is_group': True, 'is_private': True,
+        'member_ids': [2],
+    }).json['id']
+    with app.app_context():
+        db.session.add_all([
+            ChatMessage(room_id=room, sender_id=1, ciphertext='a', counter=0),
+            ChatMessage(room_id=room, sender_id=2, ciphertext='b', counter=0),
+            ChatMessage(room_id=room, sender_id=1, ciphertext='c', counter=1),
+        ])
+        db.session.commit()
+
+    response = recipient.get('/chat/api/rooms?read_after={"%s":0}' % room)
+    assert response.status_code == 200
+    assert response.json[0]['unread_count'] == 2
+
+    response = recipient.get('/chat/api/rooms?read_after={"%s":1}' % room)
+    assert response.json[0]['unread_count'] == 1
+
+
+def test_communities_group_rooms_and_membership_isolation(chat):
+    app, _ = chat
+    owner, member, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
+    created = owner.post('/chat/api/communities', json={
+        'name': 'Инженеры', 'is_private': True, 'member_ids': [2],
+    })
+    assert created.status_code == 201
+    community_id = created.json['id']
+    room = owner.post(f'/chat/api/communities/{community_id}/rooms', json={'name':'Объявления'})
+    assert room.status_code == 201
+    room_id = room.json['id']
+    assert room_id in [item['id'] for item in member.get('/chat/api/rooms').json]
+    assert room_id not in [item['id'] for item in outsider.get('/chat/api/rooms').json]
+    assert outsider.get(f'/chat/api/rooms/{room_id}/messages').status_code == 403
+    assert outsider.post(f'/chat/api/communities/{community_id}/rooms', json={'name':'Чужой чат'}).status_code == 404
+    assert owner.get('/chat/api/communities').json[0]['rooms'][0]['id'] == room_id
+
+
+def test_room_message_pinning_is_room_scoped_and_owner_managed(chat):
+    app, _ = chat
+    owner, member, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
+    room_id = owner.post('/chat/api/rooms', json={
+        'name':'Закрепы', 'is_group':True, 'is_private':True, 'member_ids':[2],
+    }).json['id']
+    with app.app_context():
+        message = ChatMessage(room_id=room_id, sender_id=1, ciphertext='secret-ciphertext', counter=0)
+        db.session.add(message); db.session.commit(); message_id = message.id
+    endpoint=f'/chat/api/rooms/{room_id}/pinned/{message_id}'
+    assert owner.post(endpoint, json={}).status_code == 200
+    pinned = owner.get(f'/chat/api/rooms/{room_id}/pinned').json
+    assert len(pinned) == 1 and pinned[0]['message']['id'] == message_id
+    assert 'ciphertext' not in pinned[0]
+    assert member.post(endpoint, json={}).status_code == 403
+    assert outsider.get(f'/chat/api/rooms/{room_id}/pinned').status_code == 403
+    assert member.get(f'/chat/api/rooms/{room_id}/messages').json[0]['pinned'] is True
+    assert member.delete(endpoint).status_code == 403
+    assert owner.delete(endpoint).status_code == 200
+
+
 def test_profile_full_name_update_does_not_deactivate_account(chat):
     app, _ = chat
     client = signed_in(app, 1)
@@ -458,6 +523,9 @@ def test_avatar_upload_is_validated_private_and_keeps_account_active(chat, tmp_p
         assert user.avatar == 'user-1.jpg'
         assert user.is_active is True
     assert client.get('/users/avatar/1').status_code == 200
+    dm = client.post('/chat/api/dm/2').json['id']
+    assert client.get(f'/chat/api/rooms/{dm}/members').json[0]['avatar'] == '/users/avatar/1'
+    assert client.get(f'/chat/api/rooms/{dm}/messages').status_code == 200
     assert app.test_client().get('/users/avatar/1').status_code == 401
 
     invalid = client.post('/users/profile/avatar', data={

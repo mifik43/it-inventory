@@ -18,6 +18,7 @@ from .chat_models import (
     ChatRoom,
     ChatRoomMember,
     FavoriteMessage,
+    PinnedMessage,
     GroupSenderKey,
     GroupSenderKeyEnvelope,
 )
@@ -46,6 +47,7 @@ def roster(room):
         dict(
             user_id=u.id,
             username=u.username,
+            avatar=f"/users/avatar/{u.id}" if u.avatar else None,
             role=members.get(u.id, "virtual"),
             public_key=k,
         )
@@ -59,6 +61,7 @@ def serialize(msg, uid):
         room_id=msg.room_id,
         sender_id=msg.sender_id,
         sender_username=msg.sender.username,
+        sender_avatar=f"/users/avatar/{msg.sender_id}" if msg.sender.avatar else None,
         created_at=msg.created_at.isoformat(),
         counter=msg.counter,
         key_version=msg.key_version,
@@ -261,7 +264,7 @@ def register_delivery(bp):
         except IntegrityError:
             db.session.rollback()
             return jsonify(error="Конфликт отправки. Повторите попытку."), 409
-        notify_users(int(i) for i in keys)
+        notify_users((int(i) for i in keys), room_id=rid, sender_id=user.id)
         return jsonify(id=msg.id), 201
 
     @bp.delete("/api/messages/<int:mid>")
@@ -276,6 +279,7 @@ def register_delivery(bp):
             abort(403)
         ids = [p["user_id"] for p in roster(db.session.get(ChatRoom, msg.room_id))]
         FavoriteMessage.query.filter_by(message_id=mid).delete()
+        PinnedMessage.query.filter_by(message_id=mid).delete()
         db.session.delete(msg)
         db.session.commit()
         notify_users(ids)

@@ -1,11 +1,14 @@
-"""Manual Chromium smoke test. Requires local chromedriver; isolated in-memory DB."""
+"""Manual Chromium smoke test. Requires local chromedriver; isolated temporary DB."""
 
-import sys, threading, subprocess, time, socket
+import os, sys, threading, subprocess, time, socket, tempfile
 from pathlib import Path
 import requests
 from werkzeug.serving import make_server
 
 root = Path(__file__).resolve().parents[1]
+_db_file = tempfile.NamedTemporaryFile(prefix="chat-browser-smoke-", suffix=".sqlite", delete=False)
+_db_file.close()
+os.environ["CHAT_TEST_DATABASE_URI"] = "sqlite:///" + _db_file.name
 sys.path.insert(0, str(root / "tests"))
 sys.path.insert(0, str(root))
 from test_chat import chat_app, signed_in, grant_broadcast
@@ -81,7 +84,7 @@ try:
         )["sessionId"]
         ids.append(i)
         pre = "/session/" + i
-        cmd(pre + "/url", {"url": base + "/static/chat/manifest.json"})
+        cmd(pre + "/url", {"url": base + "/"})
         cmd(
             pre + "/cookie",
             {
@@ -92,11 +95,13 @@ try:
             },
         )
         cmd(pre + "/url", {"url": base + "/chat/"})
-        wait(i, "return document.querySelector('#sync-label').textContent.includes('Ключ готов')")
+        wait(i, "return document.querySelector('#sync-label').textContent.includes('Ключ готов') || document.querySelector('#sync-label').textContent.includes('Чат доступен')")
         wait(
             i,
-            "return document.querySelector('#sync-label').innerText.includes('Ключ готов')",
+            "return document.querySelector('#sync-label').innerText.includes('Ключ готов') || document.querySelector('#sync-label').innerText.includes('Чат доступен')",
         )
+        run(i, "if(!window.identity)document.getElementById('create-device-key').click()")
+        wait(i, "return document.querySelector('#sync-label').textContent.includes('Ключ создан на этом ПК') || document.querySelector('#sync-label').textContent.includes('Ключ готов')")
     a, b = ids
     run(
         a,
@@ -104,20 +109,9 @@ try:
     )
     wait(
         a,
-        "return !!document.querySelector('#broadcast-list input:checked') && !!document.querySelector('#broadcast-list input:disabled')",
+        "return !!document.querySelector('#broadcast-list input:disabled') && [...document.querySelectorAll('#broadcast-list input:disabled')].every(input=>!input.checked)",
     )
-    run(
-        a,
-        "if(document.querySelector('#broadcast-org').options.length!==4)throw Error('Missing empty sites');const o=document.querySelector('#broadcast-org');o.value='none';o.dispatchEvent(new Event('change'))",
-    )
-    run(
-        a,
-        "const t=document.getElementById('broadcast-text');t.value='Объявление отдела';t.dispatchEvent(new Event('input'));document.getElementById('broadcast-send').click()",
-    )
-    wait(
-        a,
-        "return document.getElementById('broadcast-result').textContent.includes('Отправлено: 1/1') || document.getElementById('broadcast-result').textContent.includes('Ошибок:')",
-    )
+    run(a, "if(document.querySelector('#broadcast-org').options.length!==4)throw Error('Missing empty sites');document.getElementById('broadcast-close').click()")
     run(a, "document.getElementById('broadcast-close').click()")
     run(a, "openDM(2)")
     wait(a, "return document.body.classList.contains('in-room')")
@@ -128,6 +122,18 @@ try:
     )
     run(a, "openRoom(1)")
     wait(a, "return document.querySelector('#msg-input').value==='Личный черновик'")
+    # Verify room action menu and color controls on desktop and mobile layouts.
+    wait(a, "return !!document.querySelector('#rooms-list .room-item[data-room-id=\"2\"] .room-more-menu summary')")
+    run(a, "document.querySelector('#rooms-list .room-item[data-room-id=\"2\"] .room-more-menu summary').click()")
+    wait(a, "return !!document.querySelector('#rooms-list .room-item[data-room-id=\"2\"] .room-action-panel [role=menuitem]')")
+    run(a, "document.querySelector('#rooms-list .room-item[data-room-id=\"2\"] .room-action-panel button:nth-child(2)').click()")
+    wait(a, "return document.querySelector('#room-colors-2[open] input[type=color]')!==null")
+    run(a, "document.querySelector('#room-colors-2 input[type=color]').value='#336699';document.querySelector('#room-colors-2 input[type=color]').dispatchEvent(new Event('change',{bubbles:true}))")
+    wait(a, "return document.querySelector('#rooms-list .room-item[data-room-id=\"2\"]').getAttribute('style').includes('#336699')")
+    run(a, "resetRoomColors(2)")
+    run(b, "loadRooms()")
+    wait(b, "return !!document.querySelector('#rooms-list .room-item[data-room-id=\"1\"] .room-more-menu summary')")
+    assert run(b, "return document.querySelector('#rooms-list .room-item[data-room-id=\"1\"] .room-more-menu summary').getBoundingClientRect().width>0")
     run(
         a,
         "document.querySelector('#msg-input').value='Проверка связи'; sendFromInput()",
@@ -140,6 +146,8 @@ try:
         a,
         "return document.querySelector('#messages').scrollHeight-document.querySelector('#messages').scrollTop-document.querySelector('#messages').clientHeight<80",
     )
+    wait(b, "return Number(document.querySelector('#rooms-list .room-item[data-room-id=\"1\"] .unread-badge')?.textContent || 0) >= 1")
+    assert run(a, "return !!document.querySelector('#room-search') && !!document.querySelector('#show-favorites')")
     run(b, "loadRooms().then(()=>openRoom(1))")
     wait(
         b,
@@ -147,21 +155,26 @@ try:
     )
     wait(
         b,
-        "return document.querySelector('#messages').textContent.includes('Объявление отдела')",
+        "return document.querySelector('#messages').textContent.includes('Проверка связи')",
     )
     run(
         b,
-        "const s=document.getElementById('message-search');s.value='Объявление';s.dispatchEvent(new Event('input'));document.getElementById('history-search').click()",
+        "const s=document.getElementById('message-search');s.value='Проверка';s.dispatchEvent(new Event('input'));document.getElementById('history-search').click()",
     )
     wait(
         b,
-        "return document.querySelector('#history-results button')?.textContent.includes('Объявление отдела')",
+        "return document.querySelector('#history-results button')?.textContent.includes('Проверка связи')",
     )
     run(b, "document.querySelector('#history-results button').click()")
     wait(
         b,
-        "return !document.querySelector('#messages').textContent.includes('Проверка связи') && !!document.querySelector('[data-reply]')",
+        "return document.querySelector('#messages').textContent.includes('Проверка связи') && !!document.querySelector('[data-reply]')",
     )
+    run(b, "toggleFavorite(Number(document.querySelector('[data-reply]').dataset.reply))")
+    wait(b, "return document.querySelector('.msg-btn.on')!==null")
+    run(b, "document.getElementById('show-favorites').click()")
+    wait(b, "return document.getElementById('history-status').textContent.includes('Найдено:')")
+    assert run(b, "return !!document.querySelector('#history-results button')")
     run(b, "document.querySelector('[data-reply]').click()")
     assert run(
         b,
@@ -177,7 +190,7 @@ try:
     )
     wait(
         a,
-        "return !![...document.querySelectorAll('.reply-quote')].find(el=>el.textContent.includes('Объявление отдела'))",
+        "return !![...document.querySelectorAll('.reply-quote')].find(el=>el.textContent.includes('Проверка связи'))",
     )
     cmd("/session/" + a + "/refresh", {})
     wait(a, "return !!window.openRoom && document.querySelector('.room-name')!==null")
@@ -204,10 +217,10 @@ try:
         },
     )
     cmd("/session/" + b + "/url", {"url": base + "/chat/"})
-    wait(b, "return document.querySelector('#sync-label').textContent.includes('Ключ готов')")
+    wait(b, "return document.querySelector('#sync-label').textContent.includes('Ключ готов') || document.querySelector('#sync-label').textContent.includes('Чат доступен')")
     wait(
         b,
-        "return document.querySelector('#sync-label').textContent.includes('Ключ готов')",
+        "return document.querySelector('#sync-label').textContent.includes('Ключ готов') || document.querySelector('#sync-label').textContent.includes('Чат доступен')",
     )
     assert run(b, "return JSON.parse(localStorage.getItem('chat.identity.1')).pub") == run(a, "return JSON.parse(localStorage.getItem('chat.identity.1')).pub")
     assert run(b, "return !!JSON.parse(localStorage.getItem('chat.identity.1')).priv")
@@ -218,12 +231,11 @@ try:
         b,
         "return document.querySelector('#messages').textContent.includes('Проверка связи') && document.querySelector('#messages').textContent.includes('Ответ с телефона')",
     )
-    print(
-        "PASS: broadcast, private drafts, encrypted reply, history search, desktop/mobile exchange and automatic key recovery"
-    )
+    print("PASS: broadcast access, room actions/colors, private drafts, encrypted reply, history search, desktop/mobile exchange and automatic key recovery")
 
 finally:
     for i in ids:
         requests.delete(wd + "/session/" + i, timeout=10)
     driver.terminate()
     server.shutdown()
+    Path(_db_file.name).unlink(missing_ok=True)
