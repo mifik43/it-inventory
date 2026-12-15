@@ -168,7 +168,6 @@ def api_rooms():
         ChatRoom.query.filter(
             (~ChatRoom.is_private) | ChatRoom.id.in_(member_rooms),
         )
-        .order_by(ChatRoom.created_at.desc())
         .all()
     )
     from models import User
@@ -185,6 +184,18 @@ def api_rooms():
         else {}
     )
     global_manager = can_broadcast()
+    last_message_ids = {
+        room_id: message_id
+        for room_id, message_id in db.session.query(
+            ChatMessage.room_id, db.func.max(ChatMessage.id)
+        ).filter(ChatMessage.room_id.in_([r.id for r in visible] or [-1]))
+         .group_by(ChatMessage.room_id).all()
+    }
+    visible.sort(key=lambda room: (
+        bool(room.is_broadcast),
+        last_message_ids.get(room.id, 0),
+        room.id,
+    ), reverse=True)
     return jsonify(
         [
             {
@@ -197,7 +208,7 @@ def api_rooms():
                 "organization_id": r.organization_id,
                 "creator_id": r.creator_id,
                 "last_message_at": (db.session.query(db.func.max(ChatMessage.created_at)).filter_by(room_id=r.id).scalar() or r.created_at).isoformat(),
-                "last_message_id": db.session.query(db.func.max(ChatMessage.id)).filter_by(room_id=r.id).scalar() or 0,
+                "last_message_id": last_message_ids.get(r.id, 0),
                 "can_manage_members": (r.is_group or not r.is_private) and r.creator_id == user.id,
             }
             for r in visible

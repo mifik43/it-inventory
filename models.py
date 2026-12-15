@@ -46,6 +46,7 @@ class User(db.Model):
     password_hash = Column(String(255), nullable=False)
     email = Column(String(100))
     full_name = Column(String(200))
+    avatar = Column(String(80))
     phone = Column(String(20))
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)

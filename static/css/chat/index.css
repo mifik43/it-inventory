@@ -210,6 +210,10 @@ body {
   align-items: center;
 }
 .file-link:hover { text-decoration: underline; }
+.chat-image { display:block; max-width:min(420px,70vw); max-height:420px; object-fit:contain; border-radius:10px; margin:4px 0 8px; }
+#image-display-choice { display:flex; align-items:center; gap:5px; white-space:nowrap; color:var(--muted); font-size:12px; }
+#main.chat-drop-active { outline:3px dashed var(--accent); outline-offset:-8px; background:color-mix(in srgb,var(--accent) 8%,var(--bg)); }
+@media(max-width:640px){ #image-display-choice { font-size:10px; } .chat-image { max-width:70vw; max-height:320px; } }
 .msg-actions {
   position: absolute;
   top: 2px; right: 4px;
