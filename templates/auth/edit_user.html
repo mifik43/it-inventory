@@ -13,9 +13,15 @@
                         <!-- Левая колонка - основная форма -->
                         <div class="col-md-6">
                             <div class="mb-3">
-                                <label for="username" class="form-label">Имя пользователя *</label>
+                                <label for="username" class="form-label">Логин *</label>
                                 <input type="text" class="form-control" id="username" name="username" 
                                        value="{{ user.username }}" required>
+                            </div>
+
+                            <div class="mb-3">
+                                <label for="full_name" class="form-label">Отображаемое имя (ФИО)</label>
+                                <input type="text" class="form-control" id="full_name" name="full_name"
+                                       autocomplete="name" maxlength="200" value="{{ user.full_name or '' }}">
                             </div>
                             
                            
@@ -43,7 +49,7 @@
                             
                             <div class="mb-3">
                                 <label for="new_password" class="form-label">Новый пароль</label>
-                                <input type="password" class="form-control" id="new_password" name="new_password" autocomplete="new-password" minlength="15" maxlength="128" title="От 15 до 128 символов">
+                                <input type="password" class="form-control" id="new_password" name="new_password" autocomplete="new-password" minlength="8" maxlength="128" title="От 8 до 128 символов">
                                 <div class="form-text">Оставьте пустым, если не хотите менять пароль</div>
                             </div>
                             

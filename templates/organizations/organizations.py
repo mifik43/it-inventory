@@ -1,21 +1,40 @@
-from flask import render_template, request, redirect, url_for, flash, session, Blueprint, current_app
+from flask import render_template, request, redirect, url_for, flash, session, Blueprint, current_app, abort
 from sqlalchemy import func, distinct
 from logger import logger
 from templates.base.database_helper import db
 from templates.base.requirements import permissions_required, login_required, get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
 from models import Organization, User, Log, Todo
-from templates.base.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS
+from templates.base.organization_utils import get_user_visible_organizations, get_all_children, ALL_ORGANIZATIONS
 from templates.organizations.history_utils import (log_organization_create, log_organization_delete, log_organization_changes, get_organization_snapshot,)
 
 bluprint_organizations_routes = Blueprint("organizations", __name__)
+
+
+def _visible_organization_query(*, manage=False):
+    permissions = get_current_user_permissions()
+    if manage:
+        if Permissions.organizations_manage_all in permissions:
+            return Organization.query
+        if Permissions.organizations_manage_children not in permissions:
+            abort(403)
+    if manage:
+        user = get_current_user()
+        root = Organization.query.filter_by(id=user.organization_id).first() if user and user.organization_id else None
+        ids = ({root.id} | {child.id for child in get_all_children(root)}) if root else set()
+        return Organization.query.filter(Organization.id.in_(ids))
+    visible = get_user_visible_organizations(get_current_user())
+    if Permissions.organizations_manage_all in permissions:
+        return Organization.query
+    ids = [org.id for org in visible if isinstance(org, Organization)]
+    return Organization.query.filter(Organization.id.in_(ids))
 
 # ========== ОСНОВНЫЕ МАРШРУТЫ ==========
 
 @bluprint_organizations_routes.route('/organizations')
 @permissions_required([Permissions.organizations_read])
 def organizations():
-    organizations_list = Organization.query.order_by(
+    organizations_list = _visible_organization_query().order_by(
         db.case(
             (Organization.type == 'ООО', 1),
             (Organization.type == 'ИП', 2),
@@ -72,7 +91,7 @@ def add_organization():
         if errors:
             for e in errors:
                 flash(e, 'error')
-            all_orgs = Organization.query.order_by(Organization.name).all()
+            all_orgs = _visible_organization_query(manage=True).order_by(Organization.name).all()
             return render_template('organizations/add_organization.html',
                                    organizations=all_orgs)
 
@@ -108,14 +127,14 @@ def add_organization():
             db.session.rollback()
             flash(f'Ошибка при добавлении: {e}', 'error')
 
-    all_orgs = Organization.query.order_by(Organization.name).all()
+    all_orgs = _visible_organization_query(manage=True).order_by(Organization.name).all()
     return render_template('organizations/add_organization.html',
                            organizations=all_orgs)
 
 @bluprint_organizations_routes.route('/edit_organization/<int:org_id>', methods=['GET', 'POST'])
 @permissions_required([Permissions.organizations_manage])
 def edit_organization(org_id):
-    org = Organization.query.get_or_404(org_id)
+    org = _visible_organization_query(manage=True).filter_by(id=org_id).first_or_404()
 
     if request.method == 'POST':
         old_snapshot = get_organization_snapshot(org)
@@ -142,6 +161,8 @@ def edit_organization(org_id):
         parent_id = request.form.get('parent_id')
         if parent_id and parent_id.isdigit():
             pid = int(parent_id)
+            if not _visible_organization_query(manage=True).filter_by(id=pid).first():
+                abort(400, 'Недоступная родительская организация')
             if pid != org.id:  # защита от самоссылки
                 org.parent_id = pid
         else:
@@ -162,13 +183,13 @@ def edit_organization(org_id):
                 db.session.rollback()
                 flash(f'Ошибка при обновлении: {str(e)}', 'error')
 
-    all_orgs = Organization.query.filter(Organization.id != org_id).order_by(Organization.name).all()
+    all_orgs = _visible_organization_query(manage=True).filter(Organization.id != org_id).order_by(Organization.name).all()
     return render_template('organizations/edit_organization.html', org=org, organizations=all_orgs)
 
 @bluprint_organizations_routes.route('/delete_organization/<int:org_id>')
 @permissions_required([Permissions.organizations_manage])
 def delete_organization(org_id):
-    org = Organization.query.get_or_404(org_id)
+    org = _visible_organization_query(manage=True).filter_by(id=org_id).first_or_404()
 
     # Проверяем, используется ли организация в задачах
     tasks_count = Todo.query.filter_by(organization_id=org_id).count()
@@ -197,7 +218,9 @@ def delete_organization(org_id):
 @permissions_required([Permissions.organizations_manage])
 def hierarchy():
     """Древовидная структура организаций"""
-    root_orgs = Organization.query.filter(Organization.parent_id.is_(None)).order_by(Organization.name).all()
+    visible_ids = {org.id for org in _visible_organization_query().all()}
+    roots = Organization.query.filter(Organization.parent_id.is_(None)).order_by(Organization.name).all()
+    root_orgs = [org for org in roots if org.id in visible_ids]
 
     def build_tree(orgs, level=0):
         result = []
@@ -207,7 +230,7 @@ def hierarchy():
                 'name': org.name,
                 'type': org.type,
                 'level': level,
-                'children': build_tree(org.children, level+1) if org.children else []
+                'children': build_tree([child for child in org.children if child.id in visible_ids], level+1)
             })
         return result
 
@@ -218,17 +241,22 @@ def hierarchy():
 @permissions_required([Permissions.organizations_manage])
 def users_by_organization():
     """Просмотр пользователей по организациям"""
+    visible_orgs = _visible_organization_query()
     orgs = db.session.query(
         Organization.id,
         Organization.name,
         func.count(User.id).label('user_count')
-    ).outerjoin(User, User.organization_id == Organization.id).group_by(Organization.id).order_by(Organization.name).all()
+    ).select_from(Organization).outerjoin(User, User.organization_id == Organization.id)\
+     .filter(Organization.id.in_(visible_orgs.with_entities(Organization.id)))\
+     .group_by(Organization.id).order_by(Organization.name).all()
 
     org_id = request.args.get('org_id', type=int)
     users = []
     selected_org = None
     if org_id:
-        selected_org = Organization.query.get(org_id)
+        selected_org = visible_orgs.filter_by(id=org_id).first()
+        if not selected_org:
+            abort(404)
         users = User.query.filter_by(organization_id=org_id).order_by(User.username).all()
 
     return render_template('organizations/users_by_org.html',
@@ -244,6 +272,7 @@ def activity_report():
     date_from = request.args.get('date_from')
     date_to = request.args.get('date_to')
 
+    visible_ids = [org.id for org in _visible_organization_query().all()]
     query = db.session.query(
         Log.timestamp,
         Log.user,
@@ -251,7 +280,10 @@ def activity_report():
         Organization.name.label('org_name')
     ).join(User, User.username == Log.user).join(Organization, User.organization_id == Organization.id)
 
+    query = query.filter(Organization.id.in_(visible_ids))
     if org_id:
+        if org_id not in visible_ids:
+            abort(404)
         query = query.filter(Organization.id == org_id)
     if date_from:
         query = query.filter(Log.timestamp >= date_from)
@@ -265,9 +297,9 @@ def activity_report():
         Organization.name,
         func.count(Log.id).label('log_count'),
         func.count(distinct(User.id)).label('active_users')
-    ).join(User, User.organization_id == Organization.id).join(Log, Log.user == User.username).group_by(Organization.id).order_by(func.count(Log.id).desc()).all()
+    ).filter(Organization.id.in_(visible_ids)).join(User, User.organization_id == Organization.id).join(Log, Log.user == User.username).group_by(Organization.id).order_by(func.count(Log.id).desc()).all()
 
-    orgs = Organization.query.order_by(Organization.name).all()
+    orgs = _visible_organization_query().order_by(Organization.name).all()
 
     return render_template('organizations/activity_report.html',
                            logs=logs,

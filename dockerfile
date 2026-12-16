@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY ./static/ ./static/
 COPY ./templates/ ./templates/
+COPY ./migrations/ ./migrations/
 
 COPY ./*.py .
 

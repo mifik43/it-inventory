@@ -8,12 +8,16 @@
         <form method="POST">
             <div class="mb-3">
                 <label for="organization_id" class="form-label">Организация</label>
+                {% if is_global_provider_admin %}
                 <select class="form-select" id="organization_id" name="organization_id">
                     <option value="">Без организации</option>
                     {% for organization in organizations %}
                     <option value="{{ organization.id }}" {% if form_data.get('organization_id')|string == organization.id|string %}selected{% endif %}>{{ organization.name }}</option>
                     {% endfor %}
                 </select>
+                {% else %}
+                <input type="text" class="form-control" value="{{ current_organization.name if current_organization else 'Организация не назначена' }}" readonly>
+                {% endif %}
             </div>
             <div class="row">
                 <div class="col-md-6">

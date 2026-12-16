@@ -29,6 +29,16 @@
         </div>
     </div>
 
+    <nav class="card mb-4" aria-label="Быстрые действия">
+        <div class="card-body d-flex flex-wrap gap-2">
+            {% for action in quick_actions|default([]) %}
+            <a class="btn btn-outline-primary" href="{{ url_for(action.endpoint) }}">
+                <i class="bi {{ action.icon }} me-1" aria-hidden="true"></i>{{ action.label }}
+            </a>
+            {% endfor %}
+        </div>
+    </nav>
+
     <!-- Основные метрики -->
     <div class="row mb-4">
         <!-- Устройства -->

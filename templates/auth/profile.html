@@ -13,14 +13,14 @@
                 <div class="card-body text-center">
                     <div class="mb-3">
                         {% if user.avatar %}
-                            <img src="{{ url_for('users.profile_avatar', user_id=user.id) }}" alt="Аватар {{ user.username }}" class="rounded-circle img-fluid" data-ui="width-120px-height-120px-object-fit-cover">
+                            <img src="{{ url_for('users.profile_avatar', user_id=user.id) }}" alt="Аватар {{ user.display_name }}" class="rounded-circle img-fluid" data-ui="width-120px-height-120px-object-fit-cover">
                         {% else %}
                             <div class="bg-secondary rounded-circle d-inline-flex align-items-center justify-content-center" data-ui="width-120px-height-120px">
                                 <i class="bi bi-person-fill text-white" data-ui="font-size-4rem"></i>
                             </div>
                         {% endif %}
                     </div>
-                    <h4>{{ user.username }}</h4>
+                    <h4>{{ user.display_name }}</h4>
                     <p class="mb-1"><strong>ФИО:</strong> {{ user.full_name or 'Не указано' }}</p>
                     <p class="text-muted">{{ user.email }}</p>
                     

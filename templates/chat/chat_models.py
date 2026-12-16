@@ -77,6 +77,14 @@ class ChatRoomMember(db.Model):
     )
 
 
+class ChatReadCursor(db.Model):
+    __tablename__ = 'chat_read_cursor'
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'), primary_key=True)
+    message_id = db.Column(db.Integer, nullable=False, default=0)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
 class GroupSenderKey(db.Model):
     __tablename__ = 'group_sender_key'
     id = db.Column(db.Integer, primary_key=True)
@@ -113,6 +121,7 @@ class ChatMessage(db.Model):
     message_type = db.Column(db.String(20), default='text')
     counter = db.Column(db.Integer, nullable=False)
     key_version = db.Column(db.Integer, default=0)
+    edited_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
     sender = db.relationship('User')
@@ -156,6 +165,15 @@ class FavoriteMessage(db.Model):
     __table_args__ = (
         db.UniqueConstraint('user_id', 'message_id', name='uq_favorite_pair'),
     )
+
+
+class ChatReaction(db.Model):
+    __tablename__ = 'chat_reaction'
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(db.Integer, db.ForeignKey('chat_message.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    emoji = db.Column(db.String(16), nullable=False)
+    __table_args__ = (db.UniqueConstraint('message_id', 'user_id', 'emoji', name='uq_chat_reaction_user'),)
 
 
 class PinnedMessage(db.Model):

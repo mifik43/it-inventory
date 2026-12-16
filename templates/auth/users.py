@@ -247,7 +247,7 @@ def create_user():
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
         email = request.form.get('email')
-        full_name = request.form.get('full_name')
+        full_name = ' '.join((request.form.get('full_name') or '').split())
         organization_id = request.form.get('organization_id')
         selected_roles = request.form.getlist('roles')
         
@@ -257,18 +257,20 @@ def create_user():
             organization_id = None
         
         if not 1 <= len(username) <= 100:
-            flash('Введите имя пользователя длиной до 100 символов', 'error')
+            flash('Введите логин длиной до 100 символов', 'error')
+        elif len(full_name) > 200:
+            flash('Отображаемое имя не должно превышать 200 символов.', 'error')
         elif not valid_password(password):
             flash(PASSWORD_HINT, 'error')
         elif User.query.filter_by(username=username).first():
-            flash('Пользователь с таким именем уже существует', 'error')
+            flash('Пользователь с таким логином уже существует', 'error')
             logger.error("Попытка создания пользователя с существующим username: %s", username)
         else:
             user = User(
                 username=username,
                 password_hash=hash_password(password),
                 email=email,
-                full_name=full_name,
+                full_name=full_name or None,
                 is_active=True,
                 organization_id=organization_id
             )
@@ -299,16 +301,20 @@ def edit_user(user_id):
     
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
+        full_name = ' '.join((request.form.get('full_name') or '').split())
         if not 1 <= len(username) <= 100 or User.query.filter(User.username == username, User.id != user.id).first():
-            flash('Имя пользователя пустое, слишком длинное или уже занято', 'error')
+            flash('Логин пустой, слишком длинный или уже занят', 'error')
+            return redirect(url_for('users.edit_user', user_id=user.id))
+        if len(full_name) > 200:
+            flash('Отображаемое имя не должно превышать 200 символов.', 'error')
             return redirect(url_for('users.edit_user', user_id=user.id))
         if request.form.get('new_password') and not valid_password(request.form['new_password']):
             flash(PASSWORD_HINT, 'error')
             return redirect(url_for('users.edit_user', user_id=user.id))
         user.username = username
         user.email = request.form.get('email')
-        user.full_name = request.form.get('full_name')
-        user.is_active = request.form.get('is_active') == 'on'
+        user.full_name = full_name or None
+        user.is_active = request.form.get('is_active') in ('1', 'on', 'true')
         
         organization_id = request.form.get('organization_id')
         if organization_id and organization_id.isdigit():
@@ -380,15 +386,18 @@ def register():
 
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
+        full_name = ' '.join((request.form.get('full_name') or '').split())
         password = request.form.get('password', '')
         email = request.form.get('email', '')
 
         if not 1 <= len(username) <= 100:
-            flash('Введите имя пользователя длиной до 100 символов', 'error')
+            flash('Введите логин длиной до 100 символов', 'error')
+        elif len(full_name) > 200:
+            flash('Отображаемое имя не должно превышать 200 символов.', 'error')
         elif not valid_password(password):
             flash(PASSWORD_HINT, 'error')
         elif User.query.filter_by(username=username).first():
-            flash('Пользователь с таким именем уже существует', 'error')
+            flash('Пользователь с таким логином уже существует', 'error')
         else:
             # Определяем активность в зависимости от настройки подтверждения
             is_active = not is_registration_requires_approval()
@@ -399,6 +408,7 @@ def register():
                 username=username,
                 password_hash=hash_password(password),
                 email=email,
+                full_name=full_name or None,
                 is_active=is_active,
                 organization_id=org_id
             )

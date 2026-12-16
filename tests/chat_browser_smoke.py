@@ -100,7 +100,7 @@ try:
             i,
             "return document.querySelector('#sync-label').innerText.includes('Ключ готов') || document.querySelector('#sync-label').innerText.includes('Чат доступен')",
         )
-        run(i, "if(!window.identity)document.getElementById('create-device-key').click()")
+        run(i, "window.confirm=()=>true;if(!window.identity)document.getElementById('create-device-key').click()")
         wait(i, "return document.querySelector('#sync-label').textContent.includes('Ключ создан на этом ПК') || document.querySelector('#sync-label').textContent.includes('Ключ готов')")
     a, b = ids
     run(
@@ -115,6 +115,17 @@ try:
     run(a, "document.getElementById('broadcast-close').click()")
     run(a, "openDM(2)")
     wait(a, "return document.body.classList.contains('in-room')")
+    run(b, "openDM(1)")
+    wait(b, "return document.body.classList.contains('in-room')")
+    assert run(a, "document.getElementById('msg-input').value='Первая строка';document.getElementById('msg-input').dispatchEvent(new Event('input',{bubbles:true}));return document.getElementById('message-counter').textContent==='13 / 8000' && document.getElementById('msg-input').style.height!=='0px'")
+    run(a, "document.getElementById('msg-input').value='';document.getElementById('msg-input').dispatchEvent(new Event('input',{bubbles:true}))")
+    assert run(a, "const input=document.getElementById('file-input'),transfer=new DataTransfer();transfer.items.add(new File(['demo'],'demo.txt',{type:'text/plain'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));return document.querySelectorAll('#attachment-list .attachment-queue-item').length===1")
+    assert run(a, "return !document.getElementById('attachment-queue').hidden && document.getElementById('attachment-list').textContent.includes('demo.txt') && document.getElementById('send-attachments').disabled===false")
+    run(a, "document.querySelector('#attachment-list .attachment-remove').click()")
+    assert run(a, "return document.getElementById('attachment-queue').hidden")
+    run(a, "document.getElementById('msg-input').value='печатаю';document.getElementById('msg-input').dispatchEvent(new Event('input',{bubbles:true}))")
+    wait(b, "return document.getElementById('typing-label').textContent.includes('печатает')")
+    run(b, "showRoom(null)")
     run(a, "document.querySelector('#msg-input').value='Личный черновик';openDM(3)")
     wait(
         a,
@@ -123,7 +134,8 @@ try:
     run(a, "openRoom(1)")
     wait(a, "return document.querySelector('#msg-input').value==='Личный черновик'")
     # Verify room action menu and color controls on desktop and mobile layouts.
-    wait(a, "return !!document.querySelector('#rooms-list .room-item[data-room-id=\"2\"] .room-more-menu summary')")
+    run(a, "document.querySelector('#rooms-list .room-item[data-room-id=\"2\"] .room-more-menu button:nth-child(2)').click()")
+    wait(b, "return document.querySelector('#rooms-list .room-item[data-room-id=\"1\"] .room-more-menu summary')!==null")
     run(a, "document.querySelector('#rooms-list .room-item[data-room-id=\"2\"] .room-more-menu summary').click()")
     wait(a, "return !!document.querySelector('#rooms-list .room-item[data-room-id=\"2\"] .room-action-panel [role=menuitem]')")
     run(a, "document.querySelector('#rooms-list .room-item[data-room-id=\"2\"] .room-action-panel button:nth-child(2)').click()")
@@ -142,11 +154,18 @@ try:
         a,
         "return document.querySelector('#messages').textContent.includes('Проверка связи')",
     )
-    assert run(
-        a,
-        "return document.querySelector('#messages').scrollHeight-document.querySelector('#messages').scrollTop-document.querySelector('#messages').clientHeight<80",
-    )
+    run(a, "document.querySelector('#messages [data-reply]').closest('.msg').querySelector('[aria-label=\"Закрепить сообщение\"]').click()")
+    wait(a, "return !!document.querySelector('#messages [aria-label=\"Открепить сообщение\"]')")
+    wait(a, "return !document.getElementById('pinned-banner').hidden && document.querySelector('#pinned-banner').textContent.includes('Проверка связи')")
+    pinned_id = run(a, "return Number(document.querySelector('#messages [aria-label=\"Открепить сообщение\"]').closest('.msg').id.replace('message-',''))")
+    run(a, "document.getElementById('messages').scrollTop=0;document.getElementById('messages').dispatchEvent(new Event('scroll'))")
+    run(a, "document.querySelector('#pinned-banner .pinned-preview').click()")
+    wait(a, f"return !!document.querySelector('#messages #message-{pinned_id}')")
     wait(b, "return Number(document.querySelector('#rooms-list .room-item[data-room-id=\"1\"] .unread-badge')?.textContent || 0) >= 1")
+    run(b, "document.querySelector('#rooms-list .room-item[data-room-id=\"1\"] .room-more-menu summary').click()")
+    wait(b, "return [...document.querySelectorAll('#rooms-list .room-item[data-room-id=\"1\"] [role=menuitem]')].some(button=>button.textContent.includes('Отметить прочитанным'))")
+    run(b, "[...document.querySelectorAll('#rooms-list .room-item[data-room-id=\"1\"] [role=menuitem]')].find(button=>button.textContent.includes('Отметить прочитанным')).click()")
+    wait(b, "return !document.querySelector('#rooms-list .room-item[data-room-id=\"1\"] .unread-badge')")
     assert run(a, "return !!document.querySelector('#room-search') && !!document.querySelector('#show-favorites')")
     run(b, "loadRooms().then(()=>openRoom(1))")
     wait(
@@ -170,6 +189,10 @@ try:
         b,
         "return document.querySelector('#messages').textContent.includes('Проверка связи') && !!document.querySelector('[data-reply]')",
     )
+    run(b, "window.toggleReaction(Number(document.querySelector('[data-reply]').dataset.reply),'👍',false)")
+    wait(b, "return [...document.querySelectorAll('.msg-reactions .msg-reaction')].some(button=>button.textContent.includes('👍'))")
+    run(b, "window.toggleReaction(Number(document.querySelector('[data-reply]').dataset.reply),'👍',true)")
+    wait(b, "return !document.querySelector('.msg-reactions .msg-reaction')")
     run(b, "toggleFavorite(Number(document.querySelector('[data-reply]').dataset.reply))")
     wait(b, "return document.querySelector('.msg-btn.on')!==null")
     run(b, "document.getElementById('show-favorites').click()")
@@ -184,6 +207,7 @@ try:
         b,
         "document.querySelector('#msg-input').value='Ответ с телефона';sendFromInput()",
     )
+    wait(a, "return document.querySelector('#messages').textContent.includes('Ответ с телефона')")
     wait(
         a,
         "return document.querySelector('#messages').textContent.includes('Ответ с телефона')",

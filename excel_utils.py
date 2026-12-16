@@ -348,19 +348,34 @@ def import_from_excel(file, data_type, column_mapping=None):
         # Validate the entire file before inserting even its first row.
         scope_field = 'parent_id' if model is Organization else 'organization_id'
         org_values = []
+        provider_superadmin = model is Provider and _is_provider_superadmin()
+        provider_allowed_ids = allowed_ids
+        if model is Provider and provider_superadmin:
+            provider_allowed_ids = {organization.id for organization in Organization.query.all()}
         for value in (df[scope_field] if scope_field in df.columns else [None] * len(df)):
             if pd.isna(value) or str(value).strip() == '':
                 if model is Organization and selected in (None, ALL_ORGANIZATIONS):
                     org_values.append(None)
                     continue
+                if model is Provider and selected in (None, ALL_ORGANIZATIONS):
+                    if not provider_superadmin:
+                        return False, 'Импорт отменён: провайдер без организации доступен только супер-администратору.'
+                    org_values.append(None)
+                    continue
                 value = selected
             try:
                 number = Decimal(str(value))
-                if not number.is_finite() or number not in allowed_ids:
+                if not number.is_finite() or number not in provider_allowed_ids:
                     raise ValueError
             except (InvalidOperation, ValueError):
                 return False, 'Импорт отменён: укажите доступную организацию для каждой строки.'
             org_values.append(int(number))
+        if model is Provider:
+            if provider_superadmin:
+                allowed_ids = provider_allowed_ids
+            for value in org_values:
+                if value is not None and value not in allowed_ids:
+                    return False, 'Импорт отменён: укажите доступную организацию для каждой строки.'
         df = df[valid_columns].copy()
         df[scope_field] = org_values
         valid_columns = list(df.columns)
@@ -498,11 +513,39 @@ EXPORT_COLUMNS = {
 
 def scoped_export_query(data_type):
     model, ids, selected, global_access = excel_scope(data_type)
+    if model is Provider:
+        # Provider data includes account credentials: never export unassigned or
+        # out-of-scope rows through the generic Excel endpoint.
+        from templates.providers.providers import is_provider_superadmin, provider_organization_ids
+        user = get_current_user()
+        if is_provider_superadmin(user):
+            ids = {org.id for org in Organization.query.all()}
+            selected = ALL_ORGANIZATIONS
+            global_access = True
+        else:
+            ids = provider_organization_ids(user)
+            selected = session.get('current_org_id', user.organization_id if user else None)
+            if selected not in (None, ALL_ORGANIZATIONS):
+                try:
+                    selected_id = int(selected)
+                except (TypeError, ValueError):
+                    abort(403)
+                if selected_id not in ids:
+                    abort(403)
+                ids = {selected_id}
+            if selected == ALL_ORGANIZATIONS:
+                ids = provider_organization_ids(user)
+            global_access = False
     field = model.id if model is Organization else model.organization_id
     predicate = field.in_(ids)
     if model is not Organization and global_access and selected in (None, ALL_ORGANIZATIONS):
         predicate |= field.is_(None)
     return model, model.query.filter(predicate)
+
+
+def _is_provider_superadmin():
+    from templates.providers.providers import is_provider_superadmin
+    return is_provider_superadmin(get_current_user())
 
 
 def export_any_type_to_exel(data_type):

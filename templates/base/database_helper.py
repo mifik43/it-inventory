@@ -109,7 +109,7 @@ def init_db(app):
         if User.query.count() == 0:
             password = os.environ.get('INITIAL_ADMIN_PASSWORD')
             if not valid_password(password):
-                raise RuntimeError('Для пустой базы задайте INITIAL_ADMIN_PASSWORD длиной 15–128 символов.')
+                raise RuntimeError('Для пустой базы задайте INITIAL_ADMIN_PASSWORD длиной 8–128 символов.')
             admin = User(
                 username='admin',
                 password_hash=hash_password(password),

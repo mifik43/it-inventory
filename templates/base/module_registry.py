@@ -23,6 +23,7 @@ MODULES = [
     {'key': 'network_graph',  'name': 'Граф сети',               'icon': 'bi-diagram-3'},
     {'key': 'monitoring', 'name': 'Мониторинг системы', 'icon': 'bi-activity'},
     {'key': 'knowledge_diagrams', 'name': 'Схемы базы знаний', 'icon': 'bi-diagram-3'},
+    {'key': 'kkm', 'name': 'ККМ мониторинг', 'icon': 'bi-hdd-network'},
 ]
 
 
@@ -30,7 +31,7 @@ def is_module_enabled(module_key):
     """Проверяет, включён ли модуль."""
     from models import ModuleSettings
     setting = ModuleSettings.query.filter_by(module_key=module_key).first()
-    # Если записи нет — считаем модуль включённым по умолчанию
+    # Access is permission-gated separately; newly registered modules are enabled.
     return setting.is_enabled if setting else True
 
 

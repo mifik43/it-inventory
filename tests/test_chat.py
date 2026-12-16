@@ -18,7 +18,7 @@ from nacl.utils import random
 
 from models import Organization, User
 from templates.base.database_helper import db
-from templates.chat.chat_models import ChatIdentity, ChatMessage, ChatRoomMember, ChatCommunity, ChatCommunityMember, PinnedMessage
+from templates.chat.chat_models import ChatIdentity, ChatMessage, ChatRoomMember, ChatCommunity, ChatCommunityMember, PinnedMessage, ChatReaction
 from templates.chat.chat_events import register_chat_handlers
 from templates.chat.chat_routes import bluprint_chat_routes
 
@@ -169,6 +169,28 @@ def test_encrypted_delivery(chat):
     assert a.post(url, json=packet).status_code == 409
 
 
+def test_typing_socket_event_is_limited_to_authorized_room_members(chat):
+    app, socket = chat
+    owner, member, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
+    room_id = owner.post('/chat/api/rooms', json={
+        'name': 'Typing test', 'is_group': True, 'is_private': True, 'member_ids': [2],
+    }).json['id']
+    sender_socket = socket.test_client(app, flask_test_client=owner)
+    member_socket = socket.test_client(app, flask_test_client=member)
+    outsider_socket = socket.test_client(app, flask_test_client=outsider)
+
+    assert sender_socket.emit('typing', {'room_id': room_id}, callback=True) == {'ok': True}
+    events = member_socket.get_received()
+    assert any(event['name'] == 'typing' and event['args'][0]['room_id'] == room_id
+               and event['args'][0]['user_id'] == 1 for event in events)
+    assert not any(event['name'] == 'typing' for event in outsider_socket.get_received())
+    assert sender_socket.emit('typing', {'room_id': room_id, 'stopped': True}, callback=True) == {'ok': True}
+    stopped = member_socket.get_received()
+    assert any(event['name'] == 'typing' and event['args'][0].get('stopped') is True
+               for event in stopped)
+    assert sender_socket.emit('typing', {'room_id': 999999}, callback=True) == {'ok': False}
+
+
 def test_large_attachment_chunks_require_sender_and_room_access(chat):
     app, _ = chat
     a, b, outsider = [signed_in(app, i) for i in (1, 2, 3)]
@@ -193,6 +215,128 @@ def test_large_attachment_chunks_require_sender_and_room_access(chat):
     assert a.post(f'/chat/api/attachments/{aid}/complete', json={}).status_code == 200
     assert b.get(f'/chat/api/attachments/{aid}/chunks/0').data == encrypted_chunk
     assert outsider.get(f'/chat/api/attachments/{aid}/chunks/0').status_code == 404
+
+
+def test_removed_group_member_loses_history_and_attachment_access(chat):
+    app, _ = chat
+    owner, former_member = signed_in(app, 1), signed_in(app, 2)
+    room_id = owner.post('/chat/api/rooms', json={
+        'name': 'Отзыв доступа', 'is_group': True, 'is_private': True,
+        'member_ids': [2],
+    }).json['id']
+    with app.app_context():
+        message = ChatMessage(room_id=room_id, sender_id=1, ciphertext='ciphertext', counter=0)
+        db.session.add(message)
+        db.session.commit()
+        message_id = message.id
+        from templates.chat.chat_models import ChatAttachment, ChatAttachmentChunk
+        attachment = ChatAttachment(
+            id='a' * 32, room_id=room_id, sender_id=1, message_id=message_id,
+            chunk_count=1, size_bytes=1, uploaded_chunks=1, complete=True,
+        )
+        db.session.add(attachment)
+        db.session.add(ChatAttachmentChunk(
+            attachment_id=attachment.id, chunk_index=0, ciphertext=b'x' * 41,
+        ))
+        db.session.commit()
+
+    assert former_member.get(f'/chat/api/rooms/{room_id}/messages').status_code == 200
+    assert former_member.get(f"/chat/api/attachments/{'a' * 32}/chunks/0").status_code == 200
+    assert owner.delete(f'/chat/api/rooms/{room_id}/members/2').status_code == 200
+    assert former_member.get(f'/chat/api/rooms/{room_id}/messages').status_code == 403
+    assert former_member.get(f"/chat/api/attachments/{'a' * 32}/chunks/0").status_code == 404
+    # Membership revocation cannot erase copies/key material the client already received.
+    with app.app_context():
+        assert db.session.get(ChatMessage, message_id) is not None
+        assert db.session.get(ChatAttachment, 'a' * 32).complete is True
+
+
+def test_deactivated_member_cannot_read_chat_history_or_attachment(chat):
+    app, _ = chat
+    owner, member = signed_in(app, 1), signed_in(app, 2)
+    room_id = owner.post('/chat/api/rooms', json={
+        'name': 'Деактивированный участник', 'is_group': True, 'is_private': True,
+        'member_ids': [2],
+    }).json['id']
+    with app.app_context():
+        from templates.chat.chat_models import ChatAttachment, ChatAttachmentChunk
+        message = ChatMessage(room_id=room_id, sender_id=1, ciphertext='ciphertext', counter=0)
+        db.session.add(message)
+        db.session.flush()
+        db.session.add(ChatAttachment(
+            id='d' * 32, room_id=room_id, sender_id=1, message_id=message.id,
+            chunk_count=1, size_bytes=1, uploaded_chunks=1, complete=True,
+        ))
+        db.session.add(ChatAttachmentChunk(
+            attachment_id='d' * 32, chunk_index=0, ciphertext=b'x' * 41,
+        ))
+        db.session.get(User, 2).is_active = False
+        db.session.commit()
+
+    assert member.get(f'/chat/api/rooms/{room_id}/messages').status_code == 401
+    assert member.get(f"/chat/api/attachments/{'d' * 32}/chunks/0").status_code == 401
+
+
+def test_chat_old_session_revoked_by_password_change_and_deactivation(chat):
+    app, _ = chat
+    from templates.auth.policy import hash_password
+
+    with app.app_context():
+        db.session.get(User, 2).password_hash = hash_password('old-test-password-123')
+        db.session.commit()
+    old_session = signed_in(app, 2)
+    replacement = signed_in(app, 2)
+    response = replacement.post('/users/change_password', data={
+        'old_password': 'old-test-password-123',
+        'new_password': 'new-test-password-123',
+        'confirm_password': 'new-test-password-123',
+    })
+    assert response.status_code == 302
+    assert old_session.get('/chat/api/rooms').status_code == 401
+    # Password rotation preserves the session that performed the change.
+    assert replacement.get('/chat/api/rooms').status_code == 200
+
+    active_session = signed_in(app, 2)
+    with app.app_context():
+        db.session.get(User, 2).is_active = False
+        db.session.commit()
+    assert active_session.get('/chat/api/rooms').status_code == 401
+
+
+def test_late_group_member_does_not_receive_old_message_envelope(chat):
+    app, _ = chat
+    owner, member, late_member = [signed_in(app, uid) for uid in (1, 2, 3)]
+    with app.app_context():
+        db.session.get(User, 3).organization_id = 1
+        db.session.commit()
+    keys = [PrivateKey.generate(), PrivateKey.generate()]
+    b64 = lambda value: base64.b64encode(bytes(value)).decode()
+    for uid, key, client in ((1, keys[0], owner), (2, keys[1], member)):
+        assert client.post('/chat/api/me/key', json={
+            'public_key': b64(key.public_key), 'private_key': b64(key),
+        }).status_code == 200
+    room_id = owner.post('/chat/api/rooms', json={
+        'name': 'Позднее вступление', 'is_group': True, 'is_private': True,
+        'member_ids': [2],
+    }).json['id']
+    message_key = random(32)
+    payload = {
+        'keys': {'1': b64(keys[0].public_key), '2': b64(keys[1].public_key)},
+        'envelopes': {
+            str(uid): b64(Box(keys[0], key.public_key).encrypt(message_key))
+            for uid, key in ((1, keys[0]), (2, keys[1]))
+        },
+        'ciphertext': b64(SecretBox(message_key).encrypt(b'x')),
+        'message_type': 'text',
+    }
+    message_url = f'/chat/api/rooms/{room_id}/messages'
+    assert owner.post(message_url, json=payload).status_code == 201
+    assert owner.post(f'/chat/api/rooms/{room_id}/members', json={'user_id': 3}).status_code == 200
+
+    history = late_member.get(message_url)
+    assert history.status_code == 200 and len(history.json) == 1
+    assert history.json[0]['envelope'] is None
+    assert history.json[0]['ciphertext']
 
 
 def test_rtc_signaling_requires_room_membership_and_bounds_payload(chat):
@@ -409,10 +553,11 @@ def test_room_list_is_ordered_by_latest_message(chat):
     response = client.get('/chat/api/rooms')
     assert response.status_code == 200
     assert response.json[0]['id'] == second
+
     assert response.json[0]['last_message_id'] > response.json[1]['last_message_id']
 
 
-def test_room_list_reports_unread_counts_after_per_room_read_markers(chat):
+def test_room_read_cursor_syncs_across_requests_and_reports_unread_counts(chat):
     app, _ = chat
     owner, recipient = signed_in(app, 1), signed_in(app, 2)
     room = owner.post('/chat/api/rooms', json={
@@ -427,12 +572,104 @@ def test_room_list_reports_unread_counts_after_per_room_read_markers(chat):
         ])
         db.session.commit()
 
-    response = recipient.get('/chat/api/rooms?read_after={"%s":0}' % room)
+    response = recipient.get('/chat/api/rooms')
     assert response.status_code == 200
     assert response.json[0]['unread_count'] == 2
+    assert recipient.get('/chat/api/rooms').json[0]['unread_count'] == 2
 
-    response = recipient.get('/chat/api/rooms?read_after={"%s":1}' % room)
+    assert recipient.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id': 1}).json['message_id'] == 1
+    response = recipient.get('/chat/api/rooms')
     assert response.json[0]['unread_count'] == 1
+
+    assert recipient.get(f'/chat/api/rooms/{room}/read-cursor').json['message_id'] == 1
+    assert recipient.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id': 3}).json['message_id'] == 3
+    assert recipient.get('/chat/api/rooms').json[0]['unread_count'] == 0
+    recipient.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id': 2})
+    assert recipient.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id': 1}).json['message_id'] == 3
+    assert recipient.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id': 999999}).status_code == 400
+    outsider = signed_in(app, 3)
+    assert outsider.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id': 1}).status_code == 403
+
+
+def test_message_reactions_are_member_scoped_and_toggle_idempotently(chat):
+    app, _ = chat
+    owner, recipient, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
+    room = owner.post('/chat/api/rooms', json={
+        'name': 'Реакции', 'is_group': True, 'is_private': True, 'member_ids': [2],
+    }).json['id']
+    with app.app_context():
+        message = ChatMessage(room_id=room, sender_id=1, ciphertext='encrypted', counter=0)
+        db.session.add(message)
+        db.session.commit()
+        message_id = message.id
+
+    endpoint = f'/chat/api/messages/{message_id}/reactions'
+    assert recipient.post(endpoint, json={'emoji': '👍'}).status_code == 200
+    assert recipient.post(endpoint, json={'emoji': '👍'}).status_code == 200
+    listed = recipient.get(f'/chat/api/rooms/{room}/messages').json
+    assert listed[0]['reactions'] == [{'emoji': '👍', 'count': 1, 'mine': True}]
+    assert owner.get(f'/chat/api/rooms/{room}/messages').json[0]['reactions'] == [
+        {'emoji': '👍', 'count': 1, 'mine': False}
+    ]
+    assert outsider.post(endpoint, json={'emoji': '👍'}).status_code == 403
+    assert recipient.post(endpoint, json={'emoji': '<script>'}).status_code == 400
+    assert recipient.delete(endpoint, json={'emoji': '👍'}).status_code == 200
+    assert recipient.get(f'/chat/api/rooms/{room}/messages').json[0]['reactions'] == []
+
+
+def test_favorites_virtual_room_lists_only_accessible_saved_messages(chat):
+    app, _ = chat
+    owner, recipient = signed_in(app, 1), signed_in(app, 2)
+    room_id = owner.post('/chat/api/rooms', json={
+        'name': 'Избранное в тесте', 'is_group': True, 'is_private': True, 'member_ids': [2],
+    }).json['id']
+    with app.app_context():
+        message = ChatMessage(room_id=room_id, sender_id=1, ciphertext='encrypted', counter=0)
+        db.session.add(message)
+        db.session.commit()
+        message_id = message.id
+
+    assert recipient.post('/chat/api/favorites', json={'message_id': message_id}).status_code == 200
+    saved = recipient.get('/chat/api/rooms/0/messages?limit=40').json
+    assert [item['id'] for item in saved] == [message_id]
+    assert saved[0]['source_room_id'] == room_id
+    assert recipient.delete(f'/chat/api/favorites/{message_id}').status_code == 200
+    assert recipient.get('/chat/api/rooms/0/messages').json == []
+
+
+def test_message_edit_is_author_only_and_keeps_ciphertext_opaque(chat):
+    app, _ = chat
+    owner, recipient, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
+    room_id = owner.post('/chat/api/rooms', json={
+        'name': 'Редактирование', 'is_group': True, 'is_private': True, 'member_ids': [2],
+    }).json['id']
+    with app.app_context():
+        private_keys = {uid: PrivateKey.generate() for uid in (1, 2)}
+        keys = {str(uid): base64.b64encode(bytes(key.public_key)).decode() for uid, key in private_keys.items()}
+    for uid, client in ((1, owner), (2, recipient)):
+        assert client.post('/chat/api/me/key', json={
+            'public_key': keys[str(uid)], 'private_key': base64.b64encode(bytes(private_keys[uid])).decode(),
+        }).status_code == 200
+    original = owner.post(f'/chat/api/rooms/{room_id}/messages', json={
+        'keys': keys, 'envelopes': {'1': base64.b64encode(b'A' * 72).decode(), '2': base64.b64encode(b'B' * 72).decode()},
+        'ciphertext': 'A' * 60, 'message_type': 'text',
+    })
+    assert original.status_code == 201
+    message_id = original.json['id']
+    updated = owner.patch(f'/chat/api/messages/{message_id}', json={
+        'keys': keys, 'envelopes': {'1': base64.b64encode(b'C' * 72).decode(), '2': base64.b64encode(b'D' * 72).decode()}, 'ciphertext': base64.b64encode(b'E' * 60).decode(),
+    })
+    assert updated.status_code == 200
+    assert recipient.get(f'/chat/api/rooms/{room_id}/messages').json[0]['edited_at'] is not None
+    assert recipient.patch(f'/chat/api/messages/{message_id}', json={
+        'keys': keys, 'envelopes': {'1': base64.b64encode(b'C' * 72).decode(), '2': base64.b64encode(b'D' * 72).decode()}, 'ciphertext': base64.b64encode(b'F' * 60).decode(),
+    }).status_code == 404
+    assert outsider.patch(f'/chat/api/messages/{message_id}', json={
+        'keys': keys, 'envelopes': {'1': base64.b64encode(b'C' * 72).decode(), '2': base64.b64encode(b'D' * 72).decode()}, 'ciphertext': base64.b64encode(b'F' * 60).decode(),
+    }).status_code == 404
+    assert recipient.delete(f'/chat/api/messages/{message_id}').status_code == 403
+    assert owner.delete(f'/chat/api/messages/{message_id}').status_code == 200
+    assert recipient.get(f'/chat/api/rooms/{room_id}/messages').json == []
 
 
 def test_communities_group_rooms_and_membership_isolation(chat):

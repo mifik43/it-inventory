@@ -4,7 +4,7 @@
 
 (async function () {
   'use strict';
-  const CHAT_VERSION = 'v9';
+  const CHAT_VERSION = 'v10';
   console.log('[chat] version', CHAT_VERSION);
 
   // ---------- ждём sodium ----------
@@ -21,6 +21,7 @@
               S.SODIUM_LIBRARY_VERSION_MINOR);
 
   const ME = window.CURRENT_USER_ID;
+  const socket = window.io ? window.io({transports: ['websocket', 'polling']}) : null;
 
 
   // ---------- base64 ----------
@@ -140,6 +141,7 @@
         const remote = await api('/api/me/key');
         const replacing = Boolean(remote.public_key);
         if (replacing && !confirm('У аккаунта уже есть ключ, но его закрытая часть не найдена. Если продолжить, старые сообщения на этом аккаунте станут недоступны. Создать новый ключ для дальнейшей переписки?')) return;
+        if (!confirm('Ключ чата будет сохранён на сервере в зашифрованном виде для автоматического подключения устройств. Оператор с доступом и к базе, и к CHAT_KEY_ENCRYPTION_KEY может восстановить его и прочитать историю. После создания экспортируйте резервную копию ключа и храните файл и пароль отдельно. Продолжить?')) return;
         const pair = S.crypto_box_keypair();
         const id = {pub:b64encode(pair.publicKey), priv:b64encode(pair.privateKey)};
         await api('/api/me/key', {method:'POST', body:JSON.stringify({public_key:id.pub, private_key:id.priv, replace_existing:replacing})});
@@ -185,7 +187,8 @@
     createKeyButton.hidden=true;
     status('Ключ готов. Сохраните зашифрованную резервную копию.');
   }
-  // Password-protected portable backup. Only the public key goes to the server.
+  // Password-protected portable backup. Separately, the server stores a Fernet-encrypted
+  // copy for automatic device recovery; this is not secrecy from an operator with the vault key.
   async function backupKey(password,salt) {
     const material=await crypto.subtle.importKey('raw',utf8(password),'PBKDF2',false,['deriveKey']);
     return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},material,
@@ -194,7 +197,7 @@
   document.getElementById('backup').onclick=async()=>{
     try {
       if(!identity) throw Error('На этом устройстве нет ключа');
-      const pw=prompt('Пароль резервной копии (не менее 12 символов). Передайте пароль отдельно от файла.');
+      const pw=prompt('Задайте пароль не короче 12 символов. Сохраните файл в защищённом месте, а пароль — отдельно.');
       if(!pw)return; if(pw.length<12)throw Error('Пароль слишком короткий');
       const salt=S.randombytes_buf(16),iv=S.randombytes_buf(12);
       const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await backupKey(pw,salt),utf8(JSON.stringify(identity)));
@@ -230,6 +233,40 @@
       ciphertext:b64encode(concat(nonce,S.crypto_secretbox_easy(content,nonce,key))),message_type:plain.type})});
     if(!broadcast)await refresh();
   }
+  async function encryptForRoom(rid, plain) {
+    if (!identity) throw Error('Для редактирования нужен ключ чата.');
+    const members = await api(`/api/rooms/${rid}/members`), keys = {}, envelopes = {};
+    const key = S.randombytes_buf(32), messageNonce = S.randombytes_buf(24);
+    const ciphertext = b64encode(concat(messageNonce, S.crypto_secretbox_easy(utf8(JSON.stringify({...plain, room_id:rid, sender_id:ME})), messageNonce, key)));
+    for (const member of members) {
+      if (!member.public_key) continue;
+      keys[member.user_id] = member.public_key;
+      const nonce = S.randombytes_buf(24);
+      envelopes[member.user_id] = b64encode(concat(nonce, S.crypto_box_easy(key, nonce, b64decode(member.public_key), myPriv)));
+    }
+    if (!ciphertext || (rooms.find(room=>room.id===rid)?.is_private && Object.keys(keys).length !== members.length)) {
+      throw Error('Сначала всем участникам нужно создать ключи.');
+    }
+    return {ciphertext, envelopes, keys};
+  }
+  window.editOwn = async function(id) {
+    const message = currentMessages.find(item => item.id === id);
+    const plain = message && (message.plaintext || tryDecrypt(message, legacy));
+    if (!plain || plain.type !== 'text') { alert('Редактировать можно только текстовые сообщения.'); return; }
+    const text = prompt('Изменить сообщение:', plain.text || '');
+    if (text === null || !text.trim()) return;
+    try {
+      await api(`/api/messages/${id}`, {method:'PATCH', body:JSON.stringify(await encryptForRoom(message.room_id, {...plain, text}))});
+      const current = currentMessages.find(item=>item.id===id);
+      if (current) { current.plaintext={...plain, text}; current.edited_at=new Date().toISOString(); }
+      await refresh();
+    } catch (error) { alert('Не удалось изменить сообщение: '+error.message); }
+  };
+  window.deleteOwn = async function(id) {
+    if (!confirm('Удалить сообщение у всех участников? Это действие необратимо.')) return;
+    try { await api(`/api/messages/${id}`, {method:'DELETE'}); currentMessages=currentMessages.filter(item=>item.id!==id); await refresh(); }
+    catch (error) { alert('Не удалось удалить сообщение: '+error.message); }
+  };
   function unbox(env,pub) {
     const raw=b64decode(env);return S.crypto_box_open_easy(raw.slice(24),raw.slice(0,24),b64decode(pub),myPriv);
   }
@@ -288,8 +325,11 @@
   }
   let beforeId = null;
   let refreshInFlight = false;
+  let refreshPending = false;
   let roomListPromise = null;
+  let roomListVersion = 0;
   let keepMessagesAtBottom = true;
+  let roomListPending = false;
   let suppressScrollUpdates = false;
   let suppressScrollTimer = 0;
   const messagesBox = document.getElementById('messages');
@@ -297,6 +337,47 @@
     if (suppressScrollUpdates) return;
     keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
   }, {passive: true});
+  function appendLiveMessage(message) {
+    if (!message || message.room_id !== currentRoom || currentMessages.some(item => item.id === message.id)) return;
+    const wasAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+    const previousHeight = messagesBox.scrollHeight;
+    currentMessages.push({...message, plaintext:tryDecrypt(message, legacy)});
+    keepMessagesAtBottom = wasAtBottom;
+    renderMessages();
+    if (wasAtBottom) stickToBottomSoon();
+    else messagesBox.scrollTop += messagesBox.scrollHeight - previousHeight;
+  }
+  socket?.on('new_message', appendLiveMessage);
+  socket?.on('connect_error', error => console.error('[chat] Socket.IO:', error.message));
+  let typingLastSent = 0;
+  let typingStopTimer = 0;
+  function sendTypingState() {
+    if (!socket?.connected || !currentRoom || currentRoom === 0 || !identity) return;
+    const now = Date.now();
+    if (now - typingLastSent > 1800) {
+      socket.emit('typing', {room_id:currentRoom});
+      typingLastSent = now;
+    }
+    clearTimeout(typingStopTimer);
+    typingStopTimer = setTimeout(() => {
+      if (socket.connected && currentRoom && currentRoom !== 0) {
+        socket.emit('typing', {room_id:currentRoom, stopped:true});
+      }
+    }, 3500);
+  }
+  document.getElementById('msg-input').addEventListener('input', sendTypingState);
+  socket?.on('typing', data => {
+    if (data.room_id !== currentRoom || data.user_id === ME) return;
+    const label = document.getElementById('typing-label');
+    if (data.stopped) {
+      clearTimeout(label._typingTimer);
+      label.textContent = '';
+      return;
+    }
+    label.textContent = `${data.username} печатает…`;
+    clearTimeout(label._typingTimer);
+    label._typingTimer = setTimeout(() => { label.textContent = ''; }, 3000);
+  });
   function scrollMessagesToBottom() {
     const box = document.getElementById('messages');
     if (!box) return;
@@ -326,35 +407,58 @@
   };
   document.getElementById('latest').onclick=()=>{beforeId=null;refresh();};
   async function refresh(){
-    if (refreshInFlight) return;
+    if (refreshInFlight) { refreshPending = true; return; }
     refreshInFlight = true;
     const rid=currentRoom, seq=++sequence;
     try{
-      await loadRooms(); if(!rid || sequence!==seq)return;
+      await loadRooms(); if(rid === null || sequence!==seq)return;
       if(!rooms.some(r=>r.id===rid)){showRoom(null);return;}
       const hadCursor = Boolean(beforeId);
-      const list=await api(`/api/rooms/${rid}/messages?limit=40${beforeId ? `&before_id=${beforeId}` : ''}`);
-      const old=list.some(m=>m.key_version!==-1)?await api(`/api/rooms/${rid}/legacy-keys`):[];
+      const requestRoomId = rid === 0 ? 0 : rid;
+      const list=await api(`/api/rooms/${requestRoomId}/messages?limit=40${beforeId ? `&before_id=${beforeId}` : ''}`);
+      const old=rid!==0 && list.some(m=>m.key_version!==-1)?await api(`/api/rooms/${rid}/legacy-keys`):[];
+      const previousById = new Map(currentMessages.map(message => [message.id, message]));
+      const wasAtBottom = !beforeId && messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+      for (const message of list) {
+        const previous = previousById.get(message.id);
+        message.plaintext = previous && previous.ciphertext === message.ciphertext
+          ? previous.plaintext
+          : tryDecrypt(message,old || []);
+        if (previous?.download_url && previous.ciphertext === message.ciphertext) {
+          message.plaintext = previous.plaintext;
+          message.attachmentLoading = previous.attachmentLoading;
+          message.attachmentError = previous.attachmentError;
+        }
+        if (previous) message._previousPosition = previous._previousPosition;
+        else message._previousPosition = messagesBox.scrollHeight;
+      }
       if(currentRoom!==rid||sequence!==seq)return;
-      const signature = messages => messages.map(message => `${message.id}:${message.ciphertext}:${message.pending ? 1 : 0}`).join('|');
+      const signature = messages => messages.map(message => `${message.id}:${message.ciphertext}:${message.pending ? 1 : 0}:${message.edited_at || ''}:${JSON.stringify(message.reactions || [])}`).join('|');
       const changed = signature(list) !== signature(currentMessages);
-      const wasAtBottom = !hadCursor && messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
       currentMessages=list;legacy=old;
       if (changed) {
-        keepMessagesAtBottom = wasAtBottom;
+        keepMessagesAtBottom = wasAtBottom && !hadCursor;
         renderMessages();
       }
       // Reading advances only while this room is actually open and visible.
       // Merely refreshing the sidebar must never clear another room's unread state.
-      if(!document.hidden){
+      if(rid !== 0 && !document.hidden){
         const newest=list.reduce((max,message)=>Math.max(max,message.id||0),0);
-        const readKey='chat.read.'+ME+'.'+rid;
-        localStorage.setItem(readKey,String(Math.max(newest,Number(localStorage.getItem(readKey)||0))));
+        if (newest) {
+          try { await api(`/api/rooms/${rid}/read-cursor`, {method:'PUT', body:JSON.stringify({message_id:newest})}); }
+          catch (e) { console.warn('[chat] read cursor sync failed', e); }
+        }
       }
       document.getElementById('older').hidden=list.length<40;
       document.getElementById('latest').hidden=!beforeId;
     }catch(e){if(sequence===seq)status(e.message);}
-    finally { refreshInFlight = false; }
+    finally {
+      refreshInFlight = false;
+      if (refreshPending) {
+        refreshPending = false;
+        queueMicrotask(() => refresh());
+      }
+    }
   }
 
   // ---------- избранное ----------
@@ -362,14 +466,15 @@
     if (typeof messageId !== 'number') return;
     try {
       if (favorites.has(messageId)) {
-        favorites.delete(messageId);
         await api(`/api/favorites/${messageId}`, { method: 'DELETE' });
+        favorites.delete(messageId);
       } else {
-        favorites.add(messageId);
         await api('/api/favorites', { method: 'POST',
           body: JSON.stringify({ message_id: messageId }) });
+        favorites.add(messageId);
       }
-      renderMessages();
+      await loadFavorites(); await loadRooms();
+      if(currentRoom===0) await refresh(); else renderMessages();
     } catch (e) { alert('Ошибка избранного: ' + e.message); }
   }
   async function togglePinnedMessage(messageId) {
@@ -377,27 +482,93 @@
     if (!message || !currentRoom) return;
     try {
       await api(`/api/rooms/${currentRoom}/pinned/${messageId}`, {method:message.pinned ? 'DELETE' : 'POST', body:JSON.stringify({})});
-      await refresh();
+      message.pinned = !message.pinned;
+      renderMessages();
+      await loadPinnedMessages();
     } catch (error) { alert('Не удалось изменить закрепление: ' + error.message); }
   }
-  async function showPinnedMessages() {
-    if (!currentRoom) return;
+  async function toggleReaction(messageId, emoji, active) {
     try {
-      const rows = await api(`/api/rooms/${currentRoom}/pinned`);
-      if (!rows.length) { alert('В этом чате пока нет закреплённых сообщений.'); return; }
-      const selected = prompt('Введите ID закреплённого сообщения для перехода:\n' + rows.map(row=>row.message.id).join(', '));
-      const id = Number(selected);
-      if (!rows.some(row=>row.message.id===id)) return;
-      if (!currentMessages.some(message=>message.id===id)) {
-        const page=await api(`/api/rooms/${currentRoom}/messages?limit=40&before_id=${id+1}`);
-        const old=page.some(message=>message.key_version!==-1)?await api(`/api/rooms/${currentRoom}/legacy-keys`):[];
-        currentMessages=page.map(message=>({...message,plaintext:tryDecrypt(message,old)}));
-        keepMessagesAtBottom=false; renderMessages();
-      }
-      document.getElementById(`message-${id}`)?.scrollIntoView({block:'center'});
-    } catch (error) { alert('Не удалось загрузить закреплённые сообщения: ' + error.message); }
+      await api(`/api/messages/${messageId}/reactions`, {
+        method: active ? 'DELETE' : 'POST', body:JSON.stringify({emoji})
+      });
+      await refresh();
+    } catch (error) { status('Не удалось изменить реакцию: '+error.message); }
   }
-  document.getElementById('show-pinned').onclick=showPinnedMessages;
+  window.toggleReaction = toggleReaction;
+  let activePinnedMessageId = null;
+  async function showPinnedMessages() {
+    if (!currentRoom || currentRoom === 0) return;
+    const rows = await loadPinnedMessages();
+    if (!rows.length) { alert('В этом чате пока нет закреплённых сообщений.'); return; }
+    const index = rows.findIndex(row => row.message.id === activePinnedMessageId);
+    const row = rows[(index + 1 + rows.length) % rows.length];
+    activePinnedMessageId = row.message.id;
+    await navigateToPinned(row.message.id);
+  }
+  document.getElementById('show-pinned').onclick = showPinnedMessages;
+
+  async function loadPinnedMessages() {
+    const banner = document.getElementById('pinned-banner');
+    const roomId = currentRoom;
+    if (!roomId || roomId === 0) { banner.hidden = true; banner.replaceChildren(); return []; }
+    try {
+      const rows = await api(`/api/rooms/${roomId}/pinned`);
+      if (currentRoom !== roomId) return [];
+      if (!rows.some(row => row.message.id === activePinnedMessageId)) activePinnedMessageId = rows[0]?.message.id || null;
+      const row = rows.find(item => item.message.id === activePinnedMessageId);
+      banner.replaceChildren();
+      if (!row) { banner.hidden = true; return rows; }
+      const message = currentMessages.find(item => item.id === row.message.id);
+      const plain = message && (message.plaintext || tryDecrypt(message, legacy));
+      const preview = document.createElement('button');
+      preview.type = 'button'; preview.className = 'pinned-preview';
+      preview.setAttribute('aria-label', 'Перейти к закреплённому сообщению');
+      const title = document.createElement('strong');
+      const index = rows.findIndex(item => item.message.id === row.message.id);
+      title.textContent = rows.length > 1 ? `Закреплено · ${index + 1} из ${rows.length}` : 'Закреплённое сообщение';
+      const snippet = document.createElement('span');
+      snippet.textContent = String(plain?.text || plain?.name || 'Нажмите, чтобы открыть сообщение');
+      preview.append(title, snippet); preview.onclick = () => navigateToPinned(row.message.id);
+      banner.append(preview);
+      if (rows.length > 1) {
+        const next = document.createElement('button');
+        next.type = 'button'; next.className = 'pinned-next'; next.textContent = '›';
+        next.setAttribute('aria-label', 'Следующее закреплённое сообщение');
+        next.onclick = showPinnedMessages; banner.append(next);
+      }
+      banner.hidden = false;
+      return rows;
+    } catch (error) {
+      banner.hidden = true; console.warn('[chat] pinned messages load failed:', error); return [];
+    }
+  }
+
+  async function navigateToPinned(id) {
+    const roomId = currentRoom;
+    if (!roomId || roomId === 0) return;
+    try {
+      if (!currentMessages.some(message => message.id === id)) {
+        let cursor = null, page = [];
+        do {
+          page = await api(`/api/rooms/${roomId}/messages?limit=40${cursor ? `&before_id=${cursor}` : ''}`);
+          if (currentRoom !== roomId) return;
+          if (page.some(message => message.id === id)) break;
+          if (page.length < 40) { page = []; break; }
+          cursor = page[0].id;
+        } while (true);
+        if (!page.length) throw Error('Закреплённое сообщение не найдено в истории.');
+        const old = page.some(message => message.key_version !== -1) ? await api(`/api/rooms/${roomId}/legacy-keys`) : [];
+        for (const message of page) message.plaintext = tryDecrypt(message, old || []);
+        if (currentRoom !== roomId) return;
+        legacy = old || []; beforeId = cursor; currentMessages = page; keepMessagesAtBottom = false; renderMessages();
+      }
+      activePinnedMessageId = id;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      document.getElementById(`message-${id}`)?.scrollIntoView({block:'center'});
+      await loadPinnedMessages();
+    } catch (error) { alert('Не удалось открыть закреплённое сообщение: ' + error.message); }
+  }
   async function loadFavorites() {
     try { favorites = new Set(await api('/api/favorites')); }
     catch (e) { favorites = new Set(); }
@@ -412,8 +583,8 @@
       el.innerHTML = list.length
         ? list.map(c => `
           <div class="contact-item" onclick="openDM(${c.user_id})">
-            ${avatarMarkup(c.avatar, c.user_id, c.username)}
-            <span class="contact-name">${esc(c.username)}
+            ${avatarMarkup(c.avatar, c.user_id, c.display_name || c.username)}
+            <span class="contact-name">${esc(c.display_name || c.username)}
               ${c.has_identity ? '<span class="badge ok">🔑</span>' : '<span class="badge warn">⚠</span>'}
             </span>
             <button class="btn-del-contact" data-uid="${c.user_id}" title="удалить">✕</button>
@@ -433,7 +604,7 @@
   }
   function addContactPrompt() {
     api('/api/users').then(users => {
-      const list = users.map(u => `${u.id}: ${u.username}`).join('\n');
+      const list = users.map(u => `${u.id}: ${u.display_name || u.username} (${u.username})`).join('\n');
       const id = prompt('ID пользователя:\n' + list);
       if (id) addContact(parseInt(id, 10));
     });
@@ -479,8 +650,14 @@
   function resetTools(){stopScan();setReply(null);search.value='';starredOnly.checked=false;}
   function filterRoomList() {
     const needle = roomSearch.value.trim().toLocaleLowerCase();
-    document.querySelectorAll('#rooms-list .room-item').forEach(item => {
+    document.querySelectorAll('#rooms-list .room-item, #rooms-list .community-room').forEach(item => {
       item.hidden = !item.textContent.toLocaleLowerCase().includes(needle);
+    });
+    document.querySelectorAll('#rooms-list .community-item').forEach(group => {
+      const matchesGroup = (group.querySelector(':scope > summary')?.textContent || '').toLocaleLowerCase().includes(needle);
+      const visibleRooms = [...group.querySelectorAll('.community-room')].some(room => !room.hidden);
+      group.hidden = Boolean(needle) && !matchesGroup && !visibleRooms;
+      if (needle && !group.hidden) group.open = true;
     });
   }
   function applyRoomColors(roomId, colors) {
@@ -538,22 +715,27 @@
   document.getElementById('history-search').onclick=async()=>{
     stopScan();const version=scanVersion, needle=search.value.trim().toLocaleLowerCase(), only=starredOnly.checked;
     if((!currentRoom && !only) || (!needle && !only)){historyStatus.textContent='Введите текст или выберите избранное';return;}
-    const targetRooms = only && !needle ? rooms.slice() : rooms.filter(room=>room.id===currentRoom);
+      const targetRooms = only && !needle ? rooms.filter(room=>!room.is_favorites) : rooms.filter(room=>room.id===currentRoom);
     let checked=0, found=0;document.getElementById('stop-search').hidden=false;
     try{
       for (const room of targetRooms) {
         let before=null, old=null;
         while(version===scanVersion){
           const page=await api(`/api/rooms/${room.id}/messages?limit=40${before?'&before_id='+before:''}`);
-          if(old===null && page.some(m=>m.key_version!==-1))old=await api(`/api/rooms/${room.id}/legacy-keys`);
+            if(old===null && room.id!==0 && page.some(m=>m.key_version!==-1))old=await api(`/api/rooms/${room.id}/legacy-keys`);
           if(version!==scanVersion)return;
           for(const m of [...page].reverse()){
             if(only && !favorites.has(m.id))continue;
             const plain=tryDecrypt(m,old||[]), snippet=String(plain?.text || plain?.name || '');
             if(!plain || !snippet.toLocaleLowerCase().includes(needle))continue;
-            const btn=document.createElement('button');btn.type='button';btn.textContent=`${room.name} · ${m.sender_username}: ${snippet.slice(0,100)}`;
+            const senderName=m.sender_display_name || m.sender_username;
+            const btn=document.createElement('button');btn.type='button';btn.textContent=`${room.name} · ${senderName}: ${snippet.slice(0,100)}`;
             btn.onclick=async()=>{
-              if(room.id!==currentRoom)await openRoom(room.id);
+              if(room.id===0){
+                const sourceRoom=rooms.find(item=>item.id===m.source_room_id);
+                if(!sourceRoom) return;
+                await openRoom(sourceRoom.id);
+              } else if(room.id!==currentRoom) await openRoom(room.id);
               beforeId=m.id+1;stopScan();search.value='';starredOnly.checked=false;
               await refresh();document.getElementById('message-'+m.id)?.scrollIntoView({block:'center'});
             };
@@ -575,7 +757,7 @@
   document.getElementById('messages').addEventListener('click',e=>{
     const btn=e.target.closest('[data-reply]');if(!btn)return;
     const msg=currentMessages.find(m=>m.id===Number(btn.dataset.reply)), plain=msg && tryDecrypt(msg);
-    if(!plain)return;setReply({id:msg.id,author:msg.sender_username,quote:String(plain.text || plain.name || '').slice(0,160)});
+    if(!plain)return;setReply({id:msg.id,author:msg.sender_display_name || msg.sender_username,quote:String(plain.text || plain.name || '').slice(0,160)});
     document.getElementById('msg-input').focus();
   });
   let blobUrls = [];
@@ -595,7 +777,6 @@
   function renderMessages() {
     const box = document.getElementById('messages');
     if (!box) return;
-    if (keepMessagesAtBottom) box.scrollTop = box.scrollHeight;
     const oldRows = [...box.querySelectorAll('.msg[id]')];
     const anchor = oldRows.find(row => row.getBoundingClientRect().bottom > box.getBoundingClientRect().top);
     const anchorId = anchor?.id;
@@ -634,28 +815,22 @@
       }
       return `
         <div id="message-${m.id}" class="msg ${mine ? 'mine' : ''}">
-          ${avatarMarkup(m.sender_avatar, m.sender_id, mine ? 'Я' : (m.sender_username || m.sender_id))}
+          ${avatarMarkup(m.sender_avatar, m.sender_id, mine ? 'Я' : (m.sender_display_name || m.sender_username || m.sender_id))}
           <div class="msg-body">
             <div class="msg-head">
-              <b>${esc(mine ? 'Вы' : (m.sender_username || m.sender_id))}</b>
-              <span class="muted">${(m.created_at || '').slice(11, 16)}</span>
+              <b>${esc(mine ? 'Вы' : (m.sender_display_name || m.sender_username || m.sender_id))}</b>
+              <span class="muted">${(m.created_at || '').slice(11, 16)}</span>${m.edited_at ? '<span class="muted">изменено</span>' : ''}
               ${m.pending ? '<span class="muted">⏳</span>' : ''}
             </div>
             ${plain?.reply ? `<blockquote class="reply-quote">${esc(plain.reply.author)}: ${esc(plain.reply.quote)}</blockquote>` : ''}
+            ${!m.pending ? `<div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из избранного" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div>` : ''}
+            ${currentRoom===0 && m.source_room_name ? `<button type="button" class="favorite-source" onclick="openRoom(${m.source_room_id})">↗ ${esc(m.source_room_name)}</button>` : ''}
             <div class="msg-text">${body}</div>
-            ${!m.pending ? `
-              <div class="msg-actions">
-                ${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}
-                <button class="msg-btn ${m.pinned ? 'on' : ''}" title="${m.pinned ? 'Открепить' : 'Закрепить'}" onclick="togglePinnedMessage(${m.id})">📌</button>
-                <button class="msg-btn ${starred ? 'on' : ''}" title="избранное"
-                  onclick="toggleFavorite(${typeof m.id === 'number' ? m.id : -1})">★</button>
-                ${mine ? `<button class="msg-btn del" title="удалить"
-                  onclick="deleteOwn(${JSON.stringify(m.id)})">✕</button>` : ''}
-              </div>` : ''}
+            ${(m.reactions || []).length ? `<div class="msg-reactions">${m.reactions.map(reaction=>`<button type="button" class="msg-reaction ${reaction.mine?'mine':''}" aria-label="${esc(reaction.emoji)} ${reaction.count}" onclick="toggleReaction(${m.id},${JSON.stringify(reaction.emoji)},${reaction.mine})">${esc(reaction.emoji)} ${reaction.count}</button>`).join('')}</div>` : ''}
           </div>
         </div>`;
     }).join('') || '<div class="empty-chat">На этой странице совпадений нет</div>';
-    if (keepMessagesAtBottom) {
+    if (keepMessagesAtBottom && !beforeId) {
       scrollMessagesToBottom();
     } else if (anchorId) {
       const restored = document.getElementById(anchorId);
@@ -666,18 +841,22 @@
   }
 
   async function deleteOwn(id) {
-    if (!confirm('Удалить сообщение?')) return;
-    try { await api(`/api/messages/${id}`, {method:'DELETE'}); await refresh(); } catch(e){alert(e.message);}
+    if (!confirm('Удалить сообщение у всех участников? Это действие необратимо.')) return;
+    try {
+      await api(`/api/messages/${id}`, {method:'DELETE'});
+      currentMessages=currentMessages.filter(message=>message.id!==id);
+      await refresh();
+    } catch (error) { alert('Не удалось удалить сообщение: '+error.message); }
   }
   // ---------- комнаты ----------
   async function loadRooms() {
-    if (roomListPromise) return roomListPromise;
+    if (roomListPromise) { roomListPending = true; return roomListPromise; }
+    roomListPending = false;
+    const renderVersion = ++roomListVersion;
     roomListPromise = (async () => {
       let communities = [];
       try {
-        const readMarkers = {};
-        for (const room of rooms) readMarkers[room.id] = Number(localStorage.getItem('chat.read.'+ME+'.'+room.id)||0);
-        rooms = await api('/api/rooms?read_after='+encodeURIComponent(JSON.stringify(readMarkers)));
+        rooms = await api('/api/rooms');
       } catch (e) { if(e.status===401 || e.status===403){location.reload();return;} status('Список чатов: '+e.message);return; }
       try { communities = await api('/api/communities'); communitiesCache = communities; } catch (_) { communities = []; }
       try {
@@ -698,8 +877,7 @@
             ${community.joined ? (community.rooms.map(room=>`<div class="community-room" onclick="openRoom(${room.id})"># ${esc(room.name)}</div>`).join('') || '<div class="muted community-empty">Нет чатов</div>') : `<button type="button" onclick="joinCommunity(${community.id})">Вступить в сообщество</button>`}
           </details>`).join('');
         const markup = rooms.length ? rooms.map(r => {
-          const readId = Number(localStorage.getItem('chat.read.'+ME+'.'+r.id)||0);
-          const unreadCount = r.id === currentRoom ? 0 : (r.unread_count ?? (r.last_message_id > readId ? 1 : 0));
+          const unreadCount = r.id === currentRoom && !document.hidden ? 0 : (r.unread_count ?? 0);
           const colors = roomColors[r.id] || {};
           const roomStyle = [colors.text ? `--room-text:${colors.text}` : '', colors.background ? `--room-bg:${colors.background}` : ''].filter(Boolean).join(';');
           const presetIndex = colorPresets.findIndex(p=>p.text===colors.text && p.background===colors.background);
@@ -713,6 +891,7 @@
             <summary title="Действия с чатом" aria-label="Действия с чатом">⋮</summary>
             <div class="room-action-panel" role="menu">
               <button type="button" role="menuitem" onclick="event.stopPropagation();toggleRoomSound(${r.id})">${soundEnabled(r.id) ? '🔔 Выключить звук' : '🔕 Включить звук'}</button>
+              ${unreadCount ? `<button type="button" role="menuitem" onclick="event.stopPropagation();markRoomRead(${r.id})">✓ Отметить прочитанным</button>` : ''}
               <button type="button" role="menuitem" onclick="event.stopPropagation();showRoomColors(${r.id})">🎨 Изменить цвета</button>
               <button type="button" role="menuitem" onclick="event.stopPropagation();showPinnedMessages()">📌 Закреплённые сообщения</button>
               ${r.creator_id === ME ? `<button type="button" role="menuitem" onclick="event.stopPropagation();deleteRoom(${r.id})">🗑 Удалить чат</button>` : `<button type="button" role="menuitem" onclick="event.stopPropagation();leaveRoom(${r.id})">⎋ Выйти из чата</button>`}
@@ -733,20 +912,51 @@
           </details>
         </span>
       </div>`;
-        }).join('') : '<div class="muted" data-ui="padding-12px">Чатов пока нет</div>';
+        }).join('') : '<div class="muted" data-ui="padding-12px-16px">Чатов пока нет</div>';
         const fullMarkup = '<div class="communities-list">'+communityMarkup+'</div>'+markup;
+        const openedColorControls = [...el.querySelectorAll('.room-color-control[open]')].map(item => item.id);
         if (el.innerHTML !== fullMarkup) {
+          const active = document.activeElement;
+          const hadFocus = el.contains(active);
+          const focusId = hadFocus ? active.id : '';
+          const selectionStart = hadFocus && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+          const selectionEnd = hadFocus && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
+          if (renderVersion !== roomListVersion) return;
+          if (renderVersion !== roomListVersion) return;
           el.innerHTML = fullMarkup;
           filterRoomList();
+          if (focusId) {
+            const replacement = document.getElementById(focusId);
+            replacement?.focus({preventScroll:true});
+            if (selectionStart !== null && replacement?.setSelectionRange) replacement.setSelectionRange(selectionStart, selectionEnd);
+          }
+          for (const id of openedColorControls) {
+            const control = document.getElementById(id);
+            if (control) control.open = true;
+          }
         }
-      } finally { roomListPromise = null; }
+      } catch (error) {
+        console.error('[chat] room list rendering failed', error);
+      }
     })();
-    return roomListPromise;
+    try { await roomListPromise; }
+    finally {
+      roomListPromise = null;
+      if (roomListPending) { roomListPending = false; queueMicrotask(() => loadRooms()); }
+    }
   }
   window.toggleRoomSound = function (roomId) {
     soundSettings[roomId] = !soundEnabled(roomId);
     localStorage.setItem(soundSettingsKey, JSON.stringify(soundSettings));
     loadRooms();
+  };
+  window.markRoomRead = async function(roomId) {
+      const room = rooms.find(r => r.id === roomId);
+      if (!room || room.is_favorites || !room.last_message_id) return;
+    try {
+      await api(`/api/rooms/${roomId}/read-cursor`, {method:'PUT', body:JSON.stringify({message_id:room.last_message_id})});
+      await loadRooms();
+    } catch (error) { status('Не удалось отметить чат прочитанным: '+error.message); }
   };
   window.createCommunity = async function() {
     const name=prompt('Название сообщества:'); if(!name?.trim())return;
@@ -754,7 +964,7 @@
     let memberIds=[];
     try {
       const users=(await api('/api/users')).filter(user=>user.id!==ME);
-      const answer=prompt('ID участников через запятую (необязательно):\n'+users.map(user=>`${user.id}: ${user.username}`).join('\n'));
+      const answer=prompt('ID участников через запятую (необязательно):\n'+users.map(user=>`${user.id}: ${user.display_name || user.username} (${user.username})`).join('\n'));
       if(answer?.trim()) memberIds=answer.split(',').map(value=>Number(value.trim())).filter(Number.isInteger);
     } catch (_) {}
     try { await api('/api/communities',{method:'POST',body:JSON.stringify({name,is_private:isPrivate,member_ids:memberIds})}); await loadRooms(); }
@@ -784,6 +994,19 @@
 
   // Drafts stay in this tab's memory; no plaintext is written to storage.
   const drafts=new Map();
+  const composerInput=document.getElementById('msg-input');
+  const messageCounter=document.getElementById('message-counter');
+  function updateComposerTextState(){
+    const length=[...composerInput.value].length;
+    const limit=Number(composerInput.maxLength)||8000;
+    messageCounter.textContent=`${length} / ${limit}`;
+    messageCounter.classList.toggle('near-limit', length>=limit-500);
+    composerInput.style.height='auto';
+    composerInput.style.height=`${Math.min(composerInput.scrollHeight, 180)}px`;
+    composerInput.classList.toggle('has-text', Boolean(composerInput.value.trim()));
+  }
+  composerInput.addEventListener('input', updateComposerTextState);
+  updateComposerTextState();
   function updateComposer(){
     const hint=document.getElementById('composer-hint');
     hint.textContent=!currentRoom?'Откройте чат, чтобы написать сообщение.':
@@ -795,23 +1018,36 @@
     const input=document.getElementById('msg-input');
     if(currentRoom && (input.value || reply))drafts.set(currentRoom,{text:input.value,reply});
     else drafts.delete(currentRoom);
-    resetTools();const draft=drafts.get(nextRoom);input.value=draft?.text || '';setReply(draft?.reply || null);
+    resetTools();const draft=drafts.get(nextRoom);input.value=draft?.text || '';setReply(draft?.reply || null);updateComposerTextState();
   }
   async function openRoom(roomId) {
     const room = rooms.find(r => r.id === roomId);
+      if (room?.is_favorites) {
+      sessionStorage.setItem('chat.room.'+ME, String(roomId));
+      switchComposer(roomId); beforeId=null; currentRoom=roomId;
+      activePinnedMessageId = null;
+      keepMessagesAtBottom = true; updateComposer();
+      document.getElementById('chat-title').textContent='Избранное';
+      currentMessages=[]; document.body.classList.add('in-room');
+      document.getElementById('members-panel').style.display='none'; membersPanelVisible=false;
+      document.getElementById('input-bar').hidden=true;
+      renderMessages(); await refresh(); await loadPinnedMessages(); await loadRooms(); return;
+    }
     if(room && !room.joined){
       if(!confirm(`Вступить в публичную комнату «${room.name}»?`))return;
       try{await api(`/api/rooms/${roomId}/join`,{method:'POST',body:JSON.stringify({})});room.joined=true;}catch(e){alert(e.message);return;}
     }
     sessionStorage.setItem('chat.room.'+ME, String(roomId));
     switchComposer(roomId); beforeId=null; currentRoom = roomId;
-    keepMessagesAtBottom = true;
+    activePinnedMessageId = null;
+    keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
     updateComposer();
+    document.getElementById('input-bar').hidden=false;
     document.getElementById('chat-title').textContent = room ? room.name : '';
     currentMessages = [];
     document.body.classList.add('in-room');
     document.getElementById('members-panel').style.display = 'none'; membersPanelVisible = false;
-    renderMessages(); await refresh();
+    renderMessages(); await refresh(); await loadPinnedMessages();
     const newest=currentMessages.reduce((max,m)=>Math.max(max,m.id||0),0);
     const readKey='chat.read.'+ME+'.'+roomId;
     localStorage.setItem(readKey,String(Math.max(newest,Number(localStorage.getItem(readKey)||0))));
@@ -820,9 +1056,12 @@
   function showRoom(id) {
     if(!id) sessionStorage.removeItem('chat.room.'+ME);
     switchComposer(id); currentRoom = id; ++sequence; currentMessages = []; legacy = []; document.body.classList.remove('in-room');
+    activePinnedMessageId = null;
+    document.getElementById('pinned-banner').hidden = true;
     updateComposer();
     document.getElementById('chat-title').textContent = ''; renderMessages(); loadRooms();
   }
+  window.deleteOwn = deleteOwn;
   // ---------- создание ----------
   let pendingCreate = null;
   async function openCreateRoomDialog() {
@@ -848,13 +1087,13 @@
       const ac = contactIds.has(a.id) ? 0 : 1;
       const bc = contactIds.has(b.id) ? 0 : 1;
       if (ac !== bc) return ac - bc;
-      return a.username.localeCompare(b.username);
+      return (a.display_name || a.username).localeCompare(b.display_name || b.username);
     });
     list.innerHTML = sorted.length ? sorted.map(u => `
       <label class="create-user">
         <input type="checkbox" value="${u.id}">
-        ${avatarMarkup(u.avatar, u.id, u.username)}
-        <span>${esc(u.username)} · ${esc(u.organization_name || 'Без организации')}</span>
+        ${avatarMarkup(u.avatar, u.id, u.display_name || u.username)}
+        <span>${esc(u.display_name || u.username)} · ${esc(u.organization_name || 'Без организации')} <span class="muted">(${esc(u.username)})</span></span>
         ${u.has_identity ? '<span class="badge ok">🔑</span>' : '<span class="badge warn">⚠</span>'}
         ${contactIds.has(u.id) ? '<span class="muted">(контакт)</span>' : ''}
       </label>`).join('') : '<div class="muted">Пользователей нет</div>';
@@ -887,6 +1126,18 @@
     }
   }
 
+  async function editOwn(id) {
+    const message = currentMessages.find(item => item.id === id);
+    const plain = message && (message.plaintext || tryDecrypt(message, legacy));
+    if (!plain || plain.type !== 'text') { alert('Редактировать можно только текстовые сообщения.'); return; }
+    const text = prompt('Изменить сообщение:', plain.text || '');
+    if (text === null || !text.trim()) return;
+    try {
+      await api(`/api/messages/${id}`, {method:'PATCH', body:JSON.stringify(await encryptForRoom(message.room_id, {...plain, text}))});
+      await refresh();
+    } catch (error) { alert('Не удалось изменить сообщение: '+error.message); }
+  }
+  window.editOwn = editOwn;
   // ---------- DM ----------
   async function openDM(userId) {
     try {
@@ -944,15 +1195,15 @@
         <b>Участники (${explicit.length})</b>
         ${explicit.map(m => `
           <div class="member-item">
-            ${avatarMarkup(m.avatar, m.user_id, m.username)}
-            <span>${esc(m.username)}${m.role === 'owner' ? ' <b class="badge ok">владелец</b>' : ''}</span>
+            ${avatarMarkup(m.avatar, m.user_id, m.display_name || m.username)}
+            <span>${esc(m.display_name || m.username)}${m.role === 'owner' ? ' <b class="badge ok">владелец</b>' : ''}</span>
             ${room?.creator_id===ME && m.role !== 'owner' ? `<button class="btn-transfer" data-uid="${m.user_id}">Передать права</button>` : ''}
             ${amOwner && m.role !== 'owner' ? `<button class="btn-kick" data-uid="${m.user_id}">✕</button>` : ''}
           </div>`).join('')}
         ${virtual.length ? `<div class="muted" data-ui="margin-top-8px">Доступ через организацию:</div>
           ${virtual.map(m => `
             <div class="member-item">
-              <span>${esc(m.username)}</span>
+              <span>${esc(m.display_name || m.username)}</span>
               ${amOwner ? `<button class="btn-add-here" data-uid="${m.user_id}">＋ в чат</button>` : ''}
             </div>`).join('')}` : ''}
         ${amOwner ? `<button class="btn-add" onclick="addMemberPrompt()">＋ добавить участника</button>` : ''}
@@ -969,7 +1220,7 @@
       list.replaceChildren();
       if (!users.length) list.textContent='Нет доступных пользователей';
       for(const u of users){const row=document.createElement('label');row.className='user-row';const cb=document.createElement('input');cb.type='checkbox';cb.value=u.id;
-        row.append(cb,document.createTextNode(` ${u.username} · ${u.organization_name||'Без организации'}${u.has_identity?'':' — нет ключа'}`));list.append(row);}
+        row.append(cb,document.createTextNode(` ${u.display_name||u.username} (${u.username}) · ${u.organization_name||'Без организации'}${u.has_identity?'':' — нет ключа'}`));list.append(row);}
       overlay.style.display='flex';
     } catch (e) { alert('Не удалось добавить: ' + e.message); }
   }
@@ -1030,8 +1281,8 @@
     if (!text || busy || !rid || !identity) return;
     busy = true;
     const quoted=reply;
-    keepMessagesAtBottom=true;
-    try {beforeId=null;await send(rid,{type:'text',text,...(quoted?{reply:quoted}:{})});stickToBottomSoon(); if(currentRoom===rid && reply===quoted)setReply(null); if(currentRoom===rid && input.value.trim()===text) input.value='';
+    keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+    try {beforeId=null;await send(rid,{type:'text',text,...(quoted?{reply:quoted}:{})});stickToBottomSoon(); if(currentRoom===rid && reply===quoted)setReply(null); if(currentRoom===rid && input.value.trim()===text) { input.value=''; updateComposerTextState(); }
       if(currentRoom!==rid && drafts.get(rid)?.text.trim()===text && drafts.get(rid)?.reply===quoted) drafts.delete(rid);}
     catch(e){alert(e.message);} finally {busy=false;}
   };
@@ -1043,39 +1294,82 @@
     // Prefer inline images in that case instead of aborting the upload.
     const inlineImages=document.getElementById('show-images-inline')?.checked ?? true;
     const displayMode=inlineImages?'inline':'link';
-    keepMessagesAtBottom=true;
-    if(file.size>1024*1024)await sendLargeAttachment(rid,file,quoted,displayMode);
+      keepMessagesAtBottom=messagesBox.scrollHeight-messagesBox.scrollTop-messagesBox.clientHeight<80;
+    // Inline JSON/base64 encryption expands files several times and exceeds the
+    // API packet limit well before 1 MiB. Use chunked encrypted uploads earlier.
+    if(file.size>512*1024 || file.type==='image/gif' || file.name.toLocaleLowerCase().endsWith('.gif'))await sendLargeAttachment(rid,file,quoted,displayMode);
     else await send(rid,{type:'file',name:file.name,mime:file.type||'application/octet-stream',display_mode:displayMode,size:file.size,data_b64:b64encode(new Uint8Array(await file.arrayBuffer())),...(quoted?{reply:quoted}:{})});
-    stickToBottomSoon();
+    if (keepMessagesAtBottom) stickToBottomSoon();
     if(currentRoom===rid && reply===quoted)setReply(null);
   }
-  document.getElementById('file-input').onchange = async e => {
-    const files=[...e.target.files];e.target.value='';
-    for(const file of files)try{await sendFile(file);}catch(err){alert(`${file.name}: ${err.message}`);}
+  const attachmentQueue=[];
+  const attachmentQueueEl=document.getElementById('attachment-queue');
+  const attachmentList=document.getElementById('attachment-list');
+  const sendAttachmentsButton=document.getElementById('send-attachments');
+  function formatFileSize(bytes){
+    if(bytes<1024)return `${bytes} Б`;
+    if(bytes<1024*1024)return `${(bytes/1024).toFixed(0)} КБ`;
+    return `${(bytes/1024/1024).toFixed(1)} МБ`;
+  }
+  function renderAttachmentQueue(){
+    attachmentQueueEl.hidden=attachmentQueue.length===0;
+    attachmentList.replaceChildren();
+    const queuedFiles=[...attachmentQueue];
+    queuedFiles.forEach((file,index)=>{
+      const item=document.createElement('div');item.className='attachment-queue-item';
+      const name=document.createElement('span');name.className='attachment-queue-name';name.textContent=file.name;
+      name.title=file.name;
+      const size=document.createElement('span');size.className='attachment-queue-size';size.textContent=formatFileSize(file.size);
+      const remove=document.createElement('button');remove.type='button';remove.className='attachment-remove';
+      remove.textContent='×';remove.setAttribute('aria-label',`Убрать файл ${file.name}`);
+      remove.disabled=attachmentsSending;remove.onclick=()=>{const currentIndex=attachmentQueue.indexOf(file);if(currentIndex>=0)attachmentQueue.splice(currentIndex,1);renderAttachmentQueue();};
+      item.append(name,size,remove);attachmentList.append(item);
+    });
+    sendAttachmentsButton.disabled=attachmentsSending||attachmentQueue.length===0||!currentRoom||!identity;
+    sendAttachmentsButton.textContent=attachmentsSending?'Отправка…':`Отправить файлы (${attachmentQueue.length})`;
+  }
+  let attachmentsSending=false;
+  document.getElementById('file-input').onchange=e=>{
+    for(const file of e.target.files){
+      if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);
+    }
+    e.target.value='';renderAttachmentQueue();
+  };
+  sendAttachmentsButton.onclick=async()=>{
+    if(attachmentsSending||!currentRoom||!identity)return;
+    attachmentsSending=true;renderAttachmentQueue();
+    try{
+      while(attachmentQueue.length){
+        const file=attachmentQueue[0];
+        try{await sendFile(file);attachmentQueue.shift();renderAttachmentQueue();}
+        catch(error){alert(`${file.name}: ${error.message}`);break;}
+      }
+    }finally{attachmentsSending=false;renderAttachmentQueue();}
   };
   const dropTarget=document.getElementById('main');let dragDepth=0;
   dropTarget.addEventListener('dragenter',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();dragDepth++;dropTarget.classList.add('chat-drop-active');});
   dropTarget.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault();});
   dropTarget.addEventListener('dragleave',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();if(--dragDepth<=0){dragDepth=0;dropTarget.classList.remove('chat-drop-active');}});
-  dropTarget.addEventListener('drop',async e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;dropTarget.classList.remove('chat-drop-active');for(const file of [...e.dataTransfer.files])try{await sendFile(file);}catch(err){alert(`${file.name}: ${err.message}`);}});
+  dropTarget.addEventListener('drop',e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;dropTarget.classList.remove('chat-drop-active');for(const file of e.dataTransfer.files)if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);renderAttachmentQueue();});
   window.setupBroadcast({api,send,refresh,ready:()=>Boolean(identity)});
   try {await initIdentity();} catch(e) {offerNewDeviceKey('Не удалось загрузить ключ: '+e.message+' Нажмите «Сгенерировать ключ», чтобы создать ключ на этом устройстве.');}
   updateComposer();
   await Promise.all([loadRooms(),loadContacts(),loadFavorites()]);
   const previous=Number(sessionStorage.getItem('chat.room.'+ME));
   if(rooms.some(r=>r.id===previous)) await openRoom(previous);
-  if(window.io){
-    const sock=io();
-    sock.on('chat_refresh',async(data={})=>{
+  if(socket){
+    socket.on('chat_refresh',async(data={})=>{
       if (data.room_id) pendingRoomNotifications.set(Number(data.room_id), data.sender_id == null ? null : Number(data.sender_id));
       await loadRooms();
-      if (currentRoom) await refresh();
+      // The open room delivers individual messages over the room socket.
+      // Avoid replacing its complete DOM tree on every incoming message.
       const newUnread=rooms.some(r=>r.id!==currentRoom&&Number(r.unread_count||0)>0);
       if(newUnread)document.title='🟢 Новое сообщение · Чаты';
     });
-    sock.on('connect',()=>{audioUnlocked=false;refresh();});
+    socket.on('connect',()=>{audioUnlocked=false;refresh();});
   }
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden){document.title='Чаты · IT Inventory';refresh();}});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden){document.title='Чаты · IT Inventory';refresh();}
+  });
   setInterval(()=>{if(!document.hidden){refresh();loadRooms();}},15000);
 })().catch(e=>{document.getElementById('sync-label').textContent='Чат: '+e.message;});
