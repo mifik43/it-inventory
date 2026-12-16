@@ -5,8 +5,11 @@ import shutil
 import httpx
 from concurrent.futures import ThreadPoolExecutor
 from flask import (Blueprint, render_template, jsonify, request,
-                   Response, redirect, url_for)
-from templates.base.requirements import login_required, permissions_required, get_current_user
+                   Response, redirect, url_for, abort)
+from templates.base.requirements import (
+    login_required, permissions_required, get_current_user,
+    get_current_user_permissions,
+)
 from templates.roles.permissions import Permissions
 
 from templates.kkm.kkm_config import (
@@ -28,6 +31,19 @@ bluprint_kkm = Blueprint(
     template_folder='../templates/kkm',   # путь относительно templates/kkm/
     static_folder='../static/kkm'
 )
+
+
+@bluprint_kkm.before_request
+def require_global_kkm_access():
+    """The shared KKM registry contains devices belonging to multiple entities."""
+    user = get_current_user()
+    permissions = get_current_user_permissions()
+    if (not user
+            or Permissions.organizations_manage_all not in permissions
+            or not {Permissions.kkm_read, Permissions.kkm_manage}.intersection(permissions)):
+        abort(403)
+    if request.method not in ('GET', 'HEAD', 'OPTIONS') and Permissions.kkm_manage not in permissions:
+        abort(403)
 
 
 # ==================== СТРАНИЦЫ ====================

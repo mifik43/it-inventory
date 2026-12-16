@@ -63,6 +63,10 @@ class User(db.Model):
     password_entries = relationship('PasswordEntry', backref='creator', lazy=True)
     password_history_changes = relationship('PasswordHistory', backref='changer', lazy=True)
     scan_tasks = relationship('ScanTask', backref='user', lazy=True)
+
+    @property
+    def display_name(self):
+        return (self.full_name or '').strip() or self.username
     
     def get_id(self):
         return str(self.id)

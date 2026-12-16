@@ -77,6 +77,39 @@ def register_chat_handlers(socketio):
              room=f"rtc_{room_id}_{target_id}")
         return {"ok": True}
 
+    @socketio.on("typing")
+    def typing(data):
+        """Relay transient typing state only to authorized room participants."""
+        from models import db
+        from .chat_models import ChatRoom, ChatRoomMember
+        from .chat_permissions import user_can_access_room
+
+        user = get_current_user()
+        if not user or not user.is_active or not isinstance(data, dict):
+            return {"ok": False}
+        try:
+            room_id = int(data.get("room_id"))
+        except (TypeError, ValueError):
+            return {"ok": False}
+        room = db.session.get(ChatRoom, room_id)
+        if not user_can_access_room(user, room):
+            return {"ok": False}
+        typing_members = {uid for (uid,) in db.session.query(ChatRoomMember.user_id)
+                          .filter_by(room_id=room_id).all()}
+        # Organization-wide rooms may also be visible without explicit membership.
+        if not room.is_private and room.community_id is None:
+            from models import User
+            typing_members.update(uid for (uid,) in db.session.query(User.id)
+                                  .filter_by(is_active=True, organization_id=room.organization_id).all())
+        # Send only to currently connected chat sockets of room members.
+        payload = {"room_id": room_id, "user_id": user.id,
+                   "username": user.display_name or user.username,
+                   "stopped": data.get("stopped") is True}
+        for member_id in typing_members:
+            if member_id != user.id:
+                emit("typing", payload, room=f"user_{member_id}")
+        return {"ok": True}
+
 
 def notify_users(user_ids, room_id=None, sender_id=None):
     if _socketio_ref:

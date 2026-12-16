@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: ci_test
+          POSTGRES_PASSWORD: ci_test_only
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test -d test_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      SECRET_KEY: ci-only-not-for-deployment
+      INITIAL_ADMIN_PASSWORD: ci-only-test-password
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: test_db
+      POSTGRES_USER: ci_test
+      POSTGRES_PASSWORD: ci_test_only
+      TEST_DATABASE_NAME: test_db
+      ALLOW_DESTRUCTIVE_TEST_DB: "1"
+      MIGRATION_TEST_DATABASE_URI: postgresql+psycopg2://ci_test:ci_test_only@127.0.0.1:5432/test_db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff
+      - name: Check focused lint
+        run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py
+      - name: Run tests (SQLite + isolated PostgreSQL)
+        run: python -m pytest -q

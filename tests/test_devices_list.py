@@ -1,0 +1,118 @@
+from pathlib import Path
+
+import pytest
+from flask import Flask, g
+from jinja2 import ChoiceLoader, DictLoader
+
+from models import Device, Organization, User, db
+from templates.devices.devices import bluprint_devices_routes
+from templates.roles.permissions import Permissions as P
+
+
+@pytest.fixture()
+def device_list_app():
+    app = Flask('device-list-test', root_path=str(Path(__file__).resolve().parents[1]))
+    app.config.update(TESTING=True, SECRET_KEY='device-test', SQLALCHEMY_DATABASE_URI='sqlite://')
+    app.jinja_loader = ChoiceLoader([
+        DictLoader({'base/base.html': '{% block content %}{% endblock %}'}),
+        app.jinja_loader,
+    ])
+    app.register_blueprint(bluprint_devices_routes)
+    app.add_url_rule('/export/<data_type>', endpoint='export_data', view_func=lambda data_type: '')
+    app.add_url_rule('/import/<data_type>', endpoint='import_data', view_func=lambda data_type: '')
+    db.init_app(app)
+    permissions = [P.devices_read]
+
+    @app.before_request
+    def test_identity():
+        g._cached_user = db.session.get(User, 1)
+        g._cached_permissions = permissions
+
+    with app.app_context():
+        db.create_all()
+        db.session.add_all([
+            Organization(id=1, name='Моя организация'),
+            Organization(id=2, name='Чужая организация'),
+            User(id=1, username='reader', password_hash='unused', organization_id=1),
+        ])
+        db.session.flush()
+        for index in range(27):
+            db.session.add(Device(
+                name=f'Рабочая станция {index:02d}', model='Model-X', type='Компьютер',
+                serial_number=f'SN-{index:02d}', ip_address=f'10.0.0.{index + 1}',
+                location='Офис', status='В использовании', organization_id=1,
+            ))
+        db.session.add(Device(
+            name='Чужая рабочая станция', model='Model-X', type='Компьютер',
+            serial_number='FOREIGN-1', ip_address='10.1.0.1', location='Филиал',
+            status='В использовании', organization_id=2,
+        ))
+        db.session.commit()
+
+    yield app, permissions
+    with app.app_context():
+        db.session.remove()
+        db.drop_all()
+
+
+def test_search_filters_and_pagination_preserve_scope(device_list_app):
+    app, _ = device_list_app
+    client = app.test_client()
+
+    response = client.get('/devices?q=SN-&status=В+использовании&type=Компьютер')
+    assert response.status_code == 200
+    assert 'Рабочая станция 00' in response.text
+    assert 'Чужая рабочая станция' not in response.text
+    assert 'Найдено устройств: 27' in response.text
+    assert 'type=%D0%9A%D0%BE%D0%BC%D0%BF%D1%8C%D1%8E%D1%82%D0%B5%D1%80' in response.text
+
+    page_two = client.get('/devices?page=2&q=SN-&status=В+использовании&type=Компьютер')
+    assert page_two.status_code == 200
+    assert 'Рабочая станция 26' in page_two.text
+    assert 'Рабочая станция 00' not in page_two.text
+    assert 'Чужая рабочая станция' not in page_two.text
+
+
+def test_search_handles_empty_results_and_clamps_long_query(device_list_app):
+    app, _ = device_list_app
+    response = app.test_client().get('/devices?q=нет-такого')
+    assert response.status_code == 200
+    assert 'Устройств по выбранным условиям не найдено' in response.text
+    assert 'Найдено устройств: 0</p>' in response.text
+
+    response = app.test_client().get('/devices?q=' + ('x' * 150))
+    assert response.status_code == 200
+    assert 'x' * 100 in response.text
+    assert 'x' * 101 not in response.text
+
+
+def test_reader_does_not_get_management_controls(device_list_app):
+    app, _ = device_list_app
+    response = app.test_client().get('/devices')
+    assert response.status_code == 200
+    assert 'Добавить устройство' not in response.text
+    assert 'Редактировать' not in response.text
+    assert 'Удалить' not in response.text
+
+
+def test_device_forms_allow_missing_serial_and_have_distinct_device_types(device_list_app):
+    app, permissions = device_list_app
+    permissions.append(P.devices_manage)
+    client = app.test_client()
+
+    form = client.get('/add_device')
+    assert form.status_code == 200
+    assert 'name="serial_number" placeholder="Если есть">' in form.text
+    assert '<option value="Мини ПК">Мини ПК</option>' in form.text
+    assert '<option value="Одноплатный компьютер">Одноплатный компьютер</option>' in form.text
+
+    response = client.post('/add_device', data={
+        'name': 'Малый компьютер', 'model': '', 'type': 'Мини ПК',
+        'serial_number': '', 'location': 'Серверная', 'status': 'На складе',
+        'organization_id': '1',
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        device = Device.query.filter_by(name='Малый компьютер').one()
+        assert device.serial_number is None
+        assert device.type == 'Мини ПК'

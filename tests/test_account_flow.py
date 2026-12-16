@@ -28,19 +28,28 @@ def accounts():
 
 
 def test_registration(accounts):
+    from templates.auth.policy import valid_password
+
     app, client = accounts
+    assert not valid_password('1234567')
+    assert valid_password('12345678')
+    assert valid_password('12345678' + 'x' * 120)
+    assert not valid_password('12345678' + 'x' * 121)
     assert client.get('/users/register').status_code == 302
     with app.app_context():
         set_setting('registration_enabled', 'true')
         set_setting('default_role_on_register', 'admin')  # Ignore unsafe legacy configuration.
     assert 'Создание аккаунта' in client.get('/users/register').text
-    data = {'username': 'новый', 'password': 'short'}
-    assert '15 до 128' in client.post('/users/register', data=data).text
-    data['password'] = 'длинная фраза с пробелами'
+    data = {'username': 'новый', 'full_name': '  Новый   Пользователь  ', 'password': 'short'}
+    assert '8 до 128' in client.post('/users/register', data=data).text
+    data['password'] = '1234567'
+    assert '8 до 128' in client.post('/users/register', data=data).text
+    data['password'] = '12345678'
     assert client.post('/users/register', data=data).status_code == 302
     with app.app_context():
         user = User.query.filter_by(username=data['username']).one()
         assert not user.is_active and check_password_hash(user.password_hash, data['password'])
+        assert user.full_name == 'Новый Пользователь'
         assert UserRole.query.filter_by(user_id=user.id, role_id=Role.query.filter_by(name='Reader').one().id).one()
     client.post('/users/login', data=data)
     with client.session_transaction() as sess:

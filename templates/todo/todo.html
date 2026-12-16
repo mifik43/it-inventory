@@ -38,6 +38,20 @@
 </div>
             </div>
 
+            <form method="get" action="{{ url_for('todo.todo') }}" class="row g-2 mb-4">
+                <div class="col-12 col-md">
+                    <label class="visually-hidden" for="todo-search">Поиск задач</label>
+                    <input class="form-control" id="todo-search" name="q" type="search"
+                           maxlength="100" value="{{ search_query or '' }}"
+                           placeholder="Поиск по названию, описанию или организации">
+                </div>
+                <input type="hidden" name="show_completed" value="{{ 'true' if show_completed else 'false' }}">
+                <div class="col-12 col-md-auto d-flex gap-2">
+                    <button class="btn btn-outline-primary" type="submit">Найти</button>
+                    {% if search_query %}<a class="btn btn-outline-secondary" href="{{ url_for('todo.todo', show_completed='true' if show_completed else 'false') }}">Сбросить</a>{% endif %}
+                </div>
+            </form>
+
             <!-- Статистика -->
             <div class="row mb-4">
                 <div class="col-xl-3 col-md-6 mb-4">

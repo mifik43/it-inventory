@@ -8,14 +8,14 @@
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=27) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
 <body>
   <div id="sidebar">
     <a href="/">← В инвентаризацию</a>
-    <details data-ui="padding-0-12px"><summary>Резервная копия ключа</summary><button id="backup">Экспорт ключа</button><label>Импорт ключа <input id="restore" type="file" accept=".json" data-ui="max-width-110px"></label></details>
+  <details data-ui="padding-0-12px"><summary>Ключ чата и резервная копия</summary><p>Сообщения и вложения шифруются на устройствах. Сервер хранит зашифрованную копию закрытого ключа и автоматически восстанавливает её после входа. Поэтому это защищает данные в базе без секрета сервера, но не от оператора, у которого есть и база, и CHAT_KEY_ENCRYPTION_KEY. Сохраните резервную копию ключа в защищённом месте; пароль к ней храните отдельно. Потеря ключа означает потерю доступа к старой истории.</p><button id="backup">Экспорт ключа</button><label>Импорт ключа <input id="restore" type="file" accept=".json" data-ui="max-width-110px"></label></details>
     <section>Чаты <button onclick="openCreateRoomDialog()" title="новый чат">＋</button></section>
     <section>Сообщества <button type="button" onclick="createCommunity()" title="создать сообщество">＋</button></section>
     {% if can_broadcast %}<button id="broadcast-open">Рассылка</button>{% endif %}
@@ -39,6 +39,7 @@
       </div>
       <button onclick="toggleMembersPanel()">👥 участники</button>
     </div>
+    <div id="pinned-banner" hidden aria-live="polite"></div>
     <div id="members-panel" data-ui="display-none"></div>
     <div><button hidden id="older">← Более ранние</button> <button hidden id="latest">К последним</button></div>
     <details id="chat-tools"><summary>Поиск и избранное</summary><label>Поиск по текущему чату: <input type="search" id="message-search" placeholder="Текст или название файла"></label>
@@ -53,9 +54,14 @@
     <div id="input-bar">
       <input type="file" id="file-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip,*/*" multiple data-ui="display-none">
       <button disabled onclick="document.getElementById('file-input').click()" title="прикрепить">📎</button>
+      <div id="attachment-queue" hidden aria-label="Выбранные вложения">
+        <div id="attachment-list"></div>
+        <button type="button" id="send-attachments" disabled>Отправить файлы</button>
+      </div>
       <label id="image-display-choice" title="Как показывать отправленные изображения"><input type="checkbox" id="show-images-inline" checked> Показывать изображения в чате</label>
-      <textarea rows="2" id="msg-input" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
+      <textarea rows="2" id="msg-input" maxlength="8000" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
              onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendFromInput()}"></textarea>
+      <div id="composer-meta"><span id="message-counter" aria-live="polite">0 / 8000</span><span>Enter — отправить · Shift+Enter — перенос</span></div>
       <button disabled class="send" onclick="sendFromInput()" title="отправить">➤</button>
     </div>
   </div>
@@ -83,6 +89,6 @@
   <script src="/static/js/socket.io.js"></script>
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
-  <script src="/static/chat/chat.js?v=23"></script>
+  <script src="/static/chat/chat.js?v=28"></script>
 </body>
 </html>

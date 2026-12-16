@@ -514,7 +514,8 @@ def create_main_menu():
         urls_to_be_active=[
             'kkm.index', 'kkm.cards', 'kkm.kkt_firmware', 'kkm.auto_repair_log',
         ],
-        permissions=[],
+        permissions=[Permissions.kkm_read, Permissions.kkm_manage],
+        module_key="kkm",
     ))
 
     # Соцсети (тест)

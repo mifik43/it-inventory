@@ -10,7 +10,7 @@ from sqlalchemy import text
 def initial_admin_hash():
     password = os.environ.get('INITIAL_ADMIN_PASSWORD')
     if not valid_password(password):
-        raise RuntimeError('Задайте INITIAL_ADMIN_PASSWORD длиной 15–128 символов.')
+        raise RuntimeError('Задайте INITIAL_ADMIN_PASSWORD длиной 8–128 символов.')
     return hash_password(password)
 
 

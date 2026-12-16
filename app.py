@@ -142,13 +142,6 @@ app.register_blueprint(expenses_bp)
 app.register_blueprint(bluprint_kkm)
 app.register_blueprint(bluprint_chat_routes)   
 
-# Запускаем опрос ККМ только при первом обращении к его маршрутам.
-@app.before_request
-def start_kkm_on_first_request():
-    if request.blueprint == 'kkm':
-        from templates.kkm.kkm_service import start_background_poller
-        start_background_poller()
-
 # ========== Инициализация БД при запуске ==========
 with app.app_context():
     db.init_app(app)
@@ -366,18 +359,78 @@ def _collect_kkm_stats():
 
 @app.route('/')
 def index():
-    if get_current_user() is None:
+    user = get_current_user()
+    if user is None:
         logger.info("Перенаправляем на страницу входа")
         return render_template('auth/login.html', registration_enabled=is_registration_enabled())
 
+    from templates.roles.permissions import Permissions
+    from templates.base.requirements import get_current_user_permissions
+    user_permissions = set(get_current_user_permissions())
+    quick_actions = [
+        {'label': 'Открыть чат', 'endpoint': 'chat.chat_page', 'icon': 'bi-chat-dots'},
+    ]
+    for permission, label, endpoint, icon in (
+        (Permissions.todo_read, 'Мои задачи', 'todo.todo', 'bi-check-square'),
+        (Permissions.devices_read, 'Устройства', 'devices.devices', 'bi-pc-display'),
+        (Permissions.shifts_read, 'График смен', 'shifts.shifts_list', 'bi-calendar-week'),
+    ):
+        if permission in user_permissions:
+            quick_actions.append({'label': label, 'endpoint': endpoint, 'icon': icon})
+    if Permissions.organizations_manage_all not in get_current_user_permissions():
+        # Organization users get a deliberately small dashboard. Every query is
+        # scoped to the user's assigned organization, never the UI/session selector.
+        from templates.dashboard.scope import organization_dashboard_query
+
+        organization_id = user.organization_id
+        devices_query = organization_dashboard_query(Device, organization_id)
+        providers_query = organization_dashboard_query(Provider, organization_id)
+        wifi_query = organization_dashboard_query(GuestWifi, organization_id)
+        cubes_query = organization_dashboard_query(SoftwareCube, organization_id)
+        shifts_query = organization_dashboard_query(Shift, organization_id)
+
+        today = datetime.now().date()
+        tomorrow = today + timedelta(days=1)
+        devices_count = devices_query.count()
+        recent_devices = devices_query.order_by(Device.created_at.desc()).limit(5).all()
+        active_providers = providers_query.filter_by(status='Активен').order_by(
+            Provider.created_at.desc()
+        ).limit(5).all()
+        total_wifi_count = wifi_query.count()
+        active_wifi_count = wifi_query.filter_by(status='Активен').count()
+        recent_wifi = wifi_query.order_by(GuestWifi.created_at.desc()).limit(5).all()
+        cubes_list = cubes_query.order_by(SoftwareCube.created_at.desc()).limit(5).all()
+        upcoming_shifts = shifts_query.filter(
+            Shift.shift_date.between(today, tomorrow)
+        ).order_by(Shift.shift_date, Shift.start_time).limit(10).all()
+
+        return render_template(
+            'dashboard/ip_index.html',
+            organization=user.organization,
+            devices_count=devices_count,
+            recent_devices=recent_devices,
+            active_providers=active_providers,
+            total_wifi_count=total_wifi_count,
+            active_wifi_count=active_wifi_count,
+            recent_wifi=recent_wifi,
+            cubes_list=cubes_list,
+            upcoming_shifts=upcoming_shifts,
+            today=today,
+            tomorrow=tomorrow,
+            quick_actions=quick_actions,
+        )
+
     # ========== Основные метрики (как было) ==========
     devices_count = Device.query.count()
-    active_providers_count = Provider.query.filter_by(status="Активен").count()
+    from templates.providers.providers import _visible_providers_query
+    dashboard_providers = _visible_providers_query()
+    active_providers_count = dashboard_providers.filter_by(status="Активен").count()
 
     # Сумма с защитой от NULL
     total_monthly_cost = db.session.query(
         func.coalesce(func.sum(Provider.price), 0)
-    ).filter(Provider.status == "Активен").scalar() or 0
+    ).filter(Provider.status == "Активен",
+             Provider.id.in_(dashboard_providers.with_entities(Provider.id))).scalar() or 0
     total_monthly_cost = float(total_monthly_cost)
 
     # Сумма кубов — тоже без NULL
@@ -419,16 +472,17 @@ def index():
     ).group_by(Device.status).order_by(func.count(Device.id).desc()).all()
 
     recent_devices = Device.query.order_by(Device.created_at.desc()).limit(5).all()
-    active_providers = Provider.query.filter_by(status="Активен").order_by(Provider.created_at.desc()).limit(5).all()
+    active_providers = dashboard_providers.filter_by(status="Активен").order_by(Provider.created_at.desc()).limit(5).all()
 
     providers_by_city = db.session.query(
         Provider.city, func.count(Provider.id).label('count')
-    ).group_by(Provider.city).order_by(func.count(Provider.id).desc()).all()
+    ).filter(Provider.id.in_(dashboard_providers.with_entities(Provider.id)))\
+    .group_by(Provider.city).order_by(func.count(Provider.id).desc()).all()
 
     cost_by_service = db.session.query(
         Provider.service_type,
         func.coalesce(func.sum(Provider.price), 0).label('total_cost')
-    ).filter(Provider.status == "Активен")\
+    ).filter(Provider.status == "Активен", Provider.id.in_(dashboard_providers.with_entities(Provider.id)))\
     .group_by(Provider.service_type)\
     .order_by(func.coalesce(func.sum(Provider.price), 0).desc()).all()
     cost_by_service = [
@@ -503,6 +557,7 @@ def index():
         wifi_by_city=wifi_by_city,
         kkm_stats=kkm_stats,
         total_all_cost=total_all_cost,
+        quick_actions=quick_actions,
     )
 
 # ========== МАРШРУТЫ ДЛЯ ЭКСПОРТА/ИМПОРТА EXCEL ==========

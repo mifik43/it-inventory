@@ -37,8 +37,35 @@ def require_org(value, organizations):
 @bluprint_devices_routes.route('/devices')
 @permissions_required([Permissions.devices_read])
 def devices():
-    devices_list = selected_devices().order_by(Device.name).all()
-    return render_template('devices/devices.html', devices=devices_list)
+    search_query = request.args.get('q', '').strip()[:100]
+    status_filter = request.args.get('status', '').strip()[:50]
+    type_filter = request.args.get('type', '').strip()[:50]
+    query = selected_devices()
+    if search_query:
+        pattern = f'%{search_query}%'
+        query = query.filter(or_(
+            Device.name.ilike(pattern), Device.model.ilike(pattern),
+            Device.serial_number.ilike(pattern), Device.assigned_to.ilike(pattern),
+            Device.ip_address.ilike(pattern), Device.location.ilike(pattern),
+            Device.type.ilike(pattern),
+        ))
+    if status_filter:
+        query = query.filter(Device.status == status_filter)
+    if type_filter:
+        query = query.filter(Device.type == type_filter)
+
+    page_number = request.args.get('page', 1, type=int)
+    pagination = query.order_by(Device.name, Device.id).paginate(
+        page=max(page_number or 1, 1), per_page=25, error_out=False,
+    )
+    perms = get_current_user_permissions()
+    return render_template(
+        'devices/devices.html', devices=pagination.items, pagination=pagination,
+        search_query=search_query, status_filter=status_filter, type_filter=type_filter,
+        statuses=[row[0] for row in selected_devices().with_entities(Device.status).distinct().order_by(Device.status).all() if row[0]],
+        device_types=[row[0] for row in selected_devices().with_entities(Device.type).distinct().order_by(Device.type).all() if row[0]],
+        can_manage=Permissions.devices_manage in perms,
+    )
 
 @bluprint_devices_routes.route('/add_device', methods=['GET', 'POST'])
 @permissions_required([Permissions.devices_manage])
@@ -51,7 +78,7 @@ def add_device():
         name = request.form['name']
         model = request.form.get('model', '')
         device_type = request.form['type']
-        serial_number = request.form['serial_number']
+        serial_number = request.form.get('serial_number', '').strip() or None
         mac_address = request.form.get('mac_address', '')
         ip_address = request.form.get('ip_address', '')
         location = request.form['location']
@@ -101,7 +128,7 @@ def edit_device(device_id):
         device.name = request.form['name']
         device.model = request.form.get('model', '')
         device.type = request.form['type']
-        device.serial_number = request.form['serial_number']
+        device.serial_number = request.form.get('serial_number', '').strip() or None
         device.mac_address = request.form.get('mac_address', '')
         device.ip_address = request.form.get('ip_address', '')
         device.location = request.form['location']
@@ -142,20 +169,7 @@ def delete_device(device_id):
 @bluprint_devices_routes.route('/search')
 @permissions_required([Permissions.devices_read])
 def search():
-    query = request.args.get('q', '')
-    search_pattern = f'%{query}%'
-    
-    query_filter = selected_devices().filter(
-        or_(
-            Device.name.ilike(search_pattern),
-            Device.model.ilike(search_pattern),
-            Device.serial_number.ilike(search_pattern),
-            Device.assigned_to.ilike(search_pattern)
-        )
-    )
-
-    devices = query_filter.order_by(Device.created_at.desc()).all()
-    return render_template('devices/devices.html', devices=devices, search_query=query)
+    return redirect(url_for('devices.devices', **request.args), code=302)
 
 def equipment_entries(device):
     return visible_entries(get_current_user()).filter(PasswordFolder.organization_id == device.organization_id)

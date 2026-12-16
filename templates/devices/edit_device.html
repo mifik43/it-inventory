@@ -31,15 +31,20 @@
                             <option value="Сервер" {% if device.type == 'Сервер' %}selected{% endif %}>Сервер</option>
                             <option value="Сетевое оборудование" {% if device.type == 'Сетевое оборудование' %}selected{% endif %}>Сетевое оборудование</option>
                             <option value="Телефон" {% if device.type == 'Телефон' %}selected{% endif %}>IP-телефон</option>
+                            <option value="Мини ПК" {% if device.type == 'Мини ПК' %}selected{% endif %}>Мини ПК</option>
+                            <option value="Одноплатный компьютер" {% if device.type == 'Одноплатный компьютер' %}selected{% endif %}>Одноплатный компьютер</option>
+                            {% if device.type not in ['Ноутбук', 'ПК', 'Монитор', 'Принтер', 'Сканер', 'Сервер', 'Сетевое оборудование', 'Телефон', 'Мини ПК', 'Одноплатный компьютер', 'ИБП', 'Другое'] %}
+                            <option value="{{ device.type }}" selected>{{ device.type }} (текущий тип)</option>
+                            {% endif %}
                             <option value="ИБП" {% if device.type == 'ИБП' %}selected{% endif %}>Источник бесперебойного питания</option>
                             <option value="Другое" {% if device.type == 'Другое' %}selected{% endif %}>Другое</option>
                         </select>
                     </div>
                     
                     <div class="mb-3">
-                        <label for="serial_number" class="form-label">Серийный номер *</label>
+                        <label for="serial_number" class="form-label">Серийный номер</label>
                         <input type="text" class="form-control" id="serial_number" name="serial_number" 
-                               value="{{ device.serial_number }}" required>
+                               value="{{ device.serial_number or '' }}" placeholder="Если есть">
                     </div>
                 </div>
                 

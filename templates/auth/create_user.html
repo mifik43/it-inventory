@@ -13,14 +13,19 @@
                         <!-- Левая колонка - основная форма -->
                         <div class="col-md-6">
                             <div class="mb-3">
-                                <label for="username" class="form-label">Имя пользователя *</label>
+                                <label for="username" class="form-label">Логин *</label>
                                 <input type="text" class="form-control" id="username" name="username" required>
                             </div>
 
                             <div class="mb-3">
+                                <label for="full_name" class="form-label">Отображаемое имя (ФИО)</label>
+                                <input type="text" class="form-control" id="full_name" name="full_name" autocomplete="name" maxlength="200">
+                            </div>
+
+                            <div class="mb-3">
                                 <label for="password" class="form-label">Пароль *</label>
-                                <input type="password" class="form-control" id="password" name="password" autocomplete="new-password" minlength="15" maxlength="128" title="От 15 до 128 символов" required>
-                                <div class="form-text">Пароль должен быть от 15 до 128 символов</div>
+                                <input type="password" class="form-control" id="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" title="От 8 до 128 символов" required>
+                                <div class="form-text">Пароль должен быть от 8 до 128 символов</div>
                             </div>
                             
                             

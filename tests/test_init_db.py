@@ -1,5 +1,6 @@
 import pytest
 import os
+from pathlib import Path
 
 from templates.base.database_helper import db, init_db, get_connection_string
 from config import config
@@ -22,3 +23,12 @@ def test_new_db(app_and_db):
 
     user = User.query.filter_by(username="user").first()
     assert user is None
+
+
+def test_dockerfile_includes_sql_migrations():
+    root = Path(__file__).resolve().parents[1]
+    dockerfile = (root / "dockerfile").read_text(encoding="utf-8")
+    assert "COPY ./migrations/ ./migrations/" in dockerfile
+
+    migration_files = list((root / "migrations").glob("*.sql"))
+    assert migration_files, "Expected SQL migrations to be included in the Docker image"

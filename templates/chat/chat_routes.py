@@ -18,6 +18,8 @@ from templates.chat.chat_models import (
     PinnedMessage,
     ChatCommunity,
     ChatCommunityMember,
+    ChatReadCursor,
+    ChatReaction,
 )
 from templates.chat.chat_permissions import (
     get_user_org_ids,
@@ -182,16 +184,18 @@ def api_rooms():
     from models import User
 
     dm_ids = [r.id for r in visible if r.is_private and not r.is_group]
-    names = (
-        dict(
-            db.session.query(ChatRoomMember.room_id, User.username)
+    names = {}
+    if dm_ids:
+        name_rows = (
+            db.session.query(ChatRoomMember.room_id, User.username, User.full_name)
             .join(User, User.id == ChatRoomMember.user_id)
             .filter(ChatRoomMember.room_id.in_(dm_ids), User.id != user.id)
             .all()
         )
-        if dm_ids
-        else {}
-    )
+        names = {
+            room_id: (full_name or '').strip() or username
+            for room_id, username, full_name in name_rows
+        }
     last_message_ids = {
         room_id: message_id
         for room_id, message_id in db.session.query(
@@ -199,31 +203,30 @@ def api_rooms():
         ).filter(ChatMessage.room_id.in_([r.id for r in visible] or [-1]))
          .group_by(ChatMessage.room_id).all()
     }
-    import json
-    try:
-        read_markers = json.loads(request.args.get("read_after", "{}"))
-        if not isinstance(read_markers, dict):
-            read_markers = {}
-    except (TypeError, ValueError):
-        read_markers = {}
-    unread_counts = {}
-    for room in visible:
-        try:
-            read_id = max(0, int(read_markers.get(str(room.id), 0)))
-        except (TypeError, ValueError):
-            read_id = 0
-        unread_counts[room.id] = db.session.query(db.func.count(ChatMessage.id)).filter(
-            ChatMessage.room_id == room.id,
-            ChatMessage.id > read_id,
-            ChatMessage.sender_id != user.id,
-        ).scalar() or 0
+    unread_counts = {room.id: 0 for room in visible}
+    if unread_counts:
+        unread_rows = (
+            db.session.query(ChatMessage.room_id, db.func.count(ChatMessage.id))
+            .outerjoin(
+                ChatReadCursor,
+                (ChatReadCursor.room_id == ChatMessage.room_id)
+                & (ChatReadCursor.user_id == user.id),
+            )
+            .filter(
+                ChatMessage.room_id.in_(unread_counts),
+                ChatMessage.sender_id != user.id,
+                ChatMessage.id > db.func.coalesce(ChatReadCursor.message_id, 0),
+            )
+            .group_by(ChatMessage.room_id)
+            .all()
+        )
+        unread_counts.update(dict(unread_rows))
     visible.sort(key=lambda room: (
         bool(room.is_broadcast),
         last_message_ids.get(room.id, 0),
         room.id,
     ), reverse=True)
-    return jsonify(
-        [
+    result = [
             {
                 "id": r.id,
                 "name": names.get(r.id, r.name),
@@ -243,7 +246,44 @@ def api_rooms():
             }
             for r in visible
         ]
-    )
+    return jsonify(result)
+
+
+@bluprint_chat_routes.route("/api/rooms/<int:room_id>/read-cursor", methods=["GET", "PUT"])
+@login_required
+def api_room_read_cursor(room_id):
+    user = get_current_user()
+    if room_id == 0:
+        return jsonify(error="Избранное не имеет счётчика прочтения"), 400
+    room = db.session.get(ChatRoom, room_id)
+    if not room:
+        return jsonify(error="Чат не найден"), 404
+    if not user_can_access_room(user, room):
+        return jsonify(error="Нет доступа к комнате"), 403
+    cursor = ChatReadCursor.query.filter_by(user_id=user.id, room_id=room_id).first()
+    if request.method == "GET":
+        return jsonify(message_id=cursor.message_id if cursor else 0)
+    data = request.get_json(silent=True) or {}
+    try:
+        message_id = int(data.get("message_id"))
+        if message_id < 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify(error="Некорректный ID сообщения"), 400
+    if message_id:
+        message = ChatMessage.query.filter_by(id=message_id, room_id=room_id).first()
+        if not message:
+            return jsonify(error="Сообщение не найдено в комнате"), 400
+    if cursor and message_id < cursor.message_id:
+        message_id = cursor.message_id
+    if cursor is None:
+        cursor = ChatReadCursor(user_id=user.id, room_id=room_id, message_id=message_id)
+        db.session.add(cursor)
+    else:
+        cursor.message_id = message_id
+        cursor.updated_at = db.func.now()
+    db.session.commit()
+    return jsonify(message_id=cursor.message_id)
 
 
 @bluprint_chat_routes.post('/api/rooms/<int:room_id>/join')
@@ -396,6 +436,32 @@ def api_room_members(room_id):
 @login_required
 def api_room_messages(room_id):
     user = get_current_user()
+    if room_id == 0:
+        from templates.chat.delivery import serialize
+        try:
+            limit = max(1, min(int(request.args.get("limit", 200)), 500))
+        except (TypeError, ValueError):
+            limit = 200
+        before_id = request.args.get("before_id", type=int)
+        query = (db.session.query(ChatMessage, ChatRoom.name)
+                .join(FavoriteMessage, FavoriteMessage.message_id == ChatMessage.id)
+                .join(ChatRoom, ChatRoom.id == ChatMessage.room_id)
+                .filter(FavoriteMessage.user_id == user.id))
+        if before_id:
+            query = query.filter(ChatMessage.id < before_id)
+        rows = query.order_by(ChatMessage.id.desc()).limit(limit).all()[::-1]
+        result = []
+        for message, source_name in rows:
+            source_room = db.session.get(ChatRoom, message.room_id)
+            if not source_room or not user_can_access_room(user, source_room):
+                continue
+            item = serialize(message, user.id)
+            item['source_room_name'] = source_name
+            item['source_room_id'] = message.room_id
+            item['pinned'] = False
+            item['reactions'] = []
+            result.append(item)
+        return jsonify(result)
     room = db.session.get(ChatRoom, room_id)
     if not room:
         return jsonify({"error": "Чат не найден"}), 404
@@ -420,6 +486,18 @@ def api_room_messages(room_id):
     pinned_ids = {row[0] for row in db.session.query(PinnedMessage.message_id).filter_by(room_id=room.id).all()}
     result = [serialize(message, user.id) for message in messages]
     for item in result: item['pinned'] = item['id'] in pinned_ids
+    reaction_rows = (
+        db.session.query(ChatReaction.message_id, ChatReaction.emoji, db.func.count(ChatReaction.id),
+                         db.func.max(db.case((ChatReaction.user_id == user.id, 1), else_=0)))
+        .join(ChatMessage, ChatMessage.id == ChatReaction.message_id)
+        .filter(ChatMessage.room_id == room.id, ChatMessage.id.in_([item['id'] for item in result] or [-1]))
+        .group_by(ChatReaction.message_id, ChatReaction.emoji)
+        .all()
+    )
+    reactions_by_message = {}
+    for message_id, emoji, count, mine in reaction_rows:
+        reactions_by_message.setdefault(message_id, []).append({"emoji": emoji, "count": count, "mine": bool(mine)})
+    for item in result: item['reactions'] = reactions_by_message.get(item['id'], [])
     return jsonify(result)
 
 
@@ -495,6 +573,7 @@ def api_list_users():
             {
                 "id": u.id,
                 "username": getattr(u, "username", None) or f"user#{u.id}",
+                "display_name": u.display_name,
                 "avatar": f"/users/avatar/{u.id}" if u.avatar else None,
                 "organization_id": getattr(u, "organization_id", None),
                 "organization_name": org_names.get(getattr(u, "organization_id", None)),
@@ -629,6 +708,31 @@ def api_unpin_message(room_id, message_id):
     PinnedMessage.query.filter_by(room_id=room_id, message_id=message_id).delete()
     db.session.commit()
     return jsonify(ok=True)
+
+
+@bluprint_chat_routes.route('/api/messages/<int:message_id>/reactions', methods=['POST', 'DELETE'])
+@login_required
+def api_message_reaction(message_id):
+    user = get_current_user()
+    message = db.session.get(ChatMessage, message_id)
+    if not message:
+        return jsonify(error='Сообщение не найдено'), 404
+    room = db.session.get(ChatRoom, message.room_id)
+    if not user_can_access_room(user, room):
+        return jsonify(error='Нет доступа к комнате'), 403
+    data = request.get_json(silent=True) or {}
+    emoji = data.get('emoji')
+    allowed = {'👍', '❤️', '😂', '😮', '😢', '🎉'}
+    if not isinstance(emoji, str) or emoji not in allowed:
+        return jsonify(error='Недопустимая реакция'), 400
+    reaction = ChatReaction.query.filter_by(message_id=message_id, user_id=user.id, emoji=emoji).first()
+    if request.method == 'DELETE':
+        if reaction:
+            db.session.delete(reaction)
+    elif not reaction:
+        db.session.add(ChatReaction(message_id=message_id, user_id=user.id, emoji=emoji))
+    db.session.commit()
+    return jsonify(ok=True, message_id=message_id, emoji=emoji, active=request.method == 'POST' and reaction is None)
 
 
 @bluprint_chat_routes.delete('/api/communities/<int:community_id>')
@@ -907,6 +1011,7 @@ def api_contacts_list():
                     if u
                     else f"user#{c.contact_id}"
                 ),
+                "display_name": u.display_name if u else f"user#{c.contact_id}",
                 "avatar": f"/users/avatar/{c.contact_id}" if u.avatar else None,
                 "has_identity": c.contact_id in identity_ids,
             }
@@ -1032,7 +1137,7 @@ def api_open_dm(peer_id):
     )
     room = ChatRoom.query.filter(ChatRoom.id.in_(pairs)).order_by(ChatRoom.id).first()
     if room:
-        return jsonify(id=room.id, name=peer.username, is_dm=True)
+        return jsonify(id=room.id, name=peer.display_name, is_dm=True)
 
     if not can_broadcast() and peer.organization_id not in get_user_org_ids(user):
         return jsonify({"error": "Пользователь не в вашей организации"}), 403
@@ -1043,7 +1148,7 @@ def api_open_dm(peer_id):
         return jsonify({"error": "Не удалось определить организацию"}), 403
 
     room = ChatRoom(
-        name=getattr(peer, "username", None) or f"user#{peer.id}",
+        name=peer.display_name,
         organization_id=org_id,
         is_group=False,
         is_private=True,
@@ -1062,7 +1167,7 @@ def api_open_dm(peer_id):
         jsonify(
             {
                 "id": room.id,
-                "name": getattr(peer, "username", None) or f"user#{peer.id}",
+                "name": peer.display_name,
                 "is_dm": True,
             }
         ),

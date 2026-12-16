@@ -24,18 +24,22 @@ def test_env(monkeypatch):
 
 @pytest.fixture()
 def app_and_db():
-    print("Init new db")
-    monkey_uri = get_connection_string()
-    if config.SQLALCHEMY_DATABASE_URI != monkey_uri:
-        pytest.skip("Для интеграционных тестов задайте параметры отдельной PostgreSQL test_db до запуска pytest")
+    expected_database = os.getenv('TEST_DATABASE_NAME', 'test_db')
+    if os.getenv('ALLOW_DESTRUCTIVE_TEST_DB') != '1':
+        pytest.skip("Разрушительная PostgreSQL-фикстура отключена; для локальной БД задайте ALLOW_DESTRUCTIVE_TEST_DB=1")
+    configured_database = config.SQLALCHEMY_DATABASE_URI
+    if configured_database is None or configured_database.database != expected_database:
+        pytest.fail(f"Отказ от очистки БД: ожидалась отдельная тестовая БД {expected_database!r}")
+    if configured_database.host not in {'localhost', '127.0.0.1', '::1'}:
+        pytest.fail('Разрушительная фикстура разрешена только для локального PostgreSQL')
+    print("Init isolated PostgreSQL test database")
     from app import app
-    #app = Flask("Test")
-    #app.config.from_object(config)
     with app.app_context():
-        #db.init_app(app)
         print("Drop all data before test")
-        if db.engine.url.database != 'test_db':
-            pytest.fail('Отказ от очистки нетестовой базы')
+        if db.engine.url.database != expected_database:
+            pytest.fail('Отказ от очистки БД с неожиданным именем')
+        if db.engine.url.get_backend_name() != 'postgresql':
+            pytest.fail('Разрушительная фикстура разрешена только для PostgreSQL')
         db.drop_all()
         print("Create new tables")
         db.create_all()
@@ -60,7 +64,7 @@ def app_and_db():
         #db.session.remove()
         db.engine.dispose()
 
-        #db.drop_all()
+        db.session.remove()
 
 @pytest.fixture()
 def client(app_and_db):

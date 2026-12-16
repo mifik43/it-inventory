@@ -18,6 +18,7 @@ from .chat_models import (
     ChatRoom,
     ChatRoomMember,
     FavoriteMessage,
+    ChatReaction,
     PinnedMessage,
     GroupSenderKey,
     GroupSenderKeyEnvelope,
@@ -47,6 +48,7 @@ def roster(room):
         dict(
             user_id=u.id,
             username=u.username,
+            display_name=u.display_name,
             avatar=f"/users/avatar/{u.id}" if u.avatar else None,
             role=members.get(u.id, "virtual"),
             public_key=k,
@@ -61,10 +63,12 @@ def serialize(msg, uid):
         room_id=msg.room_id,
         sender_id=msg.sender_id,
         sender_username=msg.sender.username,
+        sender_display_name=msg.sender.display_name,
         sender_avatar=f"/users/avatar/{msg.sender_id}" if msg.sender.avatar else None,
         created_at=msg.created_at.isoformat(),
         counter=msg.counter,
         key_version=msg.key_version,
+        edited_at=msg.edited_at.isoformat() if msg.edited_at else None,
         message_type=msg.message_type,
     )
     if msg.key_version == -2:
@@ -280,7 +284,41 @@ def register_delivery(bp):
         ids = [p["user_id"] for p in roster(db.session.get(ChatRoom, msg.room_id))]
         FavoriteMessage.query.filter_by(message_id=mid).delete()
         PinnedMessage.query.filter_by(message_id=mid).delete()
+        ChatReaction.query.filter_by(message_id=mid).delete()
         db.session.delete(msg)
         db.session.commit()
         notify_users(ids)
         return jsonify(ok=True)
+
+    @bp.route("/api/messages/<int:mid>", methods=["PATCH"])
+    def edit_message(mid):
+        user = get_current_user()
+        msg = db.session.get(ChatMessage, mid)
+        if not msg or msg.sender_id != user.id:
+            abort(404)
+        room = db.session.get(ChatRoom, msg.room_id)
+        if not user_can_access_room(user, room):
+            abort(403)
+        if msg.key_version != -1:
+            return jsonify(error="Редактирование этого формата сообщения не поддерживается"), 409
+        packet = request.get_json(silent=True) or {}
+        ciphertext = packet.get("ciphertext")
+        if not valid64(ciphertext, 41, 1_500_000):
+            abort(400)
+        stored = json.loads(msg.ciphertext)
+        people = roster(room)
+        keys = {str(person["user_id"]): person["public_key"] for person in people if person["public_key"]}
+        if str(user.id) not in keys or (room.is_private and len(keys) != len(people)):
+            return jsonify(error="Сначала все участники должны иметь ключ чата"), 409
+        envelopes = packet.get("envelopes")
+        if (packet.get("keys") != keys or not isinstance(envelopes, dict)
+                or set(envelopes) != set(stored.get("envelopes", {})) or set(envelopes) != set(keys)):
+            return jsonify(error="Нельзя изменить состав получателей редактируемого сообщения"), 409
+        if not all(valid64(value, 72, 72) for value in envelopes.values()):
+            abort(400)
+        stored.update(sender_key=keys[str(user.id)], ciphertext=ciphertext, envelopes=envelopes)
+        msg.ciphertext = json.dumps(stored, separators=(",", ":"))
+        msg.edited_at = db.func.now()
+        db.session.commit()
+        notify_users((int(recipient) for recipient in keys), room_id=room.id, sender_id=user.id)
+        return jsonify(ok=True, id=mid, edited_at=msg.edited_at.isoformat())

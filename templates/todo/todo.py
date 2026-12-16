@@ -2,7 +2,7 @@ from logger import logger
 
 from flask import render_template, request, redirect, url_for, flash, session, Blueprint
 
-from templates.base.database import get_db
+from templates.base.database_helper import db as database
 from templates.base.requirements import permissions_required, permissions_required_all, permissions_required
 from templates.roles.permissions import Permissions
 from datetime import datetime
@@ -19,17 +19,26 @@ bluprint_todo_routes = Blueprint("todo", __name__)
 @permissions_required([Permissions.todo_read])
 def todo():
     logger.info("Запуск todo")
-    db = get_db()
+    db = database.session
 
     # Получаем параметр показа выполненных задач
     show_completed = request.args.get('show_completed', 'false').lower() == 'true'
     logger.debug("Параметры: show_completed=%s", show_completed)
+    search_query = request.args.get('q', '').strip()[:100]
 
     try:
         # Базовый запрос через ORM с LEFT JOIN
         query = db.query(Todo, Organization.name).outerjoin(
             Organization, Todo.organization_id == Organization.id
         )
+
+        if search_query:
+            pattern = f"%{search_query}%"
+            query = query.filter(or_(
+                Todo.title.ilike(pattern),
+                Todo.description.ilike(pattern),
+                Organization.name.ilike(pattern),
+            ))
 
         # Фильтр по выполненным задачам
         if not show_completed:
@@ -120,6 +129,7 @@ def todo():
                              show_completed=show_completed,
                              all_tasks_total=all_stats.total or 0,
                              all_tasks_completed=all_stats.completed_total or 0,
+                             search_query=search_query,
                              today=today)
 
     except Exception as e:
@@ -129,6 +139,7 @@ def todo():
                              todos=[], total_tasks=0, in_progress=0,
                              completed_count=0, show_completed=show_completed,
                              all_tasks_total=0, all_tasks_completed=0,
+                              search_query=search_query,
                              today=datetime.now().date())
 
 

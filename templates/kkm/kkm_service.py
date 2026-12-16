@@ -696,17 +696,21 @@ def run_bulk_initial_poll():
         broadcaster.broadcast("batch_poll_finished", {})
 
 POLLER_STARTED = False
+POLLER_LOCK = threading.Lock()
 
 def start_background_poller():
     global POLLER_STARTED
-    if POLLER_STARTED or os.environ.get('KKM_POLLER_ENABLED', 'true').lower() == 'false':
+    if os.environ.get('KKM_POLLER_ENABLED', 'false').lower() == 'false':
         return
 
     # Запускаем поток только если это основной рабочий процесс (защита от Werkzeug Reloader)
     if os.environ.get("WERKZEUG_RUN_MAIN") == "false":
         return
 
-    POLLER_STARTED = True
+    with POLLER_LOCK:
+        if POLLER_STARTED:
+            return
+        POLLER_STARTED = True
 
     def poll_loop():
         run_bulk_initial_poll()
@@ -733,8 +737,6 @@ def start_background_poller():
 
     t = threading.Thread(target=poll_loop, daemon=True)
     t.start()
-
-#start_background_poller()
 
 # --- РЕЕСТР ПРОШИВОК И ПАСПОРТ ККТ ---
 def get_kkt_firmware_registry(refresh=False):
