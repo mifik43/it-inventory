@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Чаты · IT Inventory</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+  <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
+  <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
+  <link rel="manifest" href="/static/chat/manifest.json">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=27) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
+  <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
+</head>
+<body>
+  <div id="sidebar">
+    <a href="/">← В инвентаризацию</a>
+  <details data-ui="padding-0-12px"><summary>Ключ чата и резервная копия</summary><p>Сообщения и вложения шифруются на устройствах. Сервер хранит зашифрованную копию закрытого ключа и автоматически восстанавливает её после входа. Поэтому это защищает данные в базе без секрета сервера, но не от оператора, у которого есть и база, и CHAT_KEY_ENCRYPTION_KEY. Сохраните резервную копию ключа в защищённом месте; пароль к ней храните отдельно. Потеря ключа означает потерю доступа к старой истории.</p><button id="backup">Экспорт ключа</button><label>Импорт ключа <input id="restore" type="file" accept=".json" data-ui="max-width-110px"></label></details>
+    <section>Чаты <button onclick="openCreateRoomDialog()" title="новый чат">＋</button></section>
+    <section>Сообщества <button type="button" onclick="createCommunity()" title="создать сообщество">＋</button></section>
+    {% if can_broadcast %}<button id="broadcast-open">Рассылка</button>{% endif %}
+    <label class="chat-search-label" for="room-search">Поиск по чатам</label>
+    <input id="room-search" type="search" placeholder="Название чата…" autocomplete="off">
+    <div id="rooms-list"></div>
+    <section>Контакты</section>
+    <div id="contacts-list"></div>
+    <section>
+      <button onclick="addContactPrompt()">＋ контакт</button>
+      <button onclick="doSync()">Синхронизация</button>
+    </section>
+    <div role="status" id="sync-label" class="muted" data-ui="padding-0-16px-10px"></div>
+    <button id="create-device-key" type="button" hidden data-ui="margin-8px-12px">Создать ключ на этом ПК</button>
+  </div>
+  <div id="main">
+    <div id="chat-header"><button id="back" onclick="showRoom(null)">← Чаты</button>
+      <div>
+        <div id="chat-title"></div>
+        <div id="typing-label"></div>
+      </div>
+      <button onclick="toggleMembersPanel()">👥 участники</button>
+    </div>
+    <div id="pinned-banner" hidden aria-live="polite"></div>
+    <div id="members-panel" data-ui="display-none"></div>
+    <div><button hidden id="older">← Более ранние</button> <button hidden id="latest">К последним</button></div>
+    <details id="chat-tools"><summary>Поиск и избранное</summary><label>Поиск по текущему чату: <input type="search" id="message-search" placeholder="Текст или название файла"></label>
+      <label><input type="checkbox" id="only-favorites"> Только избранное</label>
+      <button id="show-favorites" type="button">Быстро найти избранное</button>
+      <button id="show-pinned" type="button">📌 Закреплённые сообщения</button>
+      <button id="history-search">Искать по всей истории</button><button hidden id="stop-search">Остановить</button>
+      <span id="history-status" role="status"></span><div id="history-results" data-ui="max-height-20dvh-overflow-auto"></div></details>
+    <div id="messages"></div>
+    <div id="reply-bar" hidden><span id="reply-preview"></span> <button id="reply-cancel">Отменить ответ</button></div>
+    <div id="composer-hint" role="status">Откройте чат, чтобы написать сообщение.</div>
+    <div id="input-bar">
+      <input type="file" id="file-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip,*/*" multiple data-ui="display-none">
+      <button disabled onclick="document.getElementById('file-input').click()" title="прикрепить">📎</button>
+      <div id="attachment-queue" hidden aria-label="Выбранные вложения">
+        <div id="attachment-list"></div>
+        <button type="button" id="send-attachments" disabled>Отправить файлы</button>
+      </div>
+      <label id="image-display-choice" title="Как показывать отправленные изображения"><input type="checkbox" id="show-images-inline" checked> Показывать изображения в чате</label>
+      <textarea rows="2" id="msg-input" maxlength="8000" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
+             onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendFromInput()}"></textarea>
+      <div id="composer-meta"><span id="message-counter" aria-live="polite">0 / 8000</span><span>Enter — отправить · Shift+Enter — перенос</span></div>
+      <button disabled class="send" onclick="sendFromInput()" title="отправить">➤</button>
+    </div>
+  </div>
+
+  <div id="create-overlay" role="dialog" aria-label="Участники нового чата"><div>
+    <b>Выберите участников</b><div id="create-users-list"></div>
+    <button onclick="submitCreateRoom()">Создать</button><button onclick="closeCreateDialog()">Отмена</button>
+  </div></div>
+  <div id="add-member-overlay" role="dialog" aria-label="Добавить участников"><div>
+    <h3>Добавить участников</h3><input id="add-member-search" type="search" placeholder="Поиск по имени">
+    <div id="add-member-list"></div><button id="add-member-close" type="button">Закрыть</button>
+  </div></div>
+  {% if can_broadcast %}<dialog id="broadcast-dialog" aria-labelledby="broadcast-title">
+    <h3 id="broadcast-title">Рассылка в личные диалоги</h3>
+    <label>Аудитория <select id="broadcast-scope"><option value="employees">Все сотрудники</option><option value="contacts">Мои контакты</option></select></label>
+    <label>Организация <select id="broadcast-org"></select></label>
+    <p>Снимите отметки с тех, кому не нужно отправлять сообщение. Адресаты не увидят друг друга.</p>
+    <button id="broadcast-toggle">Выбрать всех / снять выбор</button><div id="broadcast-list"></div>
+    <label>Сообщение<textarea id="broadcast-text" maxlength="8000" rows="4"></textarea></label>
+    <p id="broadcast-result" role="status"></p><button id="broadcast-send" disabled>Отправить выбранным</button> <button id="broadcast-close">Закрыть</button>
+  </dialog>{% endif %}
+  <script>window.CURRENT_USER_ID = {{ current_user.id|tojson }};</script>
+  <script>window.CHAT_ICE_SERVERS = {{ config.get('CHAT_ICE_SERVERS', [])|tojson }};</script>
+  <script src="/static/js/sodium.js"></script>
+  <script src="/static/js/socket.io.js"></script>
+  <script src="/static/chat/pairing.js?v=2"></script>
+  <script src="/static/chat/broadcast.js?v=3"></script>
+  <script src="/static/chat/chat.js?v=28"></script>
+</body>
+</html>

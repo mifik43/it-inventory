@@ -1,118 +1,131 @@
 {% extends "base/base.html" %}
 
+{% block title %}Редактировать смену{% endblock %}
+
 {% block content %}
-<div class="row justify-content-center">
-    <div class="col-md-8">
-        <h2>Редактировать смену</h2>
-        
-        <form method="POST">
-            <div class="row">
-                <div class="col-md-6">
-                    <div class="mb-3">
-                        <label for="user_id" class="form-label">Сотрудник *</label>
-                        <select class="form-select" id="user_id" name="user_id" required>
-                            <option value="">Выберите сотрудника</option>
-                            {% for user in users %}
-                            <option value="{{ user.id }}" {% if shift.user_id == user.id %}selected{% endif %}>
-                                {{ user.username }}
-                            </option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <div class="mb-3">
-                        <label for="shift_date" class="form-label">Дата смены *</label>
-                        <input type="date" class="form-control" id="shift_date" name="shift_date" 
-                               value="{{ shift.shift_date }}" required>
-                    </div>
-                </div>
-            </div>
+<div class="container">
+    <div class="row justify-content-center">
+        <div class="col-md-8">
+            <h2><i class="bi bi-pencil-square me-2"></i>Редактировать смену</h2>
 
-            <div class="row">
-                <div class="col-md-4">
-                    <div class="mb-3">
-                        <label for="shift_type" class="form-label">Тип смены *</label>
-                        <select class="form-select" id="shift_type" name="shift_type" required>
-                            <option value="Утро" {% if shift.shift_type == 'Утро' %}selected{% endif %}>Утро (08:00 - 16:00)</option>
-                            <option value="День" {% if shift.shift_type == 'День' %}selected{% endif %}>День (12:00 - 20:00)</option>
-                            <option value="Вечер" {% if shift.shift_type == 'Вечер' %}selected{% endif %}>Вечер (16:00 - 00:00)</option>
-                            <option value="Ночь" {% if shift.shift_type == 'Ночь' %}selected{% endif %}>Ночь (00:00 - 08:00)</option>
-                            <option value="Индивидуально" {% if shift.shift_type == 'Индивидуально' %}selected{% endif %}>Индивидуально</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="col-md-4">
-                    <div class="mb-3">
-                        <label for="start_time" class="form-label">Время начала</label>
-                        <input type="time" class="form-control" id="start_time" name="start_time" 
-                               value="{{ shift.start_time or '' }}">
-                    </div>
-                </div>
-                <div class="col-md-4">
-                    <div class="mb-3">
-                        <label for="end_time" class="form-label">Время окончания</label>
-                        <input type="time" class="form-control" id="end_time" name="end_time" 
-                               value="{{ shift.end_time or '' }}">
-                    </div>
-                </div>
-            </div>
+            <form method="POST">
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">Сотрудник</h6></div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label class="form-label">Из зарегистрированных</label>
+                            <select name="user_id" id="userSelect" class="form-select">
+                                <option value="">— или введите имя вручную —</option>
+                                {% for u in users %}
+                                <option value="{{ u.id }}"
+                                        {% if shift.user_id == u.id %}selected{% endif %}>
+                                    {{ u.username }}{% if u.full_name %} ({{ u.full_name }}){% endif %}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </div>
 
-            <div class="mb-3">
-                <label for="notes" class="form-label">Примечания</label>
-                <textarea class="form-control" id="notes" name="notes" rows="3" 
-                          placeholder="Дополнительная информация о смене...">{{ shift.notes or '' }}</textarea>
-            </div>
-            
-            <div class="d-flex justify-content-between">
-                <div>
-                    <button type="submit" class="btn btn-primary">Сохранить изменения</button>
-                    <a href="{{ url_for('shifts.shifts_list') }}" class="btn btn-secondary">Отмена</a>
+                        <div class="mb-3">
+                            <label for="employee_name" class="form-label">
+                                Или имя сотрудника без учётной записи
+                            </label>
+                            <input type="text" class="form-control" id="employee_name"
+                                   name="employee_name"
+                                   value="{{ shift.employee_name or '' }}">
+                        </div>
+                    </div>
                 </div>
-                <a href="{{ url_for('shifts.delete_shift', shift_id=shift.id) }}" 
-                   class="btn btn-danger"
-                   onclick="return confirm('Удалить смену для {{ shift.username }} на {{ shift.shift_date }}?')">
-                    <i class="bi bi-trash"></i> Удалить смену
-                </a>
-            </div>
-        </form>
+
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header"><h6 class="mb-0">Смена</h6></div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">Дата *</label>
+                                <input type="date" class="form-control" name="shift_date"
+                                       value="{{ shift.shift_date.strftime('%Y-%m-%d') }}" required>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">Тип смены *</label>
+                                <select class="form-select" name="shift_type" required>
+                                    {% for t in ['Утро', 'День', 'Вечер', 'Ночь'] %}
+                                    <option value="{{ t }}" {% if shift.shift_type == t %}selected{% endif %}>{{ t }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Начало</label>
+                                <input type="time" class="form-control" name="start_time"
+                                       id="start_time"
+                                       value="{{ shift.start_time.strftime('%H:%M') if shift.start_time else '' }}">
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Окончание</label>
+                                <input type="time" class="form-control" name="end_time"
+                                       id="end_time"
+                                       value="{{ shift.end_time.strftime('%H:%M') if shift.end_time else '' }}">
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label">Часы</label>
+                                <input type="number" step="0.25" min="0" max="24"
+                                       class="form-control" name="hours" id="hours"
+                                       value="{{ shift.hours or '' }}"
+                                       data-manual="{{ '1' if shift.hours else '0' }}">
+                            </div>
+                        </div>
+
+                        <div class="mb-0">
+                            <label class="form-label">Примечания</label>
+                            <textarea class="form-control" name="notes" rows="2">{{ shift.notes or '' }}</textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-check-circle"></i> Сохранить
+                </button>
+                <a href="{{ url_for('shifts.shifts_list') }}" class="btn btn-secondary">Отмена</a>
+            </form>
+        </div>
     </div>
 </div>
 
 <script>
-document.addEventListener('DOMContentLoaded', function() {
-    const shiftTypeSelect = document.getElementById('shift_type');
-    const startTimeInput = document.getElementById('start_time');
-    const endTimeInput = document.getElementById('end_time');
-    
-    // Автоматическое заполнение времени при выборе типа смены
-    shiftTypeSelect.addEventListener('change', function() {
-        const shiftType = this.value;
-        
-        switch(shiftType) {
-            case 'Утро':
-                startTimeInput.value = '08:00';
-                endTimeInput.value = '16:00';
-                break;
-            case 'День':
-                startTimeInput.value = '12:00';
-                endTimeInput.value = '20:00';
-                break;
-            case 'Вечер':
-                startTimeInput.value = '16:00';
-                endTimeInput.value = '00:00';
-                break;
-            case 'Ночь':
-                startTimeInput.value = '00:00';
-                endTimeInput.value = '08:00';
-                break;
-            case 'Индивидуально':
-                // Не меняем значения, если уже установлены
-                if (!startTimeInput.value) startTimeInput.value = '';
-                if (!endTimeInput.value) endTimeInput.value = '';
-                break;
-        }
-    });
+const startInput = document.getElementById('start_time');
+const endInput = document.getElementById('end_time');
+const hoursInput = document.getElementById('hours');
+
+function recalcHours() {
+    if (!startInput.value || !endInput.value) return;
+    if (hoursInput.dataset.manual === '1') return;
+    const [sh, sm] = startInput.value.split(':').map(Number);
+    const [eh, em] = endInput.value.split(':').map(Number);
+    let startMin = sh * 60 + sm;
+    let endMin = eh * 60 + em;
+    if (endMin < startMin) endMin += 24 * 60;
+    hoursInput.value = ((endMin - startMin) / 60).toFixed(2);
+}
+
+hoursInput.addEventListener('input', function() {
+    this.dataset.manual = this.value ? '1' : '0';
 });
+startInput.addEventListener('change', recalcHours);
+endInput.addEventListener('change', recalcHours);
+
+document.getElementById('userSelect').addEventListener('change', function() {
+    const nameField = document.getElementById('employee_name');
+    if (this.value) {
+        nameField.value = '';
+        nameField.disabled = true;
+    } else {
+        nameField.disabled = false;
+    }
+});
+if (document.getElementById('userSelect').value) {
+    document.getElementById('employee_name').disabled = true;
+}
 </script>
 {% endblock %}

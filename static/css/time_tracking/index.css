@@ -1,0 +1,12 @@
+.border-left-primary { border-left: 4px solid #4e73df !important; }
+.border-left-success { border-left: 4px solid #1cc88a !important; }
+.border-left-secondary { border-left: 4px solid #858796 !important; }
+.border-left-danger { border-left: 4px solid #e74a3b !important; }
+
+.table tbody tr:hover {
+    background-color: rgba(0,0,0,0.03);
+}
+
+[data-theme="dark"] .table tbody tr:hover {
+    background-color: rgba(255,255,255,0.05);
+}

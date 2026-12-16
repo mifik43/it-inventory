@@ -1,0 +1,216 @@
+{% extends "kkm/base.html" %}
+
+{% block content %}
+<div x-data="dashboard()" x-init="init()" class="min-h-screen bg-gray-950 text-gray-100 p-2 sm:p-4 font-sans">
+    <div class="max-w-[102rem] mx-auto space-y-2.5">
+
+        <!-- КОМПАКТНАЯ ШАПКА -->
+        <header class="bg-[#0e1422] border border-gray-800 rounded-xl p-2.5 sm:p-3 shadow-lg flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
+            
+            <div class="flex items-center gap-2.5">
+                <a href="/" class="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition">
+                    <span>☰</span> В таблицу
+                </a>
+                <h1 class="text-sm sm:text-base font-black text-white flex items-center gap-1.5">
+                    <span>🎛️</span> Микро-Плитки (Dense Grid)
+                </h1>
+
+                <!-- Сводка -->
+                <div class="flex items-center gap-2 bg-gray-950 border border-gray-800 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-gray-300 ml-1">
+                    <span>Всего: <strong class="text-white" x-text="objects.length">44</strong></span>
+                    <span class="text-gray-700">|</span>
+                    <span class="text-emerald-400">🟢 <strong x-text="getHealthyCount()"></strong></span>
+                    <span class="text-gray-700">|</span>
+                    <span class="text-red-400">🔴 <strong x-text="getErrorCount()"></strong></span>
+                </div>
+            </div>
+
+            <!-- Поиск и контролы -->
+            <div class="flex items-center gap-2 text-xs">
+                <input type="text" 
+                       x-model="searchQuery" 
+                       placeholder="Поиск..." 
+                       class="w-40 sm:w-56 bg-gray-950 border border-gray-700 text-gray-200 text-[11px] rounded-lg px-2.5 py-1 focus:outline-none focus:border-indigo-500">
+
+                <div class="flex items-center gap-1 bg-gray-950 border border-gray-700 px-2 py-1 rounded-lg text-[10px] text-gray-300">
+                    <select x-model.number="settings.poll_interval" 
+                            @change="saveSettings()" 
+                            class="bg-transparent border-0 text-white font-bold text-[10px] focus:ring-0 cursor-pointer p-0 pr-3">
+                        <option :value="300" class="bg-gray-900">5 мин</option>
+                        <option :value="600" class="bg-gray-900">10 мин</option>
+                        <option :value="900" class="bg-gray-900">15 мин</option>
+                        <option :value="0" class="bg-gray-900">Выкл</option>
+                    </select>
+                </div>
+
+                <label class="flex items-center gap-1 bg-gray-950 border px-2 py-1 rounded-lg text-[10px] font-semibold cursor-pointer select-none"
+                       :class="settings.auto_repair ? 'text-purple-300 border-purple-500/80 bg-purple-950/40' : 'text-gray-400 border-gray-700'">
+                    <input type="checkbox" x-model="settings.auto_repair" @change="saveSettings()" class="rounded bg-gray-900 border-gray-600 text-purple-600 w-3 h-3">
+                    <span>Ремонт</span>
+                </label>
+
+                <button @click="forcePollAll()" 
+                        :disabled="batchPolling"
+                        class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg flex items-center gap-1 transition text-[10px] disabled:opacity-50">
+                    <span :class="{'animate-spin': batchPolling}">🔄</span>
+                    <span>Опрос</span>
+                </button>
+            </div>
+
+        </header>
+
+        <!-- ЭКСТРЕМАЛЬНО ПЛОТНАЯ СЕТКА МИКРО-ПЛИТОК -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-2">
+            
+            <template x-for="obj in filteredObjects" :key="obj.id">
+                <div class="bg-[#0e1422] border rounded-xl p-2 flex flex-col justify-between shadow transition duration-150 relative space-y-1.5"
+                     :class="{
+                         'border-purple-600/80 bg-purple-950/20 shadow-purple-950/40': obj.in_repair,
+                         'border-red-900/80 bg-red-950/20 shadow-red-950/30': isObjectProblematic(obj) && !obj.in_repair,
+                         'border-gray-800/90 hover:border-gray-700': !isObjectProblematic(obj) && !obj.in_repair
+                     }">
+                    
+                    <!-- 1. ВЕРХ КАРТОЧКИ: СВЕТОФОР + ГОРОД + ИМЯ + IP + РЕФРЕШ -->
+                    <div>
+                        <div class="flex items-center justify-between gap-1.5">
+                            <!-- Светофор + Город + Имя -->
+                            <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                                <div class="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                                     :class="getObjectDotClass(obj)"
+                                     :title="obj.in_repair ? '🟣 Авторемонт' : (isObjectProblematic(obj) ? ('🔴 ' + getObjectProblemSummary(obj)) : '🟢 Норма')">
+                                </div>
+                                <span class="px-1.5 py-0.2 bg-gray-800 border border-gray-700 rounded text-[10px] font-bold text-gray-300 whitespace-nowrap flex-shrink-0"
+                                      x-text="obj.city"></span>
+                                <span class="font-bold text-white text-[11px] truncate" 
+                                      :title="obj.name" 
+                                      x-text="obj.name"></span>
+                            </div>
+
+                            <!-- Кнопка точечного опроса -->
+                            <button @click="pollSingleObject(obj, true)" 
+                                    :disabled="obj.loading"
+                                    class="text-indigo-400 hover:text-indigo-200 p-0.5 rounded text-[11px] flex-shrink-0" 
+                                    title="Опросить кассу">
+                                <span :class="{'animate-spin inline-block': obj.loading}">🔄</span>
+                            </button>
+                        </div>
+
+                        <!-- IP и Кэш -->
+                        <div class="flex items-center justify-between mt-1 text-[10px] font-mono text-gray-400">
+                            <a :href="getKkmWebUrl(obj)" 
+                               target="_blank" 
+                               rel="noopener noreferrer"
+                               class="text-indigo-300 hover:text-indigo-100 hover:underline flex items-center gap-0.5 truncate"
+                               title="Открыть веб KKM Server">
+                                <span x-text="obj.host + ':' + obj.port"></span>
+                                <span class="text-[8px] text-gray-500 font-sans">↗</span>
+                            </a>
+                            <div class="flex items-center gap-1 flex-shrink-0">
+                                <span class="text-gray-500 text-[9px]" x-text="'v' + (obj.version || '2.3')"></span>
+                                <template x-if="obj.cached">
+                                    <span class="text-[8px] px-1 bg-blue-950 text-blue-300 rounded">кэш</span>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 2. ЦЕНТР: ОБОРУДОВАНИЕ (В ОДНУ СТРОКУ) -->
+                    <div class="py-0.5">
+                        <template x-if="!obj.online">
+                            <div class="px-2 py-0.5 bg-red-950/80 border border-red-800/80 rounded-lg text-[10px] font-bold text-red-300 flex items-center gap-1 truncate"
+                                 title="Сервер выключен / Нет связи">
+                                <span>🚨</span>
+                                <span class="truncate">Офлайн</span>
+                            </div>
+                        </template>
+
+                        <template x-if="obj.online && obj.devices">
+                            <div class="flex items-center gap-1 overflow-x-auto pb-0.5">
+                                <template x-for="dev in getSortedDevices(obj.devices)" :key="dev.NumDevice">
+                                    <div class="px-1.5 py-0.5 rounded text-[9px] font-bold flex items-center gap-1 border transition cursor-pointer flex-shrink-0"
+                                         @click="openDeviceModal(obj, dev)"
+                                         :title="getDeviceTooltip(dev)"
+                                         :class="{
+                                             'bg-emerald-950/60 text-emerald-300 border-emerald-800/70 hover:border-emerald-500': dev.Status === 0 && !hasError(dev),
+                                             'bg-red-950/90 text-red-300 border-red-800 hover:border-red-600 animate-pulse': dev.Status === 2 || hasError(dev)
+                                         }">
+                                        
+                                        <span class="w-1.5 h-1.5 rounded-full flex-shrink-0" 
+                                              :class="(dev.Status === 0 && !hasError(dev)) ? 'bg-emerald-400' : 'bg-red-400'"></span>
+                                        
+                                        <span x-text="getDeviceShortName(dev)"></span>
+
+                                        <template x-if="dev.TypeDevice === 'Фискальный регистратор' && dev.OFD_Error">
+                                            <span class="text-[8px] text-amber-400 font-extrabold">ОФД</span>
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+
+                    <!-- 3. НИЗ: МИКРО-СЕТКА 6 КНОПОК ДЕЙСТВИЙ (ПОЛНЫЙ ТЕКСТ) -->
+                    <div class="pt-1.5 border-t border-gray-800/70 space-y-1 text-[10px]">
+                        
+                        <!-- Ряд 1: Питание -->
+                        <div class="grid grid-cols-3 gap-1">
+                            <button @click="toggleAll(obj, false)" 
+                                    :disabled="obj.loading || !obj.online"
+                                    class="py-0.5 px-0.5 bg-gray-800/90 hover:bg-gray-700 text-gray-300 hover:text-red-300 border border-gray-700 rounded text-[9px] font-semibold transition disabled:opacity-40 truncate text-center"
+                                    title="Выгрузить драйверы (/StopUnits)">
+                                🚫 Откл
+                            </button>
+                            <button @click="toggleAll(obj, true)" 
+                                    :disabled="obj.loading || !obj.online"
+                                    class="py-0.5 px-0.5 bg-gray-800/90 hover:bg-gray-700 text-gray-300 hover:text-emerald-300 border border-gray-700 rounded text-[9px] font-semibold transition disabled:opacity-40 truncate text-center"
+                                    title="Загрузить драйверы (/StartUnits)">
+                                ⚡ Вкл
+                            </button>
+                            <button @click="rebootKkm(obj)" 
+                                    :disabled="obj.loading || !obj.online"
+                                    class="py-0.5 px-0.5 bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border border-amber-800/70 rounded text-[9px] font-bold transition disabled:opacity-40 truncate text-center"
+                                    title="Рестарт службы KKM Server (/RestartKkmservr)">
+                                ⚡ Рестарт
+                            </button>
+                        </div>
+
+                        <!-- Ряд 2: Диагностика -->
+                        <div class="grid grid-cols-3 gap-1">
+                            <button @click="openLogs(obj)" 
+                                    class="py-0.5 px-0.5 bg-gray-800/90 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded text-[9px] font-semibold transition truncate text-center"
+                                    title="Журнал команд /Logs/">
+                                📄 Логи
+                            </button>
+                            <button @click="openHistory(obj)" 
+                                    class="py-0.5 px-0.5 bg-gray-800/90 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded text-[9px] font-semibold transition truncate text-center"
+                                    title="История операций /OperationsHistory/">
+                                📜 История
+                            </button>
+                            <button @click="openCorrectionModal(obj, (obj.devices || []).find(d => d.TypeDevice === 'Фискальный регистратор'))" 
+                                    class="py-0.5 px-0.5 bg-gray-800/90 hover:bg-gray-700 text-amber-400/90 border border-gray-700 rounded text-[9px] font-semibold transition truncate text-center"
+                                    title="Чек коррекции 54-ФЗ">
+                                🔒 Чек
+                            </button>
+                        </div>
+
+                    </div>
+
+                </div>
+            </template>
+
+        </div>
+
+    </div>
+
+    <!-- ВСЕ МОДАЛЬНЫЕ ОКНА ПОДКЛЮЧЕНЫ -->
+    {% include "kkm/components/modal_device.html" %}
+    {% include "kkm/components/modal_logs.html" %}
+    {% include "kkm/components/modal_history.html" %}
+    {% include "kkm/components/modal_manage.html" %}
+    {% include "kkm/components/modal_fn.html" %}
+    {% include "kkm/components/modal_shifts.html" %}
+    {% include "kkm/components/modal_correction.html" %}
+    {% include "kkm/components/modal_system_logs.html" %}
+
+</div>
+{% endblock %}

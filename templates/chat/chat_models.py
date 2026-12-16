@@ -1,0 +1,198 @@
+from datetime import datetime
+from templates.base.database_helper import db
+
+
+class ChatIdentity(db.Model):
+    __tablename__ = 'chat_identity'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, unique=True)
+    public_key = db.Column(db.Text, nullable=False)
+    private_key_encrypted = db.Column(db.Text, nullable=True)
+    fingerprint = db.Column(db.String(64), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    user = db.relationship('User', backref='chat_identity')
+
+
+class DoubleRatchetSession(db.Model):
+    __tablename__ = 'double_ratchet_session'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    peer_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    state_json = db.Column(db.Text, nullable=False)
+    last_message_counter = db.Column(db.Integer, default=0)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'peer_id', name='uq_ratchet_pair'),
+    )
+
+
+class ChatRoom(db.Model):
+    __tablename__ = 'chat_room'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    organization_id = db.Column(db.Integer, db.ForeignKey('organizations.id'), nullable=False)
+    is_group = db.Column(db.Boolean, default=False)
+    is_private = db.Column(db.Boolean, default=False, nullable=False)
+    is_broadcast = db.Column(db.Boolean, default=False, nullable=False)
+    community_id = db.Column(db.Integer, db.ForeignKey('chat_community.id', ondelete='SET NULL'), nullable=True, index=True)
+    creator_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    organization = db.relationship('Organization')
+    creator = db.relationship('User')
+    community = db.relationship('ChatCommunity', backref='rooms')
+
+
+class ChatCommunity(db.Model):
+    __tablename__ = 'chat_community'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    organization_id = db.Column(db.Integer, db.ForeignKey('organizations.id'), nullable=False)
+    creator_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    is_private = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ChatCommunityMember(db.Model):
+    __tablename__ = 'chat_community_member'
+    id = db.Column(db.Integer, primary_key=True)
+    community_id = db.Column(db.Integer, db.ForeignKey('chat_community.id', ondelete='CASCADE'), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    role = db.Column(db.String(20), nullable=False, default='member')
+    __table_args__ = (db.UniqueConstraint('community_id', 'user_id', name='uq_community_member'),)
+
+
+class ChatRoomMember(db.Model):
+    __tablename__ = 'chat_room_member'
+    id = db.Column(db.Integer, primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id'), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    role = db.Column(db.String(20), default='member')
+    joined_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint('room_id', 'user_id', name='uq_room_member'),
+    )
+
+
+class ChatReadCursor(db.Model):
+    __tablename__ = 'chat_read_cursor'
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'), primary_key=True)
+    message_id = db.Column(db.Integer, nullable=False, default=0)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class GroupSenderKey(db.Model):
+    __tablename__ = 'group_sender_key'
+    id = db.Column(db.Integer, primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id'), nullable=False)
+    sender_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    version = db.Column(db.Integer, default=1, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint('room_id', 'sender_id', 'version', name='uq_sender_key_version'),
+    )
+
+
+class GroupSenderKeyEnvelope(db.Model):
+    __tablename__ = 'group_sender_key_envelope'
+    id = db.Column(db.Integer, primary_key=True)
+    sender_key_id = db.Column(db.Integer, db.ForeignKey('group_sender_key.id'), nullable=False)
+    recipient_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    wrapped_payload = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint('sender_key_id', 'recipient_id', name='uq_envelope_recipient'),
+    )
+
+
+class ChatMessage(db.Model):
+    __tablename__ = 'chat_message'
+    id = db.Column(db.Integer, primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id'), nullable=False, index=True)
+    sender_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    ciphertext = db.Column(db.Text, nullable=False)
+    message_type = db.Column(db.String(20), default='text')
+    counter = db.Column(db.Integer, nullable=False)
+    key_version = db.Column(db.Integer, default=0)
+    edited_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+    sender = db.relationship('User')
+
+    __table_args__ = (
+        # replay-защита на уровне БД: один counter — одно сообщение
+        db.UniqueConstraint('room_id', 'sender_id', 'counter',
+                            name='uq_message_counter'),
+    )
+
+
+class ChatAttachment(db.Model):
+    __tablename__ = 'chat_attachment'
+    id = db.Column(db.String(32), primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'), nullable=False, index=True)
+    sender_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    message_id = db.Column(db.Integer, db.ForeignKey('chat_message.id', ondelete='CASCADE'), nullable=True, unique=True)
+    chunk_count = db.Column(db.Integer, nullable=False)
+    size_bytes = db.Column(db.BigInteger, nullable=False)
+    uploaded_chunks = db.Column(db.Integer, nullable=False, default=0)
+    complete = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ChatAttachmentChunk(db.Model):
+    __tablename__ = 'chat_attachment_chunk'
+    attachment_id = db.Column(db.String(32), db.ForeignKey('chat_attachment.id', ondelete='CASCADE'), primary_key=True)
+    chunk_index = db.Column(db.Integer, primary_key=True)
+    ciphertext = db.Column(db.LargeBinary, nullable=False)
+
+
+class FavoriteMessage(db.Model):
+    __tablename__ = 'chat_favorite'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    message_id = db.Column(db.Integer, db.ForeignKey('chat_message.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    message = db.relationship('ChatMessage')
+
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'message_id', name='uq_favorite_pair'),
+    )
+
+
+class ChatReaction(db.Model):
+    __tablename__ = 'chat_reaction'
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(db.Integer, db.ForeignKey('chat_message.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    emoji = db.Column(db.String(16), nullable=False)
+    __table_args__ = (db.UniqueConstraint('message_id', 'user_id', 'emoji', name='uq_chat_reaction_user'),)
+
+
+class PinnedMessage(db.Model):
+    __tablename__ = 'chat_pinned_message'
+    id = db.Column(db.Integer, primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'), nullable=False, index=True)
+    message_id = db.Column(db.Integer, db.ForeignKey('chat_message.id', ondelete='CASCADE'), nullable=False)
+    pinned_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    __table_args__ = (db.UniqueConstraint('room_id', 'message_id', name='uq_room_pinned_message'),)
+
+
+class Contact(db.Model):
+    __tablename__ = 'chat_contact'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    contact_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'contact_id', name='uq_contact_pair'),
+    )

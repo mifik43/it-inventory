@@ -72,6 +72,7 @@
                             {% endif %}
                         </div>
                         <div class="col-md-6">
+                            <strong>Организация:</strong> {{ scan.organization.name }}<br>
                             <strong>Примечания:</strong><br>
                             {{ scan.notes or 'Нет примечаний' }}
                         </div>
@@ -215,13 +216,11 @@
                                             title="Сканировать порты">
                                         <i class="fas fa-search"></i>
                                     </button>
-                                    {% if session.role == 'admin' %}
                                     <button class="btn btn-outline-danger" 
                                             onclick="deleteDevice({{ device.id }})"
                                             title="Удалить устройство">
                                         <i class="fas fa-trash"></i>
                                     </button>
-                                    {% endif %}
                                 </div>
                             </td>
                         </tr>
@@ -256,14 +255,7 @@
     </div>
 </div>
 
-<style>
-.port-badges {
-    max-width: 200px;
-}
-.badge {
-    font-size: 0.7em;
-}
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/network_scan/scan_results.css') }}">
 
 <script>
 function pingDevice(ip) {

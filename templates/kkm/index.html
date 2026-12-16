@@ -1,0 +1,41 @@
+{% extends 'kkm/base.html' %}
+
+{% block content %}
+    {% include 'kkm/components/header.html' %}
+        {% include 'kkm/components/table.html' %}
+     <!-- ТУЛБАР: Ручное управление реестром объектов -->
+    <div class="max-w-[102rem] mx-auto px-2 sm:px-4 pt-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-[#0e1422] border border-gray-800 rounded-xl p-2.5 shadow-sm">
+            <div class="flex flex-wrap items-center gap-2">
+                <button @click="$dispatch('open-object-form', { mode: 'add' })"
+                        class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-sm shadow-emerald-900/40">
+                    <span>➕</span> Добавить объект
+                </button>
+                <button @click="$dispatch('open-object-form', { mode: 'list' })"
+                        class="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+                    <span>📋</span> Управление объектами
+                </button>
+                <button @click="$dispatch('open-object-form', { mode: 'import' })"
+                        class="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-indigo-700/50 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition">
+                    <span>📥</span> Импорт JSON
+                </button>
+            </div>
+            <span class="text-[11px] text-gray-500 select-none">
+                Реестр площадок для фонового опроса 44 касс
+            </span>
+        </div>
+    </div>
+
+    {% include 'kkm/components/table.html' %}
+    </main>
+
+    {% include 'kkm/components/modal_device.html' %}
+    {% include 'kkm/components/modal_logs.html' %}
+    {% include 'kkm/components/modal_history.html' %}
+    {% include 'kkm/components/modal_manage.html' %}
+    {% include 'kkm/components/modal_fn.html' %}
+    {% include 'kkm/components/modal_correction.html' %}
+    {% include 'kkm/components/modal_shifts.html' %}
+    {% include "kkm/components/modal_system_logs.html" %}
+    {% include 'kkm/components/modal_object_form.html' %}
+{% endblock %}

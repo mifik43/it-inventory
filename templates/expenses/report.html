@@ -1,0 +1,30 @@
+{% extends 'base/base.html' %}
+{% block title %}Внутренние расходы{% endblock %}
+{% block content %}
+<h1>Внутренние расходы</h1>
+<p>Фактические расходы в рублях за выбранный месяц. Текущие тарифы из карточек не начисляются автоматически.</p>
+{% if not orgs %}<p>Нет доступных организаций. Обратитесь к администратору.</p>{% else %}
+<form method="get" class="row g-2 mb-4">
+  <label class="col-auto">Организация<select class="form-select" name="org">{% for o in orgs %}<option value="{{ o.id }}" {% if o.id == org.id %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
+  <label class="col-auto">Месяц<input class="form-control" type="month" name="month" value="{{ month }}" required></label>
+  <div class="col-auto align-self-end"><button class="btn btn-primary">Показать</button></div>
+</form>
+<h2 class="h4">{{ org.name }} · {{ month }}</h2>
+<dl class="row">{% for k, label in categories.items() %}<dt class="col-6">{{ label }}</dt><dd class="col-6">{{ money(totals[k]) }} ₽</dd>{% endfor %}
+<dt class="col-6">Всего учтено</dt><dd class="col-6"><strong>{{ money(total) }} ₽</strong></dd></dl>
+{% if can_manage %}
+<details class="mb-3"><summary>Добавить расход за {{ month }}</summary>
+<form method="post" action="{{ url_for('expenses.add', org_id=org.id) }}" class="row g-2 mt-1">
+  <input type="hidden" name="month" value="{{ month }}"><input type="hidden" name="key" value="{{ key }}">
+  <label class="col-auto">Категория<select class="form-select" name="category">{% for k, label in categories.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+  <label class="col-auto">Сумма, ₽<input class="form-control" name="amount" inputmode="decimal" placeholder="1250,50" required></label>
+  <label class="col-auto">Основание<input class="form-control" name="description" maxlength="250" placeholder="Например, акт № 17" required></label>
+  <div class="col-auto align-self-end"><button class="btn btn-primary">Сохранить расход</button></div>
+</form></details>{% endif %}
+{% if rows %}<div class="table-responsive"><table class="table"><caption>Журнал за выбранный месяц, новые записи сверху</caption>
+<thead><tr><th>№</th><th>Категория</th><th>Основание</th><th>Сумма, ₽</th><th>Внесено (UTC)</th><th>ID автора</th>{% if can_manage %}<th>Действие</th>{% endif %}</tr></thead>
+<tbody>{% for row in rows %}<tr><td>{{ row.id }}</td><td>{{ categories[row.category] }}</td><td>{{ row.description }}</td><td>{{ money(row.amount_kopecks) }}</td><td>{{ row.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ row.created_by }}</td>
+{% if can_manage %}<td>{% if not row.reversal_of and row.id not in reversed_ids %}<details><summary>Сторнировать</summary><form method="post" action="{{ url_for('expenses.reverse', org_id=org.id, entry_id=row.id) }}"><button class="btn btn-sm btn-outline-danger">Подтвердить сторно</button></form></details>{% elif row.id in reversed_ids %}Сторнировано{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
+{% else %}<p>За этот месяц записей нет. Это не означает, что расходов не было.</p>{% endif %}
+{% endif %}
+{% endblock %}

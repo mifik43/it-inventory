@@ -1,0 +1,88 @@
+{% extends "base/base.html" %}
+
+{% block title %}История изменений — {{ org.name }}{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h1><i class="bi bi-clock-history me-2"></i>История изменений</h1>
+            <p class="text-muted mb-0">{{ org.name }}</p>
+        </div>
+        <div>
+            <a href="{{ url_for('organizations.edit_organization', org_id=org.id) }}" class="btn btn-outline-primary">
+                <i class="bi bi-pencil"></i> Редактировать
+            </a>
+            <a href="{{ url_for('organizations.organizations') }}" class="btn btn-secondary">
+                <i class="bi bi-arrow-left"></i> К списку
+            </a>
+        </div>
+    </div>
+
+    {% if history %}
+    <div class="card shadow">
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th width="160">Дата и время</th>
+                            <th width="180">Пользователь</th>
+                            <th width="180">Поле</th>
+                            <th>Было</th>
+                            <th>Стало</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for h in history %}
+                        <tr>
+                            <td>
+                                <small>{{ h.changed_at.strftime('%d.%m.%Y %H:%M:%S') }}</small>
+                            </td>
+                            <td>
+                                {% if h.user %}
+                                    <i class="bi bi-person-circle me-1"></i>{{ h.user.username }}
+                                {% else %}
+                                    <span class="text-muted">Система</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if h.change_type == 'create' %}
+                                    <span class="badge bg-success">Создание</span>
+                                {% elif h.change_type == 'delete' %}
+                                    <span class="badge bg-danger">Удаление</span>
+                                {% else %}
+                                    <strong>{{ h.field_label }}</strong>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if h.old_value %}
+                                    <span class="text-danger small">
+                                        <del>{{ h.old_value }}</del>
+                                    </span>
+                                {% else %}
+                                    <span class="text-muted">—</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if h.new_value %}
+                                    <span class="text-success small">{{ h.new_value }}</span>
+                                {% else %}
+                                    <span class="text-muted">—</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% else %}
+    <div class="alert alert-info">
+        <i class="bi bi-info-circle me-2"></i>
+        История изменений пуста. Первое изменение появится после редактирования реквизитов.
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -19,3 +19,16 @@ wheels/
 .installed.cfg
 *.egg
 MANIFEST
+docker-compose.yml
+dockerfile
+*.db
+*.7z
+*.json
+!.vscode/launch.json
+*.yaml
+
+.env
+certs-local/
+
+instance/
+static/uploads/password_files/

@@ -1,0 +1,19 @@
+{% extends 'base/base.html' %}
+{% block title %}Оборудование устройства{% endblock %}
+{% block content %}
+<a href="{{ url_for('devices.devices') }}">← Устройства</a>
+<h1 class="h3 mt-3">Оборудование: {{ device.name }}</h1>
+<p>Организация: {{ device.organization.name if device.organization else 'не назначена' }}</p>
+<div class="table-responsive"><table class="table"><thead><tr><th>Тип</th><th>Название</th><th>Адрес</th><th>Учётная запись</th><th></th></tr></thead><tbody>
+{% for item in device.equipment %}<tr><td>{{ item.kind }}</td><td>{{ item.name }}</td><td>{{ item.address or '—' }}</td><td>
+{% if item.entry_id in by_id %}{% set account = by_id[item.entry_id] %}<a href="{{ url_for('password_manager.view_entry', entry_id=account.id) }}">{{ account.name }}{% if account.username %} · {{ account.username }}{% endif %}</a>{% else %}—{% endif %}</td>
+<td>{% if manage %}<form method="post" action="{{ url_for('devices.remove_equipment', device_id=device.id, item_id=item.id) }}"><button class="btn btn-outline-danger btn-sm">Отвязать</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5">Пока нет оборудования.</td></tr>{% endfor %}</tbody></table></div>
+{% if manage and device.organization_id %}<form method="post" class="card p-3" action="{{ url_for('devices.add_equipment', device_id=device.id) }}">
+<h2 class="h5">Добавить оборудование</h2>
+<label class="mb-2">Тип <input class="form-control" name="kind" list="kinds" required maxlength="80" placeholder="Выберите или введите свой"><datalist id="kinds"><option>Камера</option><option>MikroTik</option><option>Коммутатор</option></datalist></label>
+<label class="mb-2">Название <input class="form-control" name="name" required maxlength="200"></label>
+<label class="mb-2">Адрес (необязательно) <input class="form-control" name="address" maxlength="255" placeholder="IP или имя узла, без логина и пароля"></label>
+<label class="mb-3">Запись из хранилища <select class="form-select" name="entry_id"><option value="">Без учётных данных</option>{% for e in entries %}<option value="{{ e.id }}">{{ e.name }} · {{ e.username or 'без логина' }}</option>{% endfor %}</select></label>
+<button class="btn btn-primary">Добавить</button></form>{% elif manage %}<p>Сначала назначьте устройству организацию.</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,1375 @@
+/* chat.js — клиент зашифрованного чата v7.
+   Зависимости: window.sodium (libsodium), window.io (socket.io).
+   Оба грузятся с локального сервера. */
+
+(async function () {
+  'use strict';
+  const CHAT_VERSION = 'v10';
+  console.log('[chat] version', CHAT_VERSION);
+
+  // ---------- ждём sodium ----------
+  if (!window.sodium) {
+    document.body.innerHTML =
+      '<div data-ui="padding-24px-font-family-system-ui-color-c00">' +
+      '<h2>sodium не загружен</h2>' +
+      '<p>Проверьте /static/js/sodium.js (UMD-сборка libsodium).</p></div>';
+    return;
+  }
+  await window.sodium.ready;
+  const S = window.sodium;
+  console.log('[chat] sodium', S.SODIUM_LIBRARY_VERSION_MAJOR + '.' +
+              S.SODIUM_LIBRARY_VERSION_MINOR);
+
+  const ME = window.CURRENT_USER_ID;
+  const socket = window.io ? window.io({transports: ['websocket', 'polling']}) : null;
+
+
+  // ---------- base64 ----------
+  function b64encode(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  function b64decode(s) {
+    s = String(s).trim().replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  const utf8 = s => S.from_string(s);
+  const utf8dec = b => S.to_string(b);
+  function concat(...arrs) {
+    const len = arrs.reduce((s, a) => s + a.length, 0);
+    const out = new Uint8Array(len);
+    let off = 0;
+    for (const a of arrs) { out.set(a, off); off += a.length; }
+    return out;
+  }
+
+  let currentRoom = null, rooms = [], currentMessages = [], favorites = new Set();
+  let communitiesCache = [];
+  const knownRoomMessageIds = new Map();
+  const pendingRoomNotifications = new Map();
+  let identity, myPriv, legacy = [], sequence = 0;
+  const slot = 'chat.identity.' + ME;
+  const soundSettingsKey = 'chat.sound.' + ME;
+  const soundSettings = (() => { try { return JSON.parse(localStorage.getItem(soundSettingsKey) || '{}'); } catch (_) { return {}; } })();
+  const roomColorsKey = 'chat.colors.' + ME;
+  const roomColors = (() => { try { return JSON.parse(localStorage.getItem(roomColorsKey) || '{}'); } catch (_) { return {}; } })();
+  for (const [roomId, storedColors] of Object.entries(roomColors)) {
+    if (!storedColors || typeof storedColors !== 'object') { delete roomColors[roomId]; continue; }
+    const colors = {...storedColors};
+    for (const key of ['text', 'background']) {
+      if (colors[key] && !/^#[0-9a-f]{6}$/i.test(colors[key])) delete colors[key];
+    }
+    if (!colors.text && !colors.background) delete roomColors[roomId];
+    else roomColors[roomId] = colors;
+  }
+  const colorPresets = [
+    {name:'По умолчанию', text:'', background:''},
+    {name:'Лавандовый', text:'#4c1d95', background:'#ede9fe'},
+    {name:'Мятный', text:'#065f46', background:'#d1fae5'},
+    {name:'Персиковый', text:'#9a3412', background:'#ffedd5'},
+    {name:'Голубой', text:'#075985', background:'#e0f2fe'},
+    {name:'Розовый', text:'#9d174d', background:'#fce7f3'},
+    {name:'Солнечный', text:'#713f12', background:'#fef3c7'},
+  ];
+  let audioUnlocked = false;
+  let audioUnlockPromise = null;
+  const soundEnabled = roomId => soundSettings[roomId] !== false;
+  function playNotice(roomId) {
+    if (!soundEnabled(roomId)) return;
+    const audio = document.getElementById('chat-notification-sound');
+    if (!audio) return;
+    audio.muted = false;
+    audio.pause();
+    audio.muted = false;
+    audio.currentTime = 0;
+    audio.muted = false;
+    try {
+      const playback = audio.play();
+      if (playback && typeof playback.then === 'function') playback.then(() => { audioUnlocked = true; })
+        .catch(error => console.warn('[chat] notification sound playback failed:', error));
+    } catch (error) { console.warn('[chat] notification sound playback failed:', error); }
+  }
+  function unlockNotificationSound() {
+    const audio = document.getElementById('chat-notification-sound');
+    if (!audio || audioUnlocked || audioUnlockPromise) return;
+    audio.muted = true;
+    audioUnlockPromise = audio.play();
+    if (audioUnlockPromise && typeof audioUnlockPromise.then === 'function') {
+      audioUnlockPromise.then(() => { audio.pause(); audio.currentTime = 0; audio.muted = false; audioUnlocked = true; })
+        .catch(() => { audio.muted = false; })
+        .finally(() => { audioUnlockPromise = null; });
+    } else { audio.muted = false; audioUnlocked = true; audioUnlockPromise = null; }
+  }
+  document.addEventListener('pointerdown', unlockNotificationSound);
+  document.addEventListener('keydown', unlockNotificationSound);
+  const status = text => document.getElementById('sync-label').textContent = text;
+  const createKeyButton = document.getElementById('create-device-key');
+  // ---------- API ----------
+  async function api(path, opts = {}) {
+    const token = document.querySelector('meta[name="csrf-token"]');
+    const headers = { 'Content-Type': 'application/json', 'X-Chat-User': String(ME) };
+    if (token && token.content) headers['X-CSRFToken'] = token.content;
+    const r = await fetch(`/chat${path}`, Object.assign(
+      { headers, credentials: 'same-origin' }, opts));
+    let data = null;
+    try { data = await r.json(); }
+    catch (e) {
+      throw Object.assign(new Error(`HTTP ${r.status}: запрос не выполнен`), {status:r.status});
+    }
+    if (!r.ok) throw Object.assign(new Error(data?.error || `HTTP ${r.status}`), {status:r.status});
+    return data;
+  }
+
+  function checkKey(id) {
+    return id && b64encode(S.crypto_scalarmult_base(b64decode(id.priv))) === id.pub;
+  }
+  function offerNewDeviceKey(message) {
+    status(message);
+    createKeyButton.hidden = false;
+    createKeyButton.textContent = 'Сгенерировать ключ';
+    createKeyButton.onclick = async () => {
+      if (createKeyButton.disabled) return;
+      createKeyButton.disabled = true;
+      try {
+        if (!window.isSecureContext || !crypto.subtle) throw Error('Для безопасной генерации ключа откройте сайт по HTTPS (localhost допустим).');
+        const remote = await api('/api/me/key');
+        const replacing = Boolean(remote.public_key);
+        if (replacing && !confirm('У аккаунта уже есть ключ, но его закрытая часть не найдена. Если продолжить, старые сообщения на этом аккаунте станут недоступны. Создать новый ключ для дальнейшей переписки?')) return;
+        if (!confirm('Ключ чата будет сохранён на сервере в зашифрованном виде для автоматического подключения устройств. Оператор с доступом и к базе, и к CHAT_KEY_ENCRYPTION_KEY может восстановить его и прочитать историю. После создания экспортируйте резервную копию ключа и храните файл и пароль отдельно. Продолжить?')) return;
+        const pair = S.crypto_box_keypair();
+        const id = {pub:b64encode(pair.publicKey), priv:b64encode(pair.privateKey)};
+        await api('/api/me/key', {method:'POST', body:JSON.stringify({public_key:id.pub, private_key:id.priv, replace_existing:replacing})});
+        localStorage.setItem(slot, JSON.stringify(id));
+        identity=id; myPriv=b64decode(id.priv);
+        createKeyButton.hidden=true;
+        status(replacing ? 'Создан новый ключ. Старая история не расшифруется; можно отправлять новые сообщения.' : 'Ключ создан на этом ПК. Можно отправлять сообщения.');
+        updateComposer();
+        await Promise.all([loadRooms(), loadContacts()]);
+      } catch (e) {
+        status('Не удалось создать ключ: '+e.message);
+      } finally {
+        createKeyButton.disabled=false;
+      }
+    };
+  }
+  const pairing = window.setupChatPairing({S, me:ME, api, encode:b64encode, decode:b64decode, status});
+  async function initIdentity() {
+    const remote = await api('/api/me/key');
+    const public_key = remote.public_key;
+    function readKey(name) {
+      try { const k=JSON.parse(localStorage.getItem(name)); return checkKey(k) ? k : null; }
+      catch {return null;}
+    }
+    let id = readKey(slot);
+    if (!id && public_key) {
+      const old = readKey('chat_identity');
+      if (old?.pub === public_key && checkKey(old)) id=old;
+    }
+    if (!id && public_key && remote.private_key) {
+      const restored={pub:public_key,priv:remote.private_key};
+      if(checkKey(restored)) id=restored;
+    }
+    if (!id || !checkKey(id) || (public_key && public_key !== id.pub)) {
+      offerNewDeviceKey(public_key
+        ? 'Закрытый ключ не найден на этом устройстве, и серверная копия отсутствует. Для старой истории восстановите ключ из резервной копии; либо сгенерируйте новый для дальнейшей переписки.'
+        : 'Чат доступен. Для отправки сообщений сначала сгенерируйте ключ.');
+      return;
+    }
+    await api('/api/me/key', {method:'POST', body:JSON.stringify({public_key:id.pub, private_key:id.priv})});
+    localStorage.setItem(slot,JSON.stringify(id)); identity=id; myPriv=b64decode(id.priv);
+    pairing.trusted(id);
+    createKeyButton.hidden=true;
+    status('Ключ готов. Сохраните зашифрованную резервную копию.');
+  }
+  // Password-protected portable backup. Separately, the server stores a Fernet-encrypted
+  // copy for automatic device recovery; this is not secrecy from an operator with the vault key.
+  async function backupKey(password,salt) {
+    const material=await crypto.subtle.importKey('raw',utf8(password),'PBKDF2',false,['deriveKey']);
+    return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},material,
+      {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  }
+  document.getElementById('backup').onclick=async()=>{
+    try {
+      if(!identity) throw Error('На этом устройстве нет ключа');
+      const pw=prompt('Задайте пароль не короче 12 символов. Сохраните файл в защищённом месте, а пароль — отдельно.');
+      if(!pw)return; if(pw.length<12)throw Error('Пароль слишком короткий');
+      const salt=S.randombytes_buf(16),iv=S.randombytes_buf(12);
+      const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await backupKey(pw,salt),utf8(JSON.stringify(identity)));
+      const a=document.createElement('a'); a.download=`chat-key-${ME}.json`;
+      a.href=URL.createObjectURL(new Blob([JSON.stringify({v:1,salt:b64encode(salt),iv:b64encode(iv),data:b64encode(new Uint8Array(data))})],{type:'application/json'}));
+      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    }catch(e){alert(e.message);}
+  };
+  document.getElementById('restore').onchange=async e=>{
+    try{
+      const file=e.target.files[0]; if(!file || file.size>4096)throw Error('Неверный файл ключа');
+      const obj=JSON.parse(await file.text()); if(obj.v!==1)throw Error('Неизвестный формат');
+      const pw=prompt('Пароль резервной копии'); if(!pw)return;
+      const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64decode(obj.iv)},await backupKey(pw,b64decode(obj.salt)),b64decode(obj.data));
+      const id=JSON.parse(utf8dec(new Uint8Array(data))); const {public_key}=await api('/api/me/key');
+      if(!checkKey(id)||id.pub!==public_key) throw Error('Ключ не принадлежит текущему аккаунту');
+      localStorage.setItem(slot,JSON.stringify(id)); location.reload();
+    }catch(err){alert('Импорт не выполнен: '+err.message);}finally{e.target.value='';}
+  };
+  async function send(rid,plain,broadcast=null) {
+    if(!rid) throw Error('Сначала откройте чат в списке.');
+    if(!identity) throw Error('Нажмите «Сгенерировать ключ», чтобы начать отправлять сообщения.');
+    const members=await api(`/api/rooms/${rid}/members`), keys={}, envelopes={};
+    if(broadcast && (members.length!==2 || !members.some(m=>m.user_id===ME && m.public_key===identity.pub) || !members.some(m=>m.user_id===broadcast.peer_id && m.public_key))) throw Error('Состав личного диалога изменился');
+    const key=S.randombytes_buf(32), nonce=S.randombytes_buf(24);
+    for(const m of members){
+      if(!m.public_key)continue;
+      keys[m.user_id]=m.public_key; const n=S.randombytes_buf(24);
+      envelopes[m.user_id]=b64encode(concat(n,S.crypto_box_easy(key,n,b64decode(m.public_key),myPriv)));
+    }
+    const content=utf8(JSON.stringify({...plain,room_id:rid,sender_id:ME}));
+    await api(`/api/rooms/${rid}/messages`,{method:'POST',body:JSON.stringify({keys,envelopes,...(broadcast?{broadcast}:{}),
+      ciphertext:b64encode(concat(nonce,S.crypto_secretbox_easy(content,nonce,key))),message_type:plain.type})});
+    if(!broadcast)await refresh();
+  }
+  async function encryptForRoom(rid, plain) {
+    if (!identity) throw Error('Для редактирования нужен ключ чата.');
+    const members = await api(`/api/rooms/${rid}/members`), keys = {}, envelopes = {};
+    const key = S.randombytes_buf(32), messageNonce = S.randombytes_buf(24);
+    const ciphertext = b64encode(concat(messageNonce, S.crypto_secretbox_easy(utf8(JSON.stringify({...plain, room_id:rid, sender_id:ME})), messageNonce, key)));
+    for (const member of members) {
+      if (!member.public_key) continue;
+      keys[member.user_id] = member.public_key;
+      const nonce = S.randombytes_buf(24);
+      envelopes[member.user_id] = b64encode(concat(nonce, S.crypto_box_easy(key, nonce, b64decode(member.public_key), myPriv)));
+    }
+    if (!ciphertext || (rooms.find(room=>room.id===rid)?.is_private && Object.keys(keys).length !== members.length)) {
+      throw Error('Сначала всем участникам нужно создать ключи.');
+    }
+    return {ciphertext, envelopes, keys};
+  }
+  window.editOwn = async function(id) {
+    const message = currentMessages.find(item => item.id === id);
+    const plain = message && (message.plaintext || tryDecrypt(message, legacy));
+    if (!plain || plain.type !== 'text') { alert('Редактировать можно только текстовые сообщения.'); return; }
+    const text = prompt('Изменить сообщение:', plain.text || '');
+    if (text === null || !text.trim()) return;
+    try {
+      await api(`/api/messages/${id}`, {method:'PATCH', body:JSON.stringify(await encryptForRoom(message.room_id, {...plain, text}))});
+      const current = currentMessages.find(item=>item.id===id);
+      if (current) { current.plaintext={...plain, text}; current.edited_at=new Date().toISOString(); }
+      await refresh();
+    } catch (error) { alert('Не удалось изменить сообщение: '+error.message); }
+  };
+  window.deleteOwn = async function(id) {
+    if (!confirm('Удалить сообщение у всех участников? Это действие необратимо.')) return;
+    try { await api(`/api/messages/${id}`, {method:'DELETE'}); currentMessages=currentMessages.filter(item=>item.id!==id); await refresh(); }
+    catch (error) { alert('Не удалось удалить сообщение: '+error.message); }
+  };
+  function unbox(env,pub) {
+    const raw=b64decode(env);return S.crypto_box_open_easy(raw.slice(24),raw.slice(0,24),b64decode(pub),myPriv);
+  }
+  function decodeMessage(m,key){
+    const raw=b64decode(m.ciphertext);return JSON.parse(utf8dec(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key)));
+  }
+  async function sendLargeAttachment(rid,file,quoted,displayMode='link'){
+    const members=await api(`/api/rooms/${rid}/members`),keys={};
+    for(const member of members)if(member.public_key)keys[member.user_id]=member.public_key;
+    if(!keys[ME]||Object.keys(keys).length!==members.length)throw Error('Сначала все участники должны открыть чат и создать ключи.');
+    const chunkSize=256*1024,count=Math.ceil(file.size/chunkSize),metadata={type:'file',room_id:rid,sender_id:ME,name:file.name,mime:file.type||'application/octet-stream',size:file.size,chunk_count:count,display_mode:displayMode,...(quoted?{reply:quoted}:{})};
+    const fileKey=S.randombytes_buf(32),messageKey=S.randombytes_buf(32),fileEnvelopes={},envelopes={};
+    for(const [uid,pub] of Object.entries(keys)){let n=S.randombytes_buf(24);fileEnvelopes[uid]=b64encode(concat(n,S.crypto_box_easy(fileKey,n,b64decode(pub),myPriv)));n=S.randombytes_buf(24);envelopes[uid]=b64encode(concat(n,S.crypto_box_easy(messageKey,n,b64decode(pub),myPriv)));}
+    const packet={keys,envelopes,ciphertext:'',message_type:'file',file_envelopes:fileEnvelopes,chunk_count:count,size:file.size};
+    const messageNonce=S.randombytes_buf(24);
+    packet.ciphertext=b64encode(concat(messageNonce,S.crypto_secretbox_easy(utf8(JSON.stringify(metadata)),messageNonce,messageKey)));
+    const created=await api(`/api/rooms/${rid}/attachments`,{method:'POST',body:JSON.stringify(packet)});
+    for(let i=0;i<count;i++){
+      const bytes=new Uint8Array(await file.slice(i*chunkSize,Math.min((i+1)*chunkSize,file.size)).arrayBuffer()),n=S.randombytes_buf(24),cipher=concat(n,S.crypto_secretbox_easy(bytes,n,fileKey));
+      const headers={'Content-Type':'application/octet-stream','X-Chat-User':String(ME)},csrf=document.querySelector('meta[name="csrf-token"]')?.content;if(csrf)headers['X-CSRFToken']=csrf;
+      const response=await fetch(`/chat/api/attachments/${created.id}/chunks/${i}`,{method:'PUT',credentials:'same-origin',headers,body:cipher});
+      if(!response.ok)throw Error(`Ошибка загрузки части ${i+1}: HTTP ${response.status}`);status(`Загрузка файла: ${Math.round((i+1)/count*100)}%`);
+    }
+    await api(`/api/attachments/${created.id}/complete`,{method:'POST',body:JSON.stringify({})});await refresh();status('Файл отправлен.');
+  }
+  async function decryptLargeAttachment(message){
+    const plain=decodeMessage(message,unbox(message.envelope,message.sender_key));
+    const key=unbox(message.file_envelope,message.sender_key),parts=[];
+    for(let i=0;i<plain.chunk_count;i++){
+      const response=await fetch(`/chat/api/attachments/${message.attachment_id}/chunks/${i}`,{credentials:'same-origin',headers:{'X-Chat-User':String(ME)}});
+      if(!response.ok)throw Error('Не удалось получить файл.');
+      const raw=new Uint8Array(await response.arrayBuffer());
+      parts.push(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key));
+    }
+    const blob=new Blob(parts,{type:plain.mime||'application/octet-stream'}),url=URL.createObjectURL(blob);blobUrls.push(url);
+    return {...plain,download_url:url};
+  }
+  function tryDecrypt(m,oldKeys=legacy){
+    if(!identity)return null;
+    try{
+      if(m.key_version===-2){if(!m.envelope)return null;return decodeMessage(m,unbox(m.envelope,m.sender_key));}
+      if(m.key_version===-1){
+        if(!m.envelope)return null;
+        const plain=decodeMessage(m,unbox(m.envelope,m.sender_key));
+        return plain.room_id===m.room_id && plain.sender_id===m.sender_id ? plain : null;
+      }
+      for(const k of oldKeys.filter(k=>k.sender_id===m.sender_id)){
+        try{
+          const p=JSON.parse(utf8dec(unbox(k.envelope,k.sender_key))); let chain=b64decode(p.chain_b64);
+          if(!Number.isInteger(p.counter)||p.counter<0||m.counter<p.counter||m.counter-p.counter>10000)continue;
+          for(let i=p.counter;i<m.counter;i++)chain=S.crypto_hash_sha512(concat(chain,utf8('chain'))).slice(0,32);
+          return decodeMessage(m,S.crypto_hash_sha512(concat(chain,utf8('msg'),utf8(String(m.counter)))).slice(0,32));
+        }catch(_){}
+      }
+    }catch(_){}return null;
+  }
+  let beforeId = null;
+  let refreshInFlight = false;
+  let refreshPending = false;
+  let roomListPromise = null;
+  let roomListVersion = 0;
+  let keepMessagesAtBottom = true;
+  let roomListPending = false;
+  let suppressScrollUpdates = false;
+  let suppressScrollTimer = 0;
+  const messagesBox = document.getElementById('messages');
+  messagesBox?.addEventListener('scroll', () => {
+    if (suppressScrollUpdates) return;
+    keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+  }, {passive: true});
+  function appendLiveMessage(message) {
+    if (!message || message.room_id !== currentRoom || currentMessages.some(item => item.id === message.id)) return;
+    const wasAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+    const previousHeight = messagesBox.scrollHeight;
+    currentMessages.push({...message, plaintext:tryDecrypt(message, legacy)});
+    keepMessagesAtBottom = wasAtBottom;
+    renderMessages();
+    if (wasAtBottom) stickToBottomSoon();
+    else messagesBox.scrollTop += messagesBox.scrollHeight - previousHeight;
+  }
+  socket?.on('new_message', appendLiveMessage);
+  socket?.on('connect_error', error => console.error('[chat] Socket.IO:', error.message));
+  let typingLastSent = 0;
+  let typingStopTimer = 0;
+  function sendTypingState() {
+    if (!socket?.connected || !currentRoom || currentRoom === 0 || !identity) return;
+    const now = Date.now();
+    if (now - typingLastSent > 1800) {
+      socket.emit('typing', {room_id:currentRoom});
+      typingLastSent = now;
+    }
+    clearTimeout(typingStopTimer);
+    typingStopTimer = setTimeout(() => {
+      if (socket.connected && currentRoom && currentRoom !== 0) {
+        socket.emit('typing', {room_id:currentRoom, stopped:true});
+      }
+    }, 3500);
+  }
+  document.getElementById('msg-input').addEventListener('input', sendTypingState);
+  socket?.on('typing', data => {
+    if (data.room_id !== currentRoom || data.user_id === ME) return;
+    const label = document.getElementById('typing-label');
+    if (data.stopped) {
+      clearTimeout(label._typingTimer);
+      label.textContent = '';
+      return;
+    }
+    label.textContent = `${data.username} печатает…`;
+    clearTimeout(label._typingTimer);
+    label._typingTimer = setTimeout(() => { label.textContent = ''; }, 3000);
+  });
+  function scrollMessagesToBottom() {
+    const box = document.getElementById('messages');
+    if (!box) return;
+    keepMessagesAtBottom = true;
+    suppressScrollUpdates = true;
+    clearTimeout(suppressScrollTimer);
+    box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(() => {
+      box.scrollTop = box.scrollHeight;
+      requestAnimationFrame(() => {
+        box.scrollTop = box.scrollHeight;
+        suppressScrollTimer = setTimeout(() => {
+          suppressScrollUpdates = false;
+        }, 100);
+      });
+    });
+  }
+  function stickToBottomSoon() {
+    if (!keepMessagesAtBottom) return;
+    scrollMessagesToBottom();
+    [50, 150].forEach(delay => setTimeout(() => {
+      if (keepMessagesAtBottom) scrollMessagesToBottom();
+    }, delay));
+  }
+  document.getElementById('older').onclick=()=>{
+    if(currentMessages.length){beforeId=currentMessages[0].id;refresh();}
+  };
+  document.getElementById('latest').onclick=()=>{beforeId=null;refresh();};
+  async function refresh(){
+    if (refreshInFlight) { refreshPending = true; return; }
+    refreshInFlight = true;
+    const rid=currentRoom, seq=++sequence;
+    try{
+      await loadRooms(); if(rid === null || sequence!==seq)return;
+      if(!rooms.some(r=>r.id===rid)){showRoom(null);return;}
+      const hadCursor = Boolean(beforeId);
+      const requestRoomId = rid === 0 ? 0 : rid;
+      const list=await api(`/api/rooms/${requestRoomId}/messages?limit=40${beforeId ? `&before_id=${beforeId}` : ''}`);
+      const old=rid!==0 && list.some(m=>m.key_version!==-1)?await api(`/api/rooms/${rid}/legacy-keys`):[];
+      const previousById = new Map(currentMessages.map(message => [message.id, message]));
+      const wasAtBottom = !beforeId && messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+      for (const message of list) {
+        const previous = previousById.get(message.id);
+        message.plaintext = previous && previous.ciphertext === message.ciphertext
+          ? previous.plaintext
+          : tryDecrypt(message,old || []);
+        if (previous?.download_url && previous.ciphertext === message.ciphertext) {
+          message.plaintext = previous.plaintext;
+          message.attachmentLoading = previous.attachmentLoading;
+          message.attachmentError = previous.attachmentError;
+        }
+        if (previous) message._previousPosition = previous._previousPosition;
+        else message._previousPosition = messagesBox.scrollHeight;
+      }
+      if(currentRoom!==rid||sequence!==seq)return;
+      const signature = messages => messages.map(message => `${message.id}:${message.ciphertext}:${message.pending ? 1 : 0}:${message.edited_at || ''}:${JSON.stringify(message.reactions || [])}`).join('|');
+      const changed = signature(list) !== signature(currentMessages);
+      currentMessages=list;legacy=old;
+      if (changed) {
+        keepMessagesAtBottom = wasAtBottom && !hadCursor;
+        renderMessages();
+      }
+      // Reading advances only while this room is actually open and visible.
+      // Merely refreshing the sidebar must never clear another room's unread state.
+      if(rid !== 0 && !document.hidden){
+        const newest=list.reduce((max,message)=>Math.max(max,message.id||0),0);
+        if (newest) {
+          try { await api(`/api/rooms/${rid}/read-cursor`, {method:'PUT', body:JSON.stringify({message_id:newest})}); }
+          catch (e) { console.warn('[chat] read cursor sync failed', e); }
+        }
+      }
+      document.getElementById('older').hidden=list.length<40;
+      document.getElementById('latest').hidden=!beforeId;
+    }catch(e){if(sequence===seq)status(e.message);}
+    finally {
+      refreshInFlight = false;
+      if (refreshPending) {
+        refreshPending = false;
+        queueMicrotask(() => refresh());
+      }
+    }
+  }
+
+  // ---------- избранное ----------
+  async function toggleFavorite(messageId) {
+    if (typeof messageId !== 'number') return;
+    try {
+      if (favorites.has(messageId)) {
+        await api(`/api/favorites/${messageId}`, { method: 'DELETE' });
+        favorites.delete(messageId);
+      } else {
+        await api('/api/favorites', { method: 'POST',
+          body: JSON.stringify({ message_id: messageId }) });
+        favorites.add(messageId);
+      }
+      await loadFavorites(); await loadRooms();
+      if(currentRoom===0) await refresh(); else renderMessages();
+    } catch (e) { alert('Ошибка избранного: ' + e.message); }
+  }
+  async function togglePinnedMessage(messageId) {
+    const message = currentMessages.find(item => item.id === messageId);
+    if (!message || !currentRoom) return;
+    try {
+      await api(`/api/rooms/${currentRoom}/pinned/${messageId}`, {method:message.pinned ? 'DELETE' : 'POST', body:JSON.stringify({})});
+      message.pinned = !message.pinned;
+      renderMessages();
+      await loadPinnedMessages();
+    } catch (error) { alert('Не удалось изменить закрепление: ' + error.message); }
+  }
+  async function toggleReaction(messageId, emoji, active) {
+    try {
+      await api(`/api/messages/${messageId}/reactions`, {
+        method: active ? 'DELETE' : 'POST', body:JSON.stringify({emoji})
+      });
+      await refresh();
+    } catch (error) { status('Не удалось изменить реакцию: '+error.message); }
+  }
+  window.toggleReaction = toggleReaction;
+  let activePinnedMessageId = null;
+  async function showPinnedMessages() {
+    if (!currentRoom || currentRoom === 0) return;
+    const rows = await loadPinnedMessages();
+    if (!rows.length) { alert('В этом чате пока нет закреплённых сообщений.'); return; }
+    const index = rows.findIndex(row => row.message.id === activePinnedMessageId);
+    const row = rows[(index + 1 + rows.length) % rows.length];
+    activePinnedMessageId = row.message.id;
+    await navigateToPinned(row.message.id);
+  }
+  document.getElementById('show-pinned').onclick = showPinnedMessages;
+
+  async function loadPinnedMessages() {
+    const banner = document.getElementById('pinned-banner');
+    const roomId = currentRoom;
+    if (!roomId || roomId === 0) { banner.hidden = true; banner.replaceChildren(); return []; }
+    try {
+      const rows = await api(`/api/rooms/${roomId}/pinned`);
+      if (currentRoom !== roomId) return [];
+      if (!rows.some(row => row.message.id === activePinnedMessageId)) activePinnedMessageId = rows[0]?.message.id || null;
+      const row = rows.find(item => item.message.id === activePinnedMessageId);
+      banner.replaceChildren();
+      if (!row) { banner.hidden = true; return rows; }
+      const message = currentMessages.find(item => item.id === row.message.id);
+      const plain = message && (message.plaintext || tryDecrypt(message, legacy));
+      const preview = document.createElement('button');
+      preview.type = 'button'; preview.className = 'pinned-preview';
+      preview.setAttribute('aria-label', 'Перейти к закреплённому сообщению');
+      const title = document.createElement('strong');
+      const index = rows.findIndex(item => item.message.id === row.message.id);
+      title.textContent = rows.length > 1 ? `Закреплено · ${index + 1} из ${rows.length}` : 'Закреплённое сообщение';
+      const snippet = document.createElement('span');
+      snippet.textContent = String(plain?.text || plain?.name || 'Нажмите, чтобы открыть сообщение');
+      preview.append(title, snippet); preview.onclick = () => navigateToPinned(row.message.id);
+      banner.append(preview);
+      if (rows.length > 1) {
+        const next = document.createElement('button');
+        next.type = 'button'; next.className = 'pinned-next'; next.textContent = '›';
+        next.setAttribute('aria-label', 'Следующее закреплённое сообщение');
+        next.onclick = showPinnedMessages; banner.append(next);
+      }
+      banner.hidden = false;
+      return rows;
+    } catch (error) {
+      banner.hidden = true; console.warn('[chat] pinned messages load failed:', error); return [];
+    }
+  }
+
+  async function navigateToPinned(id) {
+    const roomId = currentRoom;
+    if (!roomId || roomId === 0) return;
+    try {
+      if (!currentMessages.some(message => message.id === id)) {
+        let cursor = null, page = [];
+        do {
+          page = await api(`/api/rooms/${roomId}/messages?limit=40${cursor ? `&before_id=${cursor}` : ''}`);
+          if (currentRoom !== roomId) return;
+          if (page.some(message => message.id === id)) break;
+          if (page.length < 40) { page = []; break; }
+          cursor = page[0].id;
+        } while (true);
+        if (!page.length) throw Error('Закреплённое сообщение не найдено в истории.');
+        const old = page.some(message => message.key_version !== -1) ? await api(`/api/rooms/${roomId}/legacy-keys`) : [];
+        for (const message of page) message.plaintext = tryDecrypt(message, old || []);
+        if (currentRoom !== roomId) return;
+        legacy = old || []; beforeId = cursor; currentMessages = page; keepMessagesAtBottom = false; renderMessages();
+      }
+      activePinnedMessageId = id;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      document.getElementById(`message-${id}`)?.scrollIntoView({block:'center'});
+      await loadPinnedMessages();
+    } catch (error) { alert('Не удалось открыть закреплённое сообщение: ' + error.message); }
+  }
+  async function loadFavorites() {
+    try { favorites = new Set(await api('/api/favorites')); }
+    catch (e) { favorites = new Set(); }
+  }
+
+  // ---------- контакты ----------
+  async function loadContacts() {
+    try {
+      const list = await api('/api/contacts');
+      const el = document.getElementById('contacts-list');
+      if (!el) return;
+      el.innerHTML = list.length
+        ? list.map(c => `
+          <div class="contact-item" onclick="openDM(${c.user_id})">
+            ${avatarMarkup(c.avatar, c.user_id, c.display_name || c.username)}
+            <span class="contact-name">${esc(c.display_name || c.username)}
+              ${c.has_identity ? '<span class="badge ok">🔑</span>' : '<span class="badge warn">⚠</span>'}
+            </span>
+            <button class="btn-del-contact" data-uid="${c.user_id}" title="удалить">✕</button>
+          </div>`).join('')
+        : '<div class="muted">Контактов пока нет</div>';
+    } catch (e) {
+      const el = document.getElementById('contacts-list');
+      if (el) el.innerHTML = '<div class="muted">Ошибка загрузки контактов</div>';
+    }
+  }
+  async function addContact(userId) {
+    try {
+      await api('/api/contacts', { method: 'POST',
+        body: JSON.stringify({ user_id: userId }) });
+      loadContacts();
+    } catch (e) { alert('Не удалось добавить контакт: ' + e.message); }
+  }
+  function addContactPrompt() {
+    api('/api/users').then(users => {
+      const list = users.map(u => `${u.id}: ${u.display_name || u.username} (${u.username})`).join('\n');
+      const id = prompt('ID пользователя:\n' + list);
+      if (id) addContact(parseInt(id, 10));
+    });
+  }
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('.btn-del-contact');
+    if (btn) {
+      e.stopPropagation();
+      api(`/api/contacts/${btn.dataset.uid}`, { method: 'DELETE' }).then(loadContacts);
+    }
+  });
+
+  // ---------- рендер ----------
+  function esc(s) {
+    const d = document.createElement('div');
+    d.textContent = String(s ?? '');
+    return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function firstLetter(s) {
+    s = String(s || '?').trim();
+    return s ? s[0].toUpperCase() : '?';
+  }
+  function avatarColor(id) {
+    return (Number(id) || 0) % 8;
+  }
+  function avatarMarkup(url, id, label) {
+    return url
+      ? `<span class="avatar-wrap"><img class="avatar" src="${esc(url)}" alt="" loading="lazy" onerror="this.hidden=true"><span class="avatar avatar-fallback" data-avatar="${avatarColor(id)}">${esc(firstLetter(label))}</span></span>`
+      : `<span class="avatar" data-avatar="${avatarColor(id)}">${esc(firstLetter(label))}</span>`;
+  }
+  document.getElementById('messages').addEventListener('error', event => {
+    if (event.target.matches('.avatar-wrap img')) event.target.hidden = true;
+  }, true);
+
+  const search=document.getElementById('message-search'), starredOnly=document.getElementById('only-favorites');
+  const roomSearch=document.getElementById('room-search');
+  let reply=null;
+  function setReply(value){reply=value;document.getElementById('reply-bar').hidden=!value;
+    document.getElementById('reply-preview').textContent=value?`Ответ ${value.author}: ${value.quote}`:'';}
+  const historyResults=document.getElementById('history-results'), historyStatus=document.getElementById('history-status');
+  let scanVersion=0;
+  function stopScan(){++scanVersion;historyResults.replaceChildren();historyStatus.textContent='';document.getElementById('stop-search').hidden=true;}
+  function resetTools(){stopScan();setReply(null);search.value='';starredOnly.checked=false;}
+  function filterRoomList() {
+    const needle = roomSearch.value.trim().toLocaleLowerCase();
+    document.querySelectorAll('#rooms-list .room-item, #rooms-list .community-room').forEach(item => {
+      item.hidden = !item.textContent.toLocaleLowerCase().includes(needle);
+    });
+    document.querySelectorAll('#rooms-list .community-item').forEach(group => {
+      const matchesGroup = (group.querySelector(':scope > summary')?.textContent || '').toLocaleLowerCase().includes(needle);
+      const visibleRooms = [...group.querySelectorAll('.community-room')].some(room => !room.hidden);
+      group.hidden = Boolean(needle) && !matchesGroup && !visibleRooms;
+      if (needle && !group.hidden) group.open = true;
+    });
+  }
+  function applyRoomColors(roomId, colors) {
+    for (const key of ['text', 'background']) {
+      if (colors[key] && !/^#[0-9a-f]{6}$/i.test(colors[key])) return;
+    }
+    if (colors.text || colors.background) roomColors[roomId] = colors;
+    else delete roomColors[roomId];
+    localStorage.setItem(roomColorsKey, JSON.stringify(roomColors));
+    loadRooms();
+  }
+  window.setRoomColorPreset = function(roomId, presetIndex) {
+    const preset = colorPresets[Number(presetIndex)];
+    if (preset) {
+      const current = roomColors[roomId] || {};
+      applyRoomColors(roomId, {text:preset.text || current.text || '', background:preset.background || current.background || ''});
+    }
+  };
+  window.setRoomCustomColor = function(roomId, type, value) {
+    const colors = {...(roomColors[roomId] || {})};
+    colors[type] = value.toLowerCase();
+    applyRoomColors(roomId, colors);
+  };
+  window.resetRoomColors = function(roomId) { applyRoomColors(roomId, {text:'', background:''}); };
+  window.showRoomColors = function(roomId) {
+    document.querySelectorAll('.room-color-control[open]').forEach(item=>{item.open=false;});
+    const palette = document.getElementById(`room-colors-${roomId}`);
+    if (palette) { palette.open = true; palette.querySelector('.room-color-panel')?.scrollIntoView({block:'nearest'}); }
+  };
+  document.getElementById('rooms-list').addEventListener('pointerdown', event => {
+    if (event.target.closest('.room-color-control')) event.stopPropagation();
+  });
+  document.getElementById('rooms-list').addEventListener('click', event => {
+    if (event.target.closest('.room-color-control')) event.stopPropagation();
+  });
+  document.getElementById('rooms-list').addEventListener('change', event => {
+    if (event.target.closest('.room-color-control')) event.stopPropagation();
+  });
+  document.getElementById('rooms-list').addEventListener('toggle', event => {
+    if (event.target.matches('.room-color-control')) event.stopPropagation();
+  }, true);
+  document.addEventListener('click', event => {
+    if (!event.target.closest('.room-more-menu')) document.querySelectorAll('.room-more-menu[open]').forEach(menu=>{menu.open=false;});
+  });
+  roomSearch.oninput = filterRoomList;
+  document.getElementById('stop-search').onclick=stopScan;
+  document.getElementById('show-favorites').onclick=()=>{
+    document.getElementById('chat-tools').open=true;
+    starredOnly.checked=true;
+    search.value='';
+    stopScan();
+    renderMessages();
+    document.getElementById('history-search').click();
+  };
+  document.getElementById('history-search').onclick=async()=>{
+    stopScan();const version=scanVersion, needle=search.value.trim().toLocaleLowerCase(), only=starredOnly.checked;
+    if((!currentRoom && !only) || (!needle && !only)){historyStatus.textContent='Введите текст или выберите избранное';return;}
+      const targetRooms = only && !needle ? rooms.filter(room=>!room.is_favorites) : rooms.filter(room=>room.id===currentRoom);
+    let checked=0, found=0;document.getElementById('stop-search').hidden=false;
+    try{
+      for (const room of targetRooms) {
+        let before=null, old=null;
+        while(version===scanVersion){
+          const page=await api(`/api/rooms/${room.id}/messages?limit=40${before?'&before_id='+before:''}`);
+            if(old===null && room.id!==0 && page.some(m=>m.key_version!==-1))old=await api(`/api/rooms/${room.id}/legacy-keys`);
+          if(version!==scanVersion)return;
+          for(const m of [...page].reverse()){
+            if(only && !favorites.has(m.id))continue;
+            const plain=tryDecrypt(m,old||[]), snippet=String(plain?.text || plain?.name || '');
+            if(!plain || !snippet.toLocaleLowerCase().includes(needle))continue;
+            const senderName=m.sender_display_name || m.sender_username;
+            const btn=document.createElement('button');btn.type='button';btn.textContent=`${room.name} · ${senderName}: ${snippet.slice(0,100)}`;
+            btn.onclick=async()=>{
+              if(room.id===0){
+                const sourceRoom=rooms.find(item=>item.id===m.source_room_id);
+                if(!sourceRoom) return;
+                await openRoom(sourceRoom.id);
+              } else if(room.id!==currentRoom) await openRoom(room.id);
+              beforeId=m.id+1;stopScan();search.value='';starredOnly.checked=false;
+              await refresh();document.getElementById('message-'+m.id)?.scrollIntoView({block:'center'});
+            };
+            historyResults.append(btn);found++;
+            if(found>=100)break;
+          }
+          checked+=page.length;historyStatus.textContent=`Проверено: ${checked}. Найдено: ${found}.`;
+          if(found>=100 || page.length<40)break;
+          before=page[0].id;
+        }
+        if(found>=100)break;
+      }
+      if(found>=100)historyStatus.textContent+=' Показаны первые 100 результатов.';
+    }catch(e){if(version===scanVersion)historyStatus.textContent=e.message;}
+    finally{if(version===scanVersion)document.getElementById('stop-search').hidden=true;}
+  };
+  document.getElementById('reply-cancel').onclick=()=>setReply(null);
+  search.oninput=starredOnly.onchange=()=>{stopScan();renderMessages();};
+  document.getElementById('messages').addEventListener('click',e=>{
+    const btn=e.target.closest('[data-reply]');if(!btn)return;
+    const msg=currentMessages.find(m=>m.id===Number(btn.dataset.reply)), plain=msg && tryDecrypt(msg);
+    if(!plain)return;setReply({id:msg.id,author:msg.sender_display_name || msg.sender_username,quote:String(plain.text || plain.name || '').slice(0,160)});
+    document.getElementById('msg-input').focus();
+  });
+  let blobUrls = [];
+  async function decryptLargeAttachment(message){
+    const raw=b64decode(message.ciphertext),key=unbox(message.envelope,message.sender_key);
+    const plain=JSON.parse(utf8dec(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key)));
+    const fileKey=unbox(message.file_envelope,message.sender_key),parts=[];
+    for(let i=0;i<plain.chunk_count;i++){
+      const response=await fetch(`/chat/api/attachments/${message.attachment_id}/chunks/${i}`,{credentials:'same-origin',headers:{'X-Chat-User':String(ME)}});
+      if(!response.ok)throw Error('Не удалось получить файл.');
+      const encrypted=new Uint8Array(await response.arrayBuffer());
+      parts.push(S.crypto_secretbox_open_easy(encrypted.slice(24),encrypted.slice(0,24),fileKey));
+    }
+    const url=URL.createObjectURL(new Blob(parts,{type:plain.mime||'application/octet-stream'}));blobUrls.push(url);
+    return {...plain,download_url:url};
+  }
+  function renderMessages() {
+    const box = document.getElementById('messages');
+    if (!box) return;
+    const oldRows = [...box.querySelectorAll('.msg[id]')];
+    const anchor = oldRows.find(row => row.getBoundingClientRect().bottom > box.getBoundingClientRect().top);
+    const anchorId = anchor?.id;
+    const anchorOffset = anchor ? anchor.getBoundingClientRect().top - box.getBoundingClientRect().top : 0;
+    blobUrls.forEach(url => URL.revokeObjectURL(url)); blobUrls = [];
+    if (!currentRoom){box.textContent='Выберите чат';return;}
+    if (!currentMessages.length) {
+      box.innerHTML = '<div class="empty-chat">Сообщений пока нет</div>';
+      return;
+    }
+    box.innerHTML = currentMessages.map(m => {
+      const plain = m.plaintext || tryDecrypt(m);
+      const mine = m.sender_id === ME;
+      const starred = favorites.has(m.id);
+      if(starredOnly.checked && !starred)return '';
+      const needle=search.value.trim().toLocaleLowerCase();
+      if(needle && !String(plain?.text||plain?.name||'').toLocaleLowerCase().includes(needle))return '';
+      let body;
+      if (plain && plain.type === 'file') {
+        if(m.key_version===-2 && !m.plaintext && !m.attachmentLoading){
+          m.attachmentLoading=true;
+          decryptLargeAttachment(m).then(value=>{m.plaintext=value;renderMessages();}).catch(error=>{m.attachmentError=error.message;renderMessages();});
+        }
+        const blob = plain.download_url || (plain.data_b64 ? new Blob([b64decode(plain.data_b64)], { type: plain.mime || 'application/octet-stream' }) : null);
+        if(!blob){body=esc(m.attachmentError||'Загрузка файла…');} else {
+        const url = typeof blob==='string'?blob:URL.createObjectURL(blob); if(typeof blob!=='string')blobUrls.push(url);
+        const preview=String(plain.mime||'').startsWith('video/')?`<video controls preload="none" playsinline src="${url}" data-ui="max-width-100%-max-height-320px"></video><br>`:'';
+        const imagePreview=plain.display_mode==='inline' && String(plain.mime||'').startsWith('image/')
+          ? `<img class="chat-image" src="${url}" alt="${esc(plain.name)}" loading="lazy">` : '';
+        body = `${imagePreview}${imagePreview?'<br>':''}${preview}<a class="file-link" href="${url}" download="${esc(plain.name)}">📎 ${esc(plain.name)} <span class="muted">(${(plain.size/1024/1024).toFixed(1)} МБ)</span></a>`;
+        }
+      } else if (plain) {
+        body = esc(plain.text);
+      } else {
+        body = '<i class="muted">🔒 Нет подходящего ключа для этого сообщения</i>';
+      }
+      return `
+        <div id="message-${m.id}" class="msg ${mine ? 'mine' : ''}">
+          ${avatarMarkup(m.sender_avatar, m.sender_id, mine ? 'Я' : (m.sender_display_name || m.sender_username || m.sender_id))}
+          <div class="msg-body">
+            <div class="msg-head">
+              <b>${esc(mine ? 'Вы' : (m.sender_display_name || m.sender_username || m.sender_id))}</b>
+              <span class="muted">${(m.created_at || '').slice(11, 16)}</span>${m.edited_at ? '<span class="muted">изменено</span>' : ''}
+              ${m.pending ? '<span class="muted">⏳</span>' : ''}
+            </div>
+            ${plain?.reply ? `<blockquote class="reply-quote">${esc(plain.reply.author)}: ${esc(plain.reply.quote)}</blockquote>` : ''}
+            ${!m.pending ? `<div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из избранного" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div>` : ''}
+            ${currentRoom===0 && m.source_room_name ? `<button type="button" class="favorite-source" onclick="openRoom(${m.source_room_id})">↗ ${esc(m.source_room_name)}</button>` : ''}
+            <div class="msg-text">${body}</div>
+            ${(m.reactions || []).length ? `<div class="msg-reactions">${m.reactions.map(reaction=>`<button type="button" class="msg-reaction ${reaction.mine?'mine':''}" aria-label="${esc(reaction.emoji)} ${reaction.count}" onclick="toggleReaction(${m.id},${JSON.stringify(reaction.emoji)},${reaction.mine})">${esc(reaction.emoji)} ${reaction.count}</button>`).join('')}</div>` : ''}
+          </div>
+        </div>`;
+    }).join('') || '<div class="empty-chat">На этой странице совпадений нет</div>';
+    if (keepMessagesAtBottom && !beforeId) {
+      scrollMessagesToBottom();
+    } else if (anchorId) {
+      const restored = document.getElementById(anchorId);
+      if (restored) {
+        box.scrollTop += restored.getBoundingClientRect().top - box.getBoundingClientRect().top - anchorOffset;
+      }
+    }
+  }
+
+  async function deleteOwn(id) {
+    if (!confirm('Удалить сообщение у всех участников? Это действие необратимо.')) return;
+    try {
+      await api(`/api/messages/${id}`, {method:'DELETE'});
+      currentMessages=currentMessages.filter(message=>message.id!==id);
+      await refresh();
+    } catch (error) { alert('Не удалось удалить сообщение: '+error.message); }
+  }
+  // ---------- комнаты ----------
+  async function loadRooms() {
+    if (roomListPromise) { roomListPending = true; return roomListPromise; }
+    roomListPending = false;
+    const renderVersion = ++roomListVersion;
+    roomListPromise = (async () => {
+      let communities = [];
+      try {
+        rooms = await api('/api/rooms');
+      } catch (e) { if(e.status===401 || e.status===403){location.reload();return;} status('Список чатов: '+e.message);return; }
+      try { communities = await api('/api/communities'); communitiesCache = communities; } catch (_) { communities = []; }
+      try {
+        const el = document.getElementById('rooms-list');
+        if (!el) return;
+        for (const room of rooms) {
+          const lastMessageId = Number(room.last_message_id || 0);
+          const previousId = knownRoomMessageIds.get(room.id);
+          const notificationSender = pendingRoomNotifications.get(room.id);
+          if (previousId !== undefined && lastMessageId > previousId && notificationSender !== ME) playNotice(room.id);
+          pendingRoomNotifications.delete(room.id);
+          knownRoomMessageIds.set(room.id, lastMessageId);
+        }
+        rooms.sort((a,b) => Number(b.is_broadcast)-Number(a.is_broadcast) || Number(b.last_message_id||0)-Number(a.last_message_id||0) || b.id-a.id);
+        const communityMarkup = communities.map(community => `
+          <details class="community-item" open>
+            <summary><span>${esc(community.name)}</span>${community.joined && community.creator_id===ME ? `<button type="button" title="Создать чат в сообществе" onclick="event.stopPropagation();createCommunityRoom(${community.id})">＋</button><button type="button" title="Удалить сообщество" onclick="event.stopPropagation();deleteCommunity(${community.id})">🗑</button>` : ''}${community.joined && community.creator_id!==ME ? `<button type="button" title="Выйти из сообщества" onclick="event.stopPropagation();leaveCommunity(${community.id})">⎋</button>` : ''}</summary>
+            ${community.joined ? (community.rooms.map(room=>`<div class="community-room" onclick="openRoom(${room.id})"># ${esc(room.name)}</div>`).join('') || '<div class="muted community-empty">Нет чатов</div>') : `<button type="button" onclick="joinCommunity(${community.id})">Вступить в сообщество</button>`}
+          </details>`).join('');
+        const markup = rooms.length ? rooms.map(r => {
+          const unreadCount = r.id === currentRoom && !document.hidden ? 0 : (r.unread_count ?? 0);
+          const colors = roomColors[r.id] || {};
+          const roomStyle = [colors.text ? `--room-text:${colors.text}` : '', colors.background ? `--room-bg:${colors.background}` : ''].filter(Boolean).join(';');
+          const presetIndex = colorPresets.findIndex(p=>p.text===colors.text && p.background===colors.background);
+          return `
+      <div class="room-item ${r.id === currentRoom ? 'active' : ''} ${r.is_broadcast ? 'broadcast-room' : ''} ${unreadCount ? 'has-unread' : ''}" data-room-id="${r.id}" style="${roomStyle}">
+        <span class="room-name" onclick="openRoom(${r.id})">
+          ${r.is_broadcast ? '📣 ' : ''}${r.is_group ? '👥' : '💬'} ${esc(r.name)}${r.is_private ? ' 🔒' : ''}${unreadCount ? ` <b class="unread-badge" aria-label="${unreadCount} непрочитанных сообщений">${unreadCount}</b>` : ''}
+        </span>
+        <span class="room-actions">
+          <details class="room-more-menu" onclick="event.stopPropagation()">
+            <summary title="Действия с чатом" aria-label="Действия с чатом">⋮</summary>
+            <div class="room-action-panel" role="menu">
+              <button type="button" role="menuitem" onclick="event.stopPropagation();toggleRoomSound(${r.id})">${soundEnabled(r.id) ? '🔔 Выключить звук' : '🔕 Включить звук'}</button>
+              ${unreadCount ? `<button type="button" role="menuitem" onclick="event.stopPropagation();markRoomRead(${r.id})">✓ Отметить прочитанным</button>` : ''}
+              <button type="button" role="menuitem" onclick="event.stopPropagation();showRoomColors(${r.id})">🎨 Изменить цвета</button>
+              <button type="button" role="menuitem" onclick="event.stopPropagation();showPinnedMessages()">📌 Закреплённые сообщения</button>
+              ${r.creator_id === ME ? `<button type="button" role="menuitem" onclick="event.stopPropagation();deleteRoom(${r.id})">🗑 Удалить чат</button>` : `<button type="button" role="menuitem" onclick="event.stopPropagation();leaveRoom(${r.id})">⎋ Выйти из чата</button>`}
+            </div>
+          </details>
+          <details class="room-color-control" id="room-colors-${r.id}">
+            <summary title="Цвета чата" aria-label="Настроить цвета чата">🎨</summary>
+            <div class="room-color-panel">
+            <label>Схема
+            <select aria-label="Цветовая схема чата ${esc(r.name)}" title="Выбрать готовую цветовую схему" onchange="setRoomColorPreset(${r.id},this.value)">
+              ${colorPresets.map((p,i)=>`<option value="${i}" ${i===presetIndex?'selected':''}>${p.name}</option>`).join('')}
+            </select>
+            </label>
+            <label>Название <input type="color" aria-label="Цвет названия" title="Цвет названия" value="${colors.text || '#212529'}" onchange="setRoomCustomColor(${r.id},'text',this.value)"></label>
+            <label>Фон <input type="color" aria-label="Цвет фона" title="Цвет фона" value="${colors.background || '#ffffff'}" onchange="setRoomCustomColor(${r.id},'background',this.value)"></label>
+            <button type="button" class="room-color-reset" title="Сбросить цвета" aria-label="Сбросить цвета чата" onclick="event.stopPropagation();resetRoomColors(${r.id})">Сбросить</button>
+            </div>
+          </details>
+        </span>
+      </div>`;
+        }).join('') : '<div class="muted" data-ui="padding-12px-16px">Чатов пока нет</div>';
+        const fullMarkup = '<div class="communities-list">'+communityMarkup+'</div>'+markup;
+        const openedColorControls = [...el.querySelectorAll('.room-color-control[open]')].map(item => item.id);
+        if (el.innerHTML !== fullMarkup) {
+          const active = document.activeElement;
+          const hadFocus = el.contains(active);
+          const focusId = hadFocus ? active.id : '';
+          const selectionStart = hadFocus && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+          const selectionEnd = hadFocus && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
+          if (renderVersion !== roomListVersion) return;
+          if (renderVersion !== roomListVersion) return;
+          el.innerHTML = fullMarkup;
+          filterRoomList();
+          if (focusId) {
+            const replacement = document.getElementById(focusId);
+            replacement?.focus({preventScroll:true});
+            if (selectionStart !== null && replacement?.setSelectionRange) replacement.setSelectionRange(selectionStart, selectionEnd);
+          }
+          for (const id of openedColorControls) {
+            const control = document.getElementById(id);
+            if (control) control.open = true;
+          }
+        }
+      } catch (error) {
+        console.error('[chat] room list rendering failed', error);
+      }
+    })();
+    try { await roomListPromise; }
+    finally {
+      roomListPromise = null;
+      if (roomListPending) { roomListPending = false; queueMicrotask(() => loadRooms()); }
+    }
+  }
+  window.toggleRoomSound = function (roomId) {
+    soundSettings[roomId] = !soundEnabled(roomId);
+    localStorage.setItem(soundSettingsKey, JSON.stringify(soundSettings));
+    loadRooms();
+  };
+  window.markRoomRead = async function(roomId) {
+      const room = rooms.find(r => r.id === roomId);
+      if (!room || room.is_favorites || !room.last_message_id) return;
+    try {
+      await api(`/api/rooms/${roomId}/read-cursor`, {method:'PUT', body:JSON.stringify({message_id:room.last_message_id})});
+      await loadRooms();
+    } catch (error) { status('Не удалось отметить чат прочитанным: '+error.message); }
+  };
+  window.createCommunity = async function() {
+    const name=prompt('Название сообщества:'); if(!name?.trim())return;
+    const isPrivate=confirm('Сделать сообщество закрытым? ОК — закрытое, Отмена — публичное.');
+    let memberIds=[];
+    try {
+      const users=(await api('/api/users')).filter(user=>user.id!==ME);
+      const answer=prompt('ID участников через запятую (необязательно):\n'+users.map(user=>`${user.id}: ${user.display_name || user.username} (${user.username})`).join('\n'));
+      if(answer?.trim()) memberIds=answer.split(',').map(value=>Number(value.trim())).filter(Number.isInteger);
+    } catch (_) {}
+    try { await api('/api/communities',{method:'POST',body:JSON.stringify({name,is_private:isPrivate,member_ids:memberIds})}); await loadRooms(); }
+    catch(error){alert('Не удалось создать сообщество: '+error.message);}
+  };
+  window.createCommunityRoom = async function(communityId) {
+    const name=prompt('Название чата в сообществе:'); if(!name?.trim())return;
+    try { const room=await api(`/api/communities/${communityId}/rooms`,{method:'POST',body:JSON.stringify({name})}); await loadRooms(); await openRoom(room.id); }
+    catch(error){alert('Не удалось создать чат: '+error.message);}
+  };
+  window.deleteCommunity = async function(communityId) {
+    if(!confirm('Удалить сообщество вместе со всеми его чатами и сообщениями? Это действие необратимо.'))return;
+    try { await api(`/api/communities/${communityId}`,{method:'DELETE'}); if(currentRoom && rooms.find(room=>room.id===currentRoom)?.community_id===communityId)showRoom(null); await loadRooms(); }
+    catch(error){alert('Не удалось удалить сообщество: '+error.message);}
+  };
+  window.joinCommunity = async function(communityId) {
+    try { await api(`/api/communities/${communityId}/join`,{method:'POST',body:JSON.stringify({})}); await loadRooms(); }
+    catch(error){alert('Не удалось вступить в сообщество: '+error.message);}
+  };
+  window.leaveCommunity = async function(communityId) {
+    if (communitiesCache.find(community=>community.id===communityId)?.creator_id===ME) { alert('Владелец сообщества не может выйти. Удалите сообщество или передайте владение.'); return; }
+    if(!confirm('Выйти из сообщества? Доступ к его чатам будет закрыт.'))return;
+    try { await api(`/api/communities/${communityId}/leave`,{method:'POST',body:JSON.stringify({})}); await loadRooms(); if(currentRoom && !rooms.some(room=>room.id===currentRoom))showRoom(null); }
+    catch(error){alert('Не удалось выйти из сообщества: '+error.message);}
+  };
+  window.addEventListener('error', event => console.error('[chat] client error', event.error || event.message));
+
+  // Drafts stay in this tab's memory; no plaintext is written to storage.
+  const drafts=new Map();
+  const composerInput=document.getElementById('msg-input');
+  const messageCounter=document.getElementById('message-counter');
+  function updateComposerTextState(){
+    const length=[...composerInput.value].length;
+    const limit=Number(composerInput.maxLength)||8000;
+    messageCounter.textContent=`${length} / ${limit}`;
+    messageCounter.classList.toggle('near-limit', length>=limit-500);
+    composerInput.style.height='auto';
+    composerInput.style.height=`${Math.min(composerInput.scrollHeight, 180)}px`;
+    composerInput.classList.toggle('has-text', Boolean(composerInput.value.trim()));
+  }
+  composerInput.addEventListener('input', updateComposerTextState);
+  updateComposerTextState();
+  function updateComposer(){
+    const hint=document.getElementById('composer-hint');
+    hint.textContent=!currentRoom?'Откройте чат, чтобы написать сообщение.':
+      !identity?'Для отправки сообщений сгенерируйте ключ кнопкой «Сгенерировать ключ».':'';
+    hint.hidden=!hint.textContent;
+    document.querySelectorAll('#input-bar button').forEach(b=>b.disabled=!currentRoom || !identity);
+  }
+  function switchComposer(nextRoom){
+    const input=document.getElementById('msg-input');
+    if(currentRoom && (input.value || reply))drafts.set(currentRoom,{text:input.value,reply});
+    else drafts.delete(currentRoom);
+    resetTools();const draft=drafts.get(nextRoom);input.value=draft?.text || '';setReply(draft?.reply || null);updateComposerTextState();
+  }
+  async function openRoom(roomId) {
+    const room = rooms.find(r => r.id === roomId);
+      if (room?.is_favorites) {
+      sessionStorage.setItem('chat.room.'+ME, String(roomId));
+      switchComposer(roomId); beforeId=null; currentRoom=roomId;
+      activePinnedMessageId = null;
+      keepMessagesAtBottom = true; updateComposer();
+      document.getElementById('chat-title').textContent='Избранное';
+      currentMessages=[]; document.body.classList.add('in-room');
+      document.getElementById('members-panel').style.display='none'; membersPanelVisible=false;
+      document.getElementById('input-bar').hidden=true;
+      renderMessages(); await refresh(); await loadPinnedMessages(); await loadRooms(); return;
+    }
+    if(room && !room.joined){
+      if(!confirm(`Вступить в публичную комнату «${room.name}»?`))return;
+      try{await api(`/api/rooms/${roomId}/join`,{method:'POST',body:JSON.stringify({})});room.joined=true;}catch(e){alert(e.message);return;}
+    }
+    sessionStorage.setItem('chat.room.'+ME, String(roomId));
+    switchComposer(roomId); beforeId=null; currentRoom = roomId;
+    activePinnedMessageId = null;
+    keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+    updateComposer();
+    document.getElementById('input-bar').hidden=false;
+    document.getElementById('chat-title').textContent = room ? room.name : '';
+    currentMessages = [];
+    document.body.classList.add('in-room');
+    document.getElementById('members-panel').style.display = 'none'; membersPanelVisible = false;
+    renderMessages(); await refresh(); await loadPinnedMessages();
+    const newest=currentMessages.reduce((max,m)=>Math.max(max,m.id||0),0);
+    const readKey='chat.read.'+ME+'.'+roomId;
+    localStorage.setItem(readKey,String(Math.max(newest,Number(localStorage.getItem(readKey)||0))));
+    await loadRooms();
+  }
+  function showRoom(id) {
+    if(!id) sessionStorage.removeItem('chat.room.'+ME);
+    switchComposer(id); currentRoom = id; ++sequence; currentMessages = []; legacy = []; document.body.classList.remove('in-room');
+    activePinnedMessageId = null;
+    document.getElementById('pinned-banner').hidden = true;
+    updateComposer();
+    document.getElementById('chat-title').textContent = ''; renderMessages(); loadRooms();
+  }
+  window.deleteOwn = deleteOwn;
+  // ---------- создание ----------
+  let pendingCreate = null;
+  async function openCreateRoomDialog() {
+    const name = prompt('Название чата:');
+    if (!name) return;
+    const isPrivate = confirm('Сделать чат приватным?\nОК — приватный, Отмена — публичный');
+    let users;
+    try { users = await api('/api/users'); }
+    catch (e) { alert('Не удалось загрузить пользователей: ' + e.message); return; }
+    users = users.filter(u => u.id !== ME);
+    let contactIds = new Set();
+    try { contactIds = new Set((await api('/api/contacts')).map(c => c.user_id)); }
+    catch (e) {}
+    pendingCreate = { name, isPrivate };
+    renderCreateDialog(users, contactIds);
+  }
+
+  function renderCreateDialog(users, contactIds) {
+    const overlay = document.getElementById('create-overlay');
+    const list = document.getElementById('create-users-list');
+    if (!overlay || !list) return;
+    const sorted = [...users].sort((a, b) => {
+      const ac = contactIds.has(a.id) ? 0 : 1;
+      const bc = contactIds.has(b.id) ? 0 : 1;
+      if (ac !== bc) return ac - bc;
+      return (a.display_name || a.username).localeCompare(b.display_name || b.username);
+    });
+    list.innerHTML = sorted.length ? sorted.map(u => `
+      <label class="create-user">
+        <input type="checkbox" value="${u.id}">
+        ${avatarMarkup(u.avatar, u.id, u.display_name || u.username)}
+        <span>${esc(u.display_name || u.username)} · ${esc(u.organization_name || 'Без организации')} <span class="muted">(${esc(u.username)})</span></span>
+        ${u.has_identity ? '<span class="badge ok">🔑</span>' : '<span class="badge warn">⚠</span>'}
+        ${contactIds.has(u.id) ? '<span class="muted">(контакт)</span>' : ''}
+      </label>`).join('') : '<div class="muted">Пользователей нет</div>';
+    overlay.style.display = 'flex';
+  }
+  function closeCreateDialog() {
+    const overlay = document.getElementById('create-overlay');
+    if (overlay) overlay.style.display = 'none';
+    pendingCreate = null;
+  }
+  async function submitCreateRoom() {
+    if (!pendingCreate) return;
+    const memberIds = [...document.querySelectorAll(
+      '#create-users-list input[type=checkbox]:checked'
+    )].map(cb => parseInt(cb.value, 10));
+    try {
+      const r = await api('/api/rooms', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: pendingCreate.name, is_group: true,
+          is_private: pendingCreate.isPrivate,
+          member_ids: memberIds,
+        }),
+      });
+      closeCreateDialog();
+      await loadRooms();
+      await openRoom(r.id);
+    } catch (e) {
+      alert('Не удалось создать чат: ' + e.message);
+    }
+  }
+
+  async function editOwn(id) {
+    const message = currentMessages.find(item => item.id === id);
+    const plain = message && (message.plaintext || tryDecrypt(message, legacy));
+    if (!plain || plain.type !== 'text') { alert('Редактировать можно только текстовые сообщения.'); return; }
+    const text = prompt('Изменить сообщение:', plain.text || '');
+    if (text === null || !text.trim()) return;
+    try {
+      await api(`/api/messages/${id}`, {method:'PATCH', body:JSON.stringify(await encryptForRoom(message.room_id, {...plain, text}))});
+      await refresh();
+    } catch (error) { alert('Не удалось изменить сообщение: '+error.message); }
+  }
+  window.editOwn = editOwn;
+  // ---------- DM ----------
+  async function openDM(userId) {
+    try {
+      const r = await api(`/api/dm/${userId}`, { method: 'POST' });
+      await loadRooms();
+      await openRoom(r.id);
+    } catch (e) { alert('Не удалось открыть личный чат: ' + e.message); }
+  }
+
+  // ---------- удаление/выход ----------
+  async function deleteRoom(roomId) {
+    const room = rooms.find(r => r.id === roomId);
+    if (!confirm(`Удалить чат «${room ? room.name : roomId}»?\n` +
+                 'Сообщения и ключи будут удалены безвозвратно.')) return;
+    try {
+      await api(`/api/rooms/${roomId}`, { method: 'DELETE' });
+      if (currentRoom === roomId) showRoom(null);
+      loadRooms();
+    } catch (e) { alert('Не удалось удалить чат: ' + e.message); }
+  }
+  async function leaveRoom(roomId) {
+    if (!confirm('Выйти из этого чата?')) return;
+    try {
+      await api(`/api/rooms/${roomId}/leave`, { method: 'POST' });
+      if (currentRoom === roomId) showRoom(null);
+      loadRooms();
+    } catch (e) { alert('Не удалось выйти из чата: ' + e.message); }
+  }
+
+  // ---------- участники ----------
+  let membersPanelVisible = false;
+  function toggleMembersPanel() {
+    membersPanelVisible = !membersPanelVisible;
+    const el = document.getElementById('members-panel');
+    if (!el) return;
+    if (membersPanelVisible) {
+      if (!currentRoom) { el.style.display = 'none'; return; }
+      renderMembersPanel();
+    } else {
+      el.style.display = 'none';
+    }
+  }
+  async function renderMembersPanel() {
+    const el = document.getElementById('members-panel');
+    if (!el) return;
+    el.style.display = 'block';
+    el.innerHTML = '<div class="muted">Загрузка…</div>';
+    try {
+      const members = await api(`/api/rooms/${currentRoom}/members`);
+      const explicit = members.filter(m => m.role !== 'virtual');
+      const virtual = members.filter(m => m.role === 'virtual');
+      const room=rooms.find(r=>r.id===currentRoom);
+      const amOwner = room?.can_manage_members;
+      el.innerHTML = `
+        <b>Участники (${explicit.length})</b>
+        ${explicit.map(m => `
+          <div class="member-item">
+            ${avatarMarkup(m.avatar, m.user_id, m.display_name || m.username)}
+            <span>${esc(m.display_name || m.username)}${m.role === 'owner' ? ' <b class="badge ok">владелец</b>' : ''}</span>
+            ${room?.creator_id===ME && m.role !== 'owner' ? `<button class="btn-transfer" data-uid="${m.user_id}">Передать права</button>` : ''}
+            ${amOwner && m.role !== 'owner' ? `<button class="btn-kick" data-uid="${m.user_id}">✕</button>` : ''}
+          </div>`).join('')}
+        ${virtual.length ? `<div class="muted" data-ui="margin-top-8px">Доступ через организацию:</div>
+          ${virtual.map(m => `
+            <div class="member-item">
+              <span>${esc(m.display_name || m.username)}</span>
+              ${amOwner ? `<button class="btn-add-here" data-uid="${m.user_id}">＋ в чат</button>` : ''}
+            </div>`).join('')}` : ''}
+        ${amOwner ? `<button class="btn-add" onclick="addMemberPrompt()">＋ добавить участника</button>` : ''}
+      `;
+    } catch (e) {
+      el.innerHTML = `<div class="muted">Ошибка: ${esc(e.message)}</div>`;
+    }
+  }
+
+  async function addMemberPrompt() {
+    try {
+      const users = await api(`/api/users?room_id=${currentRoom}`);
+      const overlay=document.getElementById('add-member-overlay'), list=document.getElementById('add-member-list');
+      list.replaceChildren();
+      if (!users.length) list.textContent='Нет доступных пользователей';
+      for(const u of users){const row=document.createElement('label');row.className='user-row';const cb=document.createElement('input');cb.type='checkbox';cb.value=u.id;
+        row.append(cb,document.createTextNode(` ${u.display_name||u.username} (${u.username}) · ${u.organization_name||'Без организации'}${u.has_identity?'':' — нет ключа'}`));list.append(row);}
+      overlay.style.display='flex';
+    } catch (e) { alert('Не удалось добавить: ' + e.message); }
+  }
+  document.getElementById('add-member-close').onclick=async()=>{
+    const overlay=document.getElementById('add-member-overlay');
+    try{for(const cb of overlay.querySelectorAll('input[type=checkbox]:checked'))await api(`/api/rooms/${currentRoom}/members`,{method:'POST',body:JSON.stringify({user_id:Number(cb.value)})});await renderMembersPanel();}
+    catch(e){alert('Не удалось добавить участника: '+e.message);}finally{overlay.style.display='none';}
+  };
+  document.getElementById('add-member-search').oninput=e=>{const q=e.target.value.toLocaleLowerCase();for(const row of document.querySelectorAll('#add-member-list label'))row.hidden=!row.textContent.toLocaleLowerCase().includes(q);};
+
+  document.addEventListener('click', async e => {
+    const transfer=e.target.closest('.btn-transfer');
+    if(transfer){e.stopPropagation();if(confirm('Передать этому участнику права владельца комнаты?'))try{await api(`/api/rooms/${currentRoom}/owner`,{method:'POST',body:JSON.stringify({user_id:Number(transfer.dataset.uid)})});await loadRooms();await renderMembersPanel();}catch(err){alert(err.message);}return;}
+    const kick = e.target.closest('.btn-kick');
+    if (kick) {
+      e.stopPropagation();
+      try {
+        await api(`/api/rooms/${currentRoom}/members/${kick.dataset.uid}`,
+                  { method: 'DELETE' });
+        await renderMembersPanel();
+      } catch (err) { alert('Не удалось удалить: ' + err.message); }
+      return;
+    }
+    const addHere = e.target.closest('.btn-add-here');
+    if (addHere) {
+      e.stopPropagation();
+      try {
+        await api(`/api/rooms/${currentRoom}/members`, {
+          method: 'POST',
+          body: JSON.stringify({ user_id: parseInt(addHere.dataset.uid, 10) }),
+        });
+        await renderMembersPanel();
+      } catch (err) { alert('Не удалось добавить: ' + err.message); }
+    }
+  });
+
+  // ---------- экспорт в window ----------
+  window.loadRooms = loadRooms;
+  window.loadContacts = loadContacts;
+  window.openRoom = openRoom;
+  window.openDM = openDM;
+  window.openCreateRoomDialog = openCreateRoomDialog;
+  window.closeCreateDialog = closeCreateDialog;
+  window.submitCreateRoom = submitCreateRoom;
+  window.deleteRoom = deleteRoom;
+  window.leaveRoom = leaveRoom;
+  window.toggleFavorite = toggleFavorite;
+  window.togglePinnedMessage = togglePinnedMessage;
+  window.showPinnedMessages = showPinnedMessages;
+  window.deleteOwn = deleteOwn;
+  window.toggleMembersPanel = toggleMembersPanel;
+  window.addMemberPrompt = addMemberPrompt;
+  window.doSync = refresh; window.showRoom = showRoom;
+  window.addContactPrompt = addContactPrompt;
+  let busy = false;
+  window.sendFromInput = async () => {
+    const input = document.getElementById('msg-input'), text = input.value.trim(), rid = currentRoom;
+    if (!text || busy || !rid || !identity) return;
+    busy = true;
+    const quoted=reply;
+    keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+    try {beforeId=null;await send(rid,{type:'text',text,...(quoted?{reply:quoted}:{})});stickToBottomSoon(); if(currentRoom===rid && reply===quoted)setReply(null); if(currentRoom===rid && input.value.trim()===text) { input.value=''; updateComposerTextState(); }
+      if(currentRoom!==rid && drafts.get(rid)?.text.trim()===text && drafts.get(rid)?.reply===quoted) drafts.delete(rid);}
+    catch(e){alert(e.message);} finally {busy=false;}
+  };
+  async function sendFile(file){
+    const rid=currentRoom, quoted=reply;
+    if(!rid)throw Error('Сначала откройте чат.');
+    if(file.size>200*1024*1024)throw Error('Максимальный размер файла — 200 МБ');
+    // Older/cached templates may not contain the display preference yet.
+    // Prefer inline images in that case instead of aborting the upload.
+    const inlineImages=document.getElementById('show-images-inline')?.checked ?? true;
+    const displayMode=inlineImages?'inline':'link';
+      keepMessagesAtBottom=messagesBox.scrollHeight-messagesBox.scrollTop-messagesBox.clientHeight<80;
+    // Inline JSON/base64 encryption expands files several times and exceeds the
+    // API packet limit well before 1 MiB. Use chunked encrypted uploads earlier.
+    if(file.size>512*1024 || file.type==='image/gif' || file.name.toLocaleLowerCase().endsWith('.gif'))await sendLargeAttachment(rid,file,quoted,displayMode);
+    else await send(rid,{type:'file',name:file.name,mime:file.type||'application/octet-stream',display_mode:displayMode,size:file.size,data_b64:b64encode(new Uint8Array(await file.arrayBuffer())),...(quoted?{reply:quoted}:{})});
+    if (keepMessagesAtBottom) stickToBottomSoon();
+    if(currentRoom===rid && reply===quoted)setReply(null);
+  }
+  const attachmentQueue=[];
+  const attachmentQueueEl=document.getElementById('attachment-queue');
+  const attachmentList=document.getElementById('attachment-list');
+  const sendAttachmentsButton=document.getElementById('send-attachments');
+  function formatFileSize(bytes){
+    if(bytes<1024)return `${bytes} Б`;
+    if(bytes<1024*1024)return `${(bytes/1024).toFixed(0)} КБ`;
+    return `${(bytes/1024/1024).toFixed(1)} МБ`;
+  }
+  function renderAttachmentQueue(){
+    attachmentQueueEl.hidden=attachmentQueue.length===0;
+    attachmentList.replaceChildren();
+    const queuedFiles=[...attachmentQueue];
+    queuedFiles.forEach((file,index)=>{
+      const item=document.createElement('div');item.className='attachment-queue-item';
+      const name=document.createElement('span');name.className='attachment-queue-name';name.textContent=file.name;
+      name.title=file.name;
+      const size=document.createElement('span');size.className='attachment-queue-size';size.textContent=formatFileSize(file.size);
+      const remove=document.createElement('button');remove.type='button';remove.className='attachment-remove';
+      remove.textContent='×';remove.setAttribute('aria-label',`Убрать файл ${file.name}`);
+      remove.disabled=attachmentsSending;remove.onclick=()=>{const currentIndex=attachmentQueue.indexOf(file);if(currentIndex>=0)attachmentQueue.splice(currentIndex,1);renderAttachmentQueue();};
+      item.append(name,size,remove);attachmentList.append(item);
+    });
+    sendAttachmentsButton.disabled=attachmentsSending||attachmentQueue.length===0||!currentRoom||!identity;
+    sendAttachmentsButton.textContent=attachmentsSending?'Отправка…':`Отправить файлы (${attachmentQueue.length})`;
+  }
+  let attachmentsSending=false;
+  document.getElementById('file-input').onchange=e=>{
+    for(const file of e.target.files){
+      if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);
+    }
+    e.target.value='';renderAttachmentQueue();
+  };
+  sendAttachmentsButton.onclick=async()=>{
+    if(attachmentsSending||!currentRoom||!identity)return;
+    attachmentsSending=true;renderAttachmentQueue();
+    try{
+      while(attachmentQueue.length){
+        const file=attachmentQueue[0];
+        try{await sendFile(file);attachmentQueue.shift();renderAttachmentQueue();}
+        catch(error){alert(`${file.name}: ${error.message}`);break;}
+      }
+    }finally{attachmentsSending=false;renderAttachmentQueue();}
+  };
+  const dropTarget=document.getElementById('main');let dragDepth=0;
+  dropTarget.addEventListener('dragenter',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();dragDepth++;dropTarget.classList.add('chat-drop-active');});
+  dropTarget.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault();});
+  dropTarget.addEventListener('dragleave',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();if(--dragDepth<=0){dragDepth=0;dropTarget.classList.remove('chat-drop-active');}});
+  dropTarget.addEventListener('drop',e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;dropTarget.classList.remove('chat-drop-active');for(const file of e.dataTransfer.files)if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);renderAttachmentQueue();});
+  window.setupBroadcast({api,send,refresh,ready:()=>Boolean(identity)});
+  try {await initIdentity();} catch(e) {offerNewDeviceKey('Не удалось загрузить ключ: '+e.message+' Нажмите «Сгенерировать ключ», чтобы создать ключ на этом устройстве.');}
+  updateComposer();
+  await Promise.all([loadRooms(),loadContacts(),loadFavorites()]);
+  const previous=Number(sessionStorage.getItem('chat.room.'+ME));
+  if(rooms.some(r=>r.id===previous)) await openRoom(previous);
+  if(socket){
+    socket.on('chat_refresh',async(data={})=>{
+      if (data.room_id) pendingRoomNotifications.set(Number(data.room_id), data.sender_id == null ? null : Number(data.sender_id));
+      await loadRooms();
+      // The open room delivers individual messages over the room socket.
+      // Avoid replacing its complete DOM tree on every incoming message.
+      const newUnread=rooms.some(r=>r.id!==currentRoom&&Number(r.unread_count||0)>0);
+      if(newUnread)document.title='🟢 Новое сообщение · Чаты';
+    });
+    socket.on('connect',()=>{audioUnlocked=false;refresh();});
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden){document.title='Чаты · IT Inventory';refresh();}
+  });
+  setInterval(()=>{if(!document.hidden){refresh();loadRooms();}},15000);
+})().catch(e=>{document.getElementById('sync-label').textContent='Чат: '+e.message;});

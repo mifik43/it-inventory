@@ -78,10 +78,11 @@
                     <thead class="table-dark">
                         <tr>
                             <th>ID</th>
-                            <th>Имя пользователя</th>
+                            <th>Логин</th>
                             <th>Email</th>
                             <th>Полное имя</th>
                             <th>Роль</th>
+                            <th>Организация</th>
                             <th>Статус</th>
                             <th>Дата регистрации</th>
                             <th>Действия</th>
@@ -99,13 +100,8 @@
                             </td>
                             <td>{{ user.email or '-' }}</td>
                             <td>{{ user.full_name or '-' }}</td>
-                            <td>
-                                {% if user.role == 'admin' %}
-                                    <span class="badge bg-danger">Администратор</span>
-                                {% else %}
-                                    <span class="badge bg-secondary">Пользователь</span>
-                                {% endif %}
-                            </td>
+                            
+                            <td>{{ user.organization.name if user.organization else 'Без организации' }}</td>
                             <td>
                                 {% if user.is_active %}
                                     <span class="badge bg-success">Активен</span>
@@ -117,7 +113,7 @@
                             <td>
                                 <div class="btn-group btn-group-sm" role="group">
                                     <!-- Переключение статуса -->
-                                    <form action="{{ url_for('users.toggle_user_active', user_id=user.id) }}" method="POST" style="display: inline;">
+                                    <form action="{{ url_for('users.toggle_user_active', user_id=user.id) }}" method="POST" data-ui="display-inline">
                                         <button type="submit" class="btn btn-outline-{{ 'success' if user.is_active else 'warning' }}" 
                                                 title="{{ 'Деактивировать' if user.is_active else 'Активировать' }}"
                                                 {% if user.id == session.user_id %}disabled{% endif %}>
@@ -130,7 +126,7 @@
                                         <i class="bi bi-pencil"></i>
                                     </a>
 
-                                    <form action="{{ url_for('users.delete_user', user_id=user.id) }}" method="POST" style="display: inline;">
+                                    <form action="{{ url_for('users.delete_user', user_id=user.id) }}" method="POST" data-ui="display-inline">
                                         <button type="submit" class="btn btn-outline-danger" title="Удалить"
                                                 onclick="return confirm('Вы уверены, что хотите удалить пользователя {{ user.username }}?')"
                                                 {% if user.id == session.user_id %}disabled{% endif %}>
@@ -142,7 +138,7 @@
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="8" class="text-center text-muted">
+                            <td colspan="9" class="text-center text-muted">
                                 <i class="bi bi-inbox fs-3 d-block mb-2"></i>
                                 Пользователи не найдены
                             </td>
