@@ -15,10 +15,12 @@ from templates.base.requirements import get_current_user
 from .chat_models import (
     ChatIdentity,
     ChatMessage,
+    Contact,
     ChatRoom,
     ChatRoomMember,
     FavoriteMessage,
     ChatReaction,
+    ChatPollVote,
     PinnedMessage,
     GroupSenderKey,
     GroupSenderKeyEnvelope,
@@ -70,6 +72,7 @@ def serialize(msg, uid):
         key_version=msg.key_version,
         edited_at=msg.edited_at.isoformat() if msg.edited_at else None,
         message_type=msg.message_type,
+        poll_closed_at=msg.poll_closed_at.isoformat() if msg.poll_closed_at else None,
     )
     if msg.key_version == -2:
         packet = json.loads(msg.ciphertext)
@@ -213,6 +216,16 @@ def register_delivery(bp):
         room = ChatRoom.query.filter_by(id=rid).with_for_update().first()
         if not user_can_access_room(user, room):
             abort(403)
+        if room.is_private and not room.is_group:
+            peer_ids = [uid for (uid,) in db.session.query(ChatRoomMember.user_id)
+                        .filter_by(room_id=rid).all() if uid != user.id]
+            blocked = any(
+                Contact.query.filter_by(user_id=blocker, contact_id=blocked_id, is_blocked=True).first()
+                for blocker, blocked_id in [(user.id, peer_id) for peer_id in peer_ids]
+                + [(peer_id, user.id) for peer_id in peer_ids]
+            )
+            if blocked:
+                return jsonify(error='Отправка в этот личный чат невозможна: один из участников заблокировал другого.'), 403
         packet = request.get_json()
         if "broadcast" in packet:
             from .broadcast import verify_target
@@ -244,8 +257,17 @@ def register_delivery(bp):
         if not valid64(ct, 41, 1_500_000) or packet.get("message_type") not in (
             "text",
             "file",
+            "contact",
+            "poll",
         ):
             abort(400)
+        poll_option_ids = packet.get("poll_option_ids")
+        if packet["message_type"] == "poll":
+            if (not isinstance(poll_option_ids, list) or not 2 <= len(poll_option_ids) <= 10
+                    or len(set(poll_option_ids)) != len(poll_option_ids)
+                    or not all(isinstance(value, str) and len(value) == 32 and all(c in "0123456789abcdef" for c in value) for value in poll_option_ids)
+                    or not isinstance(packet.get("poll_multiple_choice", False), bool)):
+                abort(400)
         last = (
             db.session.query(db.func.max(ChatMessage.counter))
             .filter_by(room_id=rid, sender_id=user.id)
@@ -258,7 +280,8 @@ def register_delivery(bp):
             key_version=-1,
             message_type=packet["message_type"],
             ciphertext=json.dumps(
-                dict(sender_key=keys[str(user.id)], ciphertext=ct, envelopes=env),
+                dict(sender_key=keys[str(user.id)], ciphertext=ct, envelopes=env,
+                     **({"poll_option_ids": poll_option_ids, "poll_multiple_choice": packet.get("poll_multiple_choice", False)} if packet["message_type"] == "poll" else {})),
                 separators=(",", ":"),
             ),
         )
@@ -285,6 +308,7 @@ def register_delivery(bp):
         FavoriteMessage.query.filter_by(message_id=mid).delete()
         PinnedMessage.query.filter_by(message_id=mid).delete()
         ChatReaction.query.filter_by(message_id=mid).delete()
+        ChatPollVote.query.filter_by(message_id=mid).delete()
         db.session.delete(msg)
         db.session.commit()
         notify_users(ids)

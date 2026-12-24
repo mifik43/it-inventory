@@ -42,7 +42,7 @@
 
                     <hr>
                     <button type="button" id="edit-profile-button" class="btn btn-outline-primary btn-sm"
-                            onclick="document.getElementById('edit-profile-details').open = true; document.getElementById('profile-full-name').focus();">
+                            onclick="document.getElementById('edit-profile-details').open = true; document.getElementById('profile-last-name').focus();">
                         <i class="bi bi-pencil-square"></i> Редактировать профиль
                     </button>
                     <form method="post" action="{{ url_for('users.upload_profile_avatar') }}" enctype="multipart/form-data" class="mt-3 text-start">
@@ -55,9 +55,15 @@
                     <details id="edit-profile-details" class="text-start mt-3">
                         <summary class="btn btn-outline-secondary btn-sm">Изменить ФИО</summary>
                         <form method="post" action="{{ url_for('users.update_profile_full_name') }}" class="mt-2" autocomplete="on">
-                            <label for="profile-full-name" class="form-label">Фамилия, имя, отчество</label>
-                            <input id="profile-full-name" name="full_name" class="form-control mb-2"
-                                   maxlength="200" autocomplete="name" value="{{ user.full_name or '' }}" required>
+                            <label for="profile-last-name" class="form-label">Фамилия *</label>
+                            <input id="profile-last-name" name="last_name" class="form-control mb-2"
+                                   maxlength="100" autocomplete="family-name" value="{{ user.last_name or '' }}" required>
+                            <label for="profile-first-name" class="form-label">Имя *</label>
+                            <input id="profile-first-name" name="first_name" class="form-control mb-2"
+                                   maxlength="100" autocomplete="given-name" value="{{ user.first_name or '' }}" required>
+                            <label for="profile-patronymic" class="form-label">Отчество (необязательно)</label>
+                            <input id="profile-patronymic" name="patronymic" class="form-control mb-2"
+                                   maxlength="100" value="{{ user.patronymic or '' }}">
                             <button type="submit" class="btn btn-primary btn-sm">Сохранить ФИО</button>
                         </form>
                     </details>

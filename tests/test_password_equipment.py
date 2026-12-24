@@ -1,5 +1,7 @@
 import base64
 import hashlib
+import hmac
+import time
 from pathlib import Path
 from io import BytesIO
 import json
@@ -13,6 +15,7 @@ from templates.knowledge.articles.articles import bluprint_articles_routes
 
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives import padding
 from flask import Flask
 from templates.auth.session_security import credential_stamp
 import pytest
@@ -89,7 +92,12 @@ def test_folder_delete_is_superadmin_only(vault):
 
     response = client.get('/passwords/folders')
     assert 'Удалить папку' in response.text
-    assert client.post('/passwords/folder/1/delete', data={'force': '1'}).status_code == 302
+    assert 'name="csrf_token"' in response.text
+    with client.session_transaction() as browser_session:
+        csrf_token = browser_session['browser_csrf_token']
+    assert client.post('/passwords/folder/1/delete', data={
+        'force': '1', 'csrf_token': csrf_token,
+    }).status_code == 302
     with app.app_context():
         assert db.session.get(PasswordFolder, 1) is None
 
@@ -112,14 +120,59 @@ def test_legacy_admin_role_sees_folder_delete_button(vault):
         assert db.session.get(PasswordFolder, 1) is None
 
 
+def test_superadmin_can_delete_folder_from_other_organization(vault):
+    app, client = vault
+    with app.app_context():
+        superadmin = Role(None, 'SuperAdmin', permissions={
+            Permissions.password_manager_read,
+            Permissions.password_manager_manage,
+            Permissions.organizations_manage_all,
+        })
+        save_role(superadmin, db=db.session)
+        db.session.add(UserRole(user_id=1, role_id=superadmin.id))
+        db.session.commit()
+
+    response = client.post('/passwords/folder/2/delete', data={'force': '1'})
+
+    assert response.status_code == 302
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 2) is None
+        assert db.session.get(PasswordEntry, 2) is None
+
+
+def test_bulk_delete_parent_and_child_once(vault):
+    app, client = vault
+    with app.app_context():
+        superadmin = Role(None, 'SuperAdmin', permissions={
+            Permissions.password_manager_read,
+            Permissions.password_manager_manage,
+            Permissions.organizations_manage_all,
+        })
+        save_role(superadmin, db=db.session)
+        db.session.add(UserRole(user_id=1, role_id=superadmin.id))
+        db.session.add(PasswordFolder(id=3, name='child', parent_id=2, organization_id=2))
+        db.session.commit()
+
+    response = client.post('/passwords/folders/bulk_delete',
+                           data={'folder_ids': ['2', '3']})
+
+    assert response.status_code == 302
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 2) is None
+        assert db.session.get(PasswordFolder, 3) is None
+
+
 def test_equipment(vault):
     app, client = vault
     url = '/devices/1/equipment'
+    client.get(url)
+    with client.session_transaction() as browser_session:
+        csrf_token = browser_session['equipment_connect_csrf']
     data = dict(kind='MikroTik', name='Office router', address='router.local', entry_id=2)
-    assert client.post(url, data=data).status_code == 404
+    assert client.post(url, data={**data, 'csrf_token': csrf_token}).status_code == 404
     assert client.get('/devices/2/equipment').status_code == 404
     data['entry_id'] = 1
-    assert client.post(url, data=data).status_code == 302
+    assert client.post(url, data={**data, 'csrf_token': csrf_token}).status_code == 302
     html = client.get(url).text
     assert 'Office router' in html and 'Camera_1' in html and 'vault-secret' not in html
     with app.app_context():
@@ -132,11 +185,144 @@ def test_equipment(vault):
         read.roles.clear()
         db.session.commit()
     assert 'Camera_1' not in client.get(url).text
-    assert client.post(url, data=data).status_code == 403
+    assert client.post(url, data={**data, 'csrf_token': csrf_token}).status_code == 403
     assert client.post('/passwords/entry/1/reveal', headers={'X-Vault-Action': 'reveal'}).status_code == 403
-    assert client.post(url + '/1/delete').status_code == 302
+    assert client.post(url + '/1/delete', data={'csrf_token': csrf_token}).status_code == 302
     with app.app_context():
         assert not DeviceEquipment.query.count() and db.session.get(PasswordEntry, 1)
+
+
+def test_equipment_without_vault_entry_and_device_address_fallback(vault):
+    app, client = vault
+    with app.app_context():
+        device = db.session.get(Device, 1)
+        device.ip_address = '192.0.2.15'
+        db.session.commit()
+    client.get('/devices/1/equipment')
+    with client.session_transaction() as browser_session:
+        csrf_token = browser_session['equipment_connect_csrf']
+    response = client.post('/devices/1/equipment', data={
+        'kind': 'RDP', 'name': 'Office PC', 'address': '', 'entry_id': '',
+        'csrf_token': csrf_token,
+    })
+    assert response.status_code == 302
+    html = client.get('/devices/1/equipment').text
+    assert '192.0.2.15' in html and 'Office PC' in html
+    with app.app_context():
+        item = DeviceEquipment.query.one()
+        assert item.entry_id is None and item.address == ''
+
+
+def test_equipment_rejects_non_visible_vault_entry(vault):
+    _, client = vault
+    client.get('/devices/1/equipment')
+    with client.session_transaction() as browser_session:
+        csrf_token = browser_session['equipment_connect_csrf']
+    response = client.post('/devices/1/equipment', data={
+        'kind': 'SSH', 'name': 'Other org server', 'address': 'host.example', 'entry_id': '2',
+        'csrf_token': csrf_token,
+    })
+    assert response.status_code == 404
+
+
+def test_equipment_is_readable_without_manage_permission(vault):
+    app, client = vault
+    with app.app_context():
+        from models import Permission
+        manage = Permission.query.filter_by(name=Permissions.devices_manage.value).one()
+        manage.roles.clear()
+        db.session.commit()
+    response = client.get('/devices/1/equipment')
+    assert response.status_code == 200
+    assert 'Добавить оборудование' not in response.text
+
+
+def _decode_guac_payload(ciphertext, key_hex):
+    key = bytes.fromhex(key_hex)
+    decryptor = Cipher(algorithms.AES(key), modes.CBC(bytes(16))).decryptor()
+    padded = decryptor.update(base64.b64decode(ciphertext)) + decryptor.finalize()
+    unpadder = padding.PKCS7(algorithms.AES.block_size).unpadder()
+    signed = unpadder.update(padded) + unpadder.finalize()
+    signature, raw = signed[:32], signed[32:]
+    assert hmac.compare_digest(signature, hmac.new(key, raw, hashlib.sha256).digest())
+    return json.loads(raw)
+
+
+def _post_equipment_connect(client, device_id, item_id, csrf_token=None):
+    with client.session_transaction() as browser_session:
+        token = csrf_token if csrf_token is not None else browser_session.get('equipment_connect_csrf', '')
+    return client.post(f'/devices/{device_id}/equipment/{item_id}/connect', data={'csrf_token': token})
+
+
+def test_equipment_connect_issues_encrypted_single_connection(vault, monkeypatch):
+    app, client = vault
+    key_hex = '0123456789abcdef0123456789abcdef'
+    monkeypatch.setattr('templates.devices.devices.time.time', lambda: 1_800_000_000)
+    with app.app_context():
+        app.config.update(
+            GUACAMOLE_PUBLIC_URL='https://remote.example/guacamole/',
+            GUACAMOLE_JSON_SECRET_KEY=key_hex,
+        )
+        db.session.add(DeviceEquipment(device_id=1, kind='SSH', name='SSH host', address='server.example', entry_id=1))
+        db.session.commit()
+    client.get('/devices/1/equipment')
+    result = _post_equipment_connect(client, 1, 1)
+    assert result.status_code == 303
+    assert result.cache_control.no_store and result.headers['Referrer-Policy'] == 'no-referrer'
+    location = result.headers['Location']
+    assert 'vault-secret' not in location and 'tech' not in location
+    from urllib.parse import urlsplit, parse_qs
+    encrypted = parse_qs(urlsplit(location).query)['data'][0]
+    payload = _decode_guac_payload(encrypted, key_hex)
+    assert payload['expires'] == 1_800_000_060_000
+    assert len(payload['connections']) == 1
+    connection = next(iter(payload['connections'].values()))
+    assert connection['protocol'] == 'ssh'
+    assert connection['parameters'] == {
+        'hostname': 'server.example', 'port': '22', 'username': 'tech', 'password': 'vault-secret',
+    }
+    with app.app_context():
+        assert [(event.user_id, event.entry_id) for event in VaultReadEvent.query.all()] == [(1, 1)]
+
+
+def test_equipment_connect_rejects_other_org_and_unknown_protocol(vault):
+    app, client = vault
+    with app.app_context():
+        app.config.update(
+            GUACAMOLE_PUBLIC_URL='https://remote.example/guacamole/',
+            GUACAMOLE_JSON_SECRET_KEY='0123456789abcdef0123456789abcdef',
+        )
+        db.session.add(DeviceEquipment(device_id=1, kind='SSH', name='wrong org', address='host', entry_id=2))
+        db.session.add(DeviceEquipment(device_id=1, kind='MikroTik', name='unsupported', address='host', entry_id=1))
+        db.session.commit()
+    client.get('/devices/1/equipment')
+    assert _post_equipment_connect(client, 1, 1).status_code == 404
+    assert _post_equipment_connect(client, 1, 2).status_code == 400
+
+
+def test_equipment_connect_fails_closed_when_unconfigured(vault):
+    app, client = vault
+    with app.app_context():
+        db.session.add(DeviceEquipment(device_id=1, kind='SSH', name='SSH host', address='server.example', entry_id=1))
+        db.session.commit()
+    client.get('/devices/1/equipment')
+    assert _post_equipment_connect(client, 1, 1).status_code == 503
+
+
+def test_equipment_connect_requires_valid_csrf_token(vault):
+    app, client = vault
+    with app.app_context():
+        app.config.update(
+            GUACAMOLE_PUBLIC_URL='https://remote.example/guacamole/',
+            GUACAMOLE_JSON_SECRET_KEY='0123456789abcdef0123456789abcdef',
+        )
+        db.session.add(DeviceEquipment(device_id=1, kind='SSH', name='SSH host', address='server.example', entry_id=1))
+        db.session.commit()
+    client.get('/devices/1/equipment')
+    assert client.post('/devices/1/equipment/1/connect').status_code == 400
+    assert _post_equipment_connect(client, 1, 1, csrf_token='forged-token').status_code == 400
+    with app.app_context():
+        assert VaultReadEvent.query.count() == 0
 
 
 def test_vault_key_configuration(monkeypatch):
@@ -229,3 +415,76 @@ def test_vault_audit_and_diagram(vault):
     with app.app_context():
         assert [(e.user_id, e.entry_id) for e in VaultReadEvent.query.all()] == [(1, 1), (1, 1)]
         assert set(VaultReadEvent.__table__.columns.keys()) == {'id', 'user_id', 'entry_id', 'issued_at'}
+
+
+@pytest.mark.parametrize('protocol,port,host,login,identity', [
+    ('SSH', '2222', 'server.local', 'operator', 'server.local ssh-ed25519 AAAA'),
+    ('RDP', '3390', '192.0.2.1', r'OFFICE\operator', 'AB' * 32),
+    ('VNC', '5901', '2001:db8::1', 'operator', ''),
+])
+def test_browser_connect_from_card(vault, protocol, port, host, login, identity):
+    from urllib.parse import urlsplit, parse_qs
+    from templates.inventory.routes import inventory_bp
+
+    app, client = vault
+    app.register_blueprint(inventory_bp)
+    key = '0123456789abcdef0123456789abcdef'
+    app.config.update(GUACAMOLE_PUBLIC_URL='https://gateway.example/guacamole/', GUACAMOLE_JSON_SECRET_KEY=key)
+    with app.app_context():
+        device = db.session.get(Device, 1)
+        device.name = 'Кассовый сервер'
+        device.ip_address = host
+        db.session.get(PasswordEntry, 1).username = login
+        db.session.commit()
+    assert 'Добавить подключение' in client.get('/devices/1/equipment').text
+    with client.session_transaction() as state:
+        csrf = state['equipment_connect_csrf']
+    result = client.post('/devices/1/equipment', data={
+        'kind': protocol, 'name': 'Администрирование', 'port': port, 'entry_id': 1,
+        'server_identity': identity, 'csrf_token': csrf,
+    })
+    assert result.status_code == 302
+    for page in ('/devices/1/equipment', '/inventory/d/1'):
+        html = client.get(page).text
+        assert 'Подключиться · ' + protocol in html and 'target="_blank"' in html
+        assert 'vault-secret' not in html and 'Администрирование' in html
+    response = _post_equipment_connect(client, 1, 1)
+    assert response.status_code == 303
+    link = urlsplit(response.location)
+    assert link.netloc == 'gateway.example' and link.path == '/guacamole/'
+    payload = _decode_guac_payload(parse_qs(link.query)['data'][0], key)
+    (name, spec), = payload['connections'].items()
+    assert name.isascii() and 'IT-000001' in name and spec['protocol'] == protocol.lower()
+    params = spec['parameters']
+    assert params['hostname'] == host and params['port'] == port and params['username'] == 'operator'
+    assert params['password'] == 'vault-secret' and 'ignore-cert' not in params
+    if protocol == 'RDP':
+        assert params['domain'] == 'OFFICE'
+        assert params['cert-fingerprints'] == 'sha256:' + ':'.join(['ab'] * 32)
+    elif protocol == 'SSH':
+        assert params['host-key'] == identity
+
+
+def test_remote_validation_and_vault_module(vault):
+    from models import ModuleSettings
+
+    app, client = vault
+    path = '/devices/1/equipment'
+    client.get(path)
+    with client.session_transaction() as state:
+        csrf = state['equipment_connect_csrf']
+    data = dict(kind='RDP', name='Remote', address='server.example', entry_id=1, csrf_token=csrf)
+    for invalid in [dict(address='user:pass@host'), dict(address='https://host'),
+                    dict(port='65536'), dict(port='0'), dict(port='abc'), dict(server_identity='bad')]:
+        assert client.post(path, data={**data, **invalid}).status_code == 400
+    assert client.post(path, data={**data, 'address': '[2001:db8::2]:3388'}).status_code == 302
+    with app.app_context():
+        item = DeviceEquipment.query.one()
+        assert (item.address, item.port) == ('2001:db8::2', 3388)
+        db.session.add(ModuleSettings(module_key='password_manager', display_name='Vault', is_enabled=False))
+        db.session.commit()
+    assert 'Camera_1' not in client.get(path).text
+    assert client.post(path, data=data).status_code == 403
+    assert _post_equipment_connect(client, 1, 1).status_code == 403
+    with app.app_context():
+        assert VaultReadEvent.query.count() == 0

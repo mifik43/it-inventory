@@ -23,8 +23,8 @@
                 <td>{{ role.id }}</td>
                 <td><a href="{{ url_for('roles.edit_role', role_id=role.id) }}">{{ role.name }}</a></td>
                 <td>{{ role.description }}</td>
-                <td></td>
-                <td><a href="{{ url_for('roles.delete_role', role_id=role.id) }}" class="btn btn-sm btn-outline-danger" onclick="return confirm('Вы уверены, что хотите удалить роль {{ role.name }}?')">Удалить</a></td>
+                <td>{{ role.permissions|length }}</td>
+                <td><form method="post" action="{{ url_for('roles.delete_role', role_id=role.id) }}" onsubmit="return confirm('Удалить роль {{ role.name }}? Назначенную пользователям роль сначала нужно снять с пользователей.')"><button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button></form></td>
             </tr>
             {% else %}
             <tr>

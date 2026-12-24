@@ -397,6 +397,7 @@ def provider_search():
     providers_list = _visible_providers_query().filter(
         or_(
             Provider.name.ilike(search_value),
+            Provider.service_type.ilike(search_value),
             Provider.contract_number.ilike(search_value),
             Provider.object_location.ilike(search_value),
             Provider.city.ilike(search_value),

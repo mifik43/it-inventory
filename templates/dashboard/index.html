@@ -39,10 +39,13 @@
         </div>
     </nav>
 
+    {% include 'dashboard/favorites.html' %}
+    {% include 'dashboard/reminders.html' %}
+
     <!-- Основные метрики -->
     <div class="row mb-4">
         <!-- Устройства -->
-        <div class="col-xl-2 col-md-4 mb-4">
+        {% if dashboard_access.devices %}<div class="col-xl-2 col-md-4 mb-4">
             <div class="card border-left-primary shadow h-100 py-2">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
@@ -54,9 +57,9 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </div>{% endif %}
         <!-- ===== ККМ МЕТРИКИ (НОВЫЙ РЯД) ===== -->
-<div class="row mb-4">
+{% if dashboard_access.kkm %}<div class="row mb-4">
     <div class="col-12">
         <h6 class="text-muted mb-2">
             <i class="bi bi-hdd-network me-2"></i>ККМ-оборудование
@@ -66,9 +69,16 @@
         </h6>
     </div>
 
+    {% set missing = kkm_stats.total_objects - kkm_stats.online_objects - kkm_stats.offline_objects %}
+    {% if missing %}
+    <div class="col-12 mb-2 text-muted">Нет результатов за последние 10 минут для {{ missing }} из {{ kkm_stats.total_objects }} объектов. Запустите опрос в разделе ККМ.</div>
+    {% elif not kkm_stats.has_data %}
+    <div class="col-12 text-muted">Нет данных мониторинга ККМ.</div>
+    {% endif %}
+    {% if kkm_stats.has_data %}
     <!-- Кассы -->
     <div class="col-xl-3 col-md-6 mb-3">
-        <div class="card shadow h-100 border-start border-4 {% if kkm_stats.kkt_error > 0 %}border-danger{% else %}border-success{% endif %}">
+        <div class="card shadow h-100 border-start border-4 {% if kkm_stats.kkt_error > 0 %}border-danger{% elif not kkm_stats.kkt_total %}border-secondary{% else %}border-success{% endif %}">
             <div class="card-body">
                 <div class="d-flex justify-content-between align-items-center">
                     <div>
@@ -83,8 +93,10 @@
                             <i class="bi bi-exclamation-triangle"></i>
                             {{ kkm_stats.kkt_error }} с ошибкой
                         </small>
+                        {% elif kkm_stats.kkt_total %}
+                        <small class="text-success"><i class="bi bi-check-circle"></i> Нет ошибок по данным опроса</small>
                         {% else %}
-                        <small class="text-success"><i class="bi bi-check-circle"></i> Все в норме</small>
+                        <small class="text-muted">Нет данных</small>
                         {% endif %}
                     </div>
                     <i class="bi bi-receipt fs-1 text-muted"></i>
@@ -106,7 +118,7 @@
 
     <!-- Принтеры -->
     <div class="col-xl-3 col-md-6 mb-3">
-        <div class="card shadow h-100 border-start border-4 {% if kkm_stats.printer_error > 0 %}border-danger{% else %}border-success{% endif %}">
+        <div class="card shadow h-100 border-start border-4 {% if kkm_stats.printer_error > 0 %}border-danger{% elif not kkm_stats.printer_total %}border-secondary{% else %}border-success{% endif %}">
             <div class="card-body">
                 <div class="d-flex justify-content-between align-items-center">
                     <div>
@@ -118,8 +130,10 @@
                         </div>
                         {% if kkm_stats.printer_error > 0 %}
                         <small class="text-danger"><i class="bi bi-exclamation-triangle"></i> {{ kkm_stats.printer_error }} с ошибкой</small>
+                        {% elif kkm_stats.printer_total %}
+                        <small class="text-success"><i class="bi bi-check-circle"></i> Нет ошибок по данным опроса</small>
                         {% else %}
-                        <small class="text-success"><i class="bi bi-check-circle"></i> Все в норме</small>
+                        <small class="text-muted">Нет данных</small>
                         {% endif %}
                     </div>
                     <i class="bi bi-printer fs-1 text-muted"></i>
@@ -130,7 +144,7 @@
 
     <!-- Терминалы -->
     <div class="col-xl-3 col-md-6 mb-3">
-        <div class="card shadow h-100 border-start border-4 {% if kkm_stats.terminal_error > 0 %}border-danger{% else %}border-success{% endif %}">
+        <div class="card shadow h-100 border-start border-4 {% if kkm_stats.terminal_error > 0 %}border-danger{% elif not kkm_stats.terminal_total %}border-secondary{% else %}border-success{% endif %}">
             <div class="card-body">
                 <div class="d-flex justify-content-between align-items-center">
                     <div>
@@ -142,8 +156,10 @@
                         </div>
                         {% if kkm_stats.terminal_error > 0 %}
                         <small class="text-danger"><i class="bi bi-exclamation-triangle"></i> {{ kkm_stats.terminal_error }} с ошибкой</small>
+                        {% elif kkm_stats.terminal_total %}
+                        <small class="text-success"><i class="bi bi-check-circle"></i> Нет ошибок по данным опроса</small>
                         {% else %}
-                        <small class="text-success"><i class="bi bi-check-circle"></i> Все в норме</small>
+                        <small class="text-muted">Нет данных</small>
                         {% endif %}
                     </div>
                     <i class="bi bi-credit-card fs-1 text-muted"></i>
@@ -166,6 +182,8 @@
                                 </div>
                                 {% if kkm_stats.offline_objects > 0 %}
                                 <small class="text-danger"><i class="bi bi-wifi-off"></i> {{ kkm_stats.offline_objects }} офлайн</small>
+                                {% elif missing %}
+                                <small class="text-muted">Нет данных · {{ missing }}</small>
                                 {% else %}
                                 <small class="text-success"><i class="bi bi-check-circle"></i> Все онлайн</small>
                                 {% endif %}
@@ -175,9 +193,11 @@
                     </div>
                 </div>
             </div>
+            {% endif %}
         </div>
+        {% endif %}
         <!-- Провайдеры -->
-        <div class="col-xl-2 col-md-4 mb-4">
+        {% if dashboard_access.providers %}<div class="col-xl-2 col-md-4 mb-4">
             <div class="card border-left-success shadow h-100 py-2">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
@@ -189,10 +209,10 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </div>{% endif %}
 
         <!-- Гостевой WiFi -->
-        <div class="col-xl-2 col-md-4 mb-4">
+        {% if dashboard_access.guest_wifi %}<div class="col-xl-2 col-md-4 mb-4">
             <div class="card border-left-info shadow h-100 py-2">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
@@ -205,27 +225,27 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </div>{% endif %}
 
         <!-- Стоимость -->
-        <div class="col-xl-2 col-md-4 mb-4">
+        {% if dashboard_access.providers or dashboard_access.cubes %}<div class="col-xl-2 col-md-4 mb-4">
             <div class="card border-left-info shadow h-100 py-2">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
                         <div class="col mr-2">
                             <div class="text-xs font-weight-bold text-info text-uppercase mb-1">Стоимость услуг/мес</div>
                             <div class="h5 mb-0 font-weight-bold text-gray-800">
-                                {{ "₽{:,.0f}".format((total_monthly_cost|default(0)) + (total_cubes_price|default(0))) }}
+                {{ "₽{:,.0f}".format((total_monthly_cost|default(0)) + (total_cubes_price|default(0))) }}
                             </div>
                         </div>
                         <div class="col-auto"><i class="fas fa-ruble-sign fa-2x text-gray-300"></i></div>
                     </div>
                 </div>
             </div>
-        </div>
+        </div>{% endif %}
 
         <!-- Пользователи -->
-        <div class="col-xl-2 col-md-4 mb-4">
+        {% if dashboard_access.users %}<div class="col-xl-2 col-md-4 mb-4">
             <div class="card border-left-warning shadow h-100 py-2">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
@@ -237,10 +257,10 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </div>{% endif %}
 
         <!-- Статьи -->
-        <div class="col-xl-2 col-md-4 mb-4">
+        {% if dashboard_access.articles %}<div class="col-xl-2 col-md-4 mb-4">
             <div class="card border-left-danger shadow h-100 py-2">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
@@ -252,10 +272,10 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </div>{% endif %}
 
         <!-- Заметки -->
-        <div class="col-xl-2 col-md-4 mb-4">
+        {% if dashboard_access.notes %}<div class="col-xl-2 col-md-4 mb-4">
             <div class="card border-left-secondary shadow h-100 py-2">
                 <div class="card-body">
                     <div class="row no-gutters align-items-center">
@@ -267,11 +287,11 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </div>{% endif %}
     </div>
 
     <!-- Ближайшие смены -->
-<div class="row mb-4">
+{% if dashboard_access.shifts %}<div class="row mb-4">
     <div class="col-12">
         <div class="card shadow">
             <div class="card-header py-3 d-flex justify-content-between align-items-center">
@@ -365,10 +385,10 @@
             </div>
         </div>
     </div>
-</div>
+</div>{% endif %}
 <!-- ===== ПРОБЛЕМЫ ККМ ===== -->
-{% if kkm_stats.has_data and kkm_stats.problems|length > 0 %}
-<div class="row mb-4">
+{% if dashboard_access.kkm and kkm_stats.has_data and kkm_stats.problems|length > 0 %}
+<div class="row mb-4" id="kkm-problems">
     <div class="col-12">
         <div class="card shadow border-start border-4 border-danger">
             <div class="card-header bg-danger bg-opacity-10 d-flex justify-content-between align-items-center">
@@ -423,7 +443,7 @@
     <div class="row">
         <div class="col-lg-8">
             <!-- Последние устройства -->
-            <div class="card shadow mb-4">
+            {% if dashboard_access.devices %}<div class="card shadow mb-4">
                 <div class="card-header py-3 d-flex justify-content-between align-items-center">
                     <h6 class="m-0 font-weight-bold text-primary">Последние добавленные устройства</h6>
                     <a href="{{ url_for('devices.devices') }}" class="btn btn-sm btn-primary">Все устройства</a>
@@ -448,10 +468,10 @@
                         </table>
                     </div>
                 </div>
-            </div>
+            </div>{% endif %}
 
             <!-- Распределение по типам и статусам -->
-            <div class="row">
+            {% if dashboard_access.devices %}<div class="row">
                 <div class="col-md-6">
                     <div class="card shadow mb-4">
                         <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-primary">Устройства по типам</h6></div>
@@ -478,12 +498,12 @@
                         </div>
                     </div>
                 </div>
-            </div>
+            </div>{% endif %}
         </div>
 
         <div class="col-lg-4">
             <!-- Активные провайдеры -->
-            <div class="card shadow mb-4">
+            {% if dashboard_access.providers %}<div class="card shadow mb-4">
                 <div class="card-header py-3 d-flex justify-content-between align-items-center">
                     <h6 class="m-0 font-weight-bold text-success">Активные провайдеры</h6>
                     <a href="{{ url_for('providers.providers') }}" class="btn btn-sm btn-success">Все провайдеры</a>
@@ -501,10 +521,10 @@
                     <p class="text-center text-muted">Активные провайдеры не найдены</p>
                     {% endfor %}
                 </div>
-            </div>
+            </div>{% endif %}
 
             <!-- Последние точки WiFi -->
-            <div class="card shadow mb-4">
+            {% if dashboard_access.guest_wifi %}<div class="card shadow mb-4">
                 <div class="card-header py-3 d-flex justify-content-between align-items-center">
                     <h6 class="m-0 font-weight-bold text-info">Последние точки WiFi</h6>
                     <a href="{{ url_for('guest_wifi.guest_wifi') }}" class="btn btn-sm btn-info">Все точки</a>
@@ -522,10 +542,10 @@
                     <p class="text-center text-muted">Точки WiFi не найдены</p>
                     {% endfor %}
                 </div>
-            </div>
+            </div>{% endif %}
 
             <!-- Провайдеры по городам -->
-            <div class="card shadow mb-4">
+            {% if dashboard_access.providers %}<div class="card shadow mb-4">
                 <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-info">Провайдеры по городам</h6></div>
                 <div class="card-body">
                     {% for item in providers_by_city %}
@@ -535,10 +555,10 @@
                     </div>
                     {% endfor %}
                 </div>
-            </div>
+            </div>{% endif %}
 
             <!-- WiFi по городам -->
-            <div class="card shadow mb-4">
+            {% if dashboard_access.guest_wifi %}<div class="card shadow mb-4">
                 <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-info">WiFi по городам</h6></div>
                 <div class="card-body">
                     {% for item in wifi_by_city %}
@@ -550,10 +570,10 @@
                     <p class="text-center text-muted">Нет данных по городам</p>
                     {% endfor %}
                 </div>
-            </div>
+            </div>{% endif %}
 
             <!-- Стоимость по интернету -->
-            <div class="card shadow mb-4">
+            {% if dashboard_access.providers %}<div class="card shadow mb-4">
                 <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-warning">Стоимость по интернету {{"₽{:,.0f}".format(total_monthly_cost|default(0))}}</h6></div>
                 <div class="card-body">
                     {% for item in cost_by_service %}
@@ -563,20 +583,20 @@
                     </div>
                     {% endfor %}
                 </div>
-            </div>
+            </div>{% endif %}
 
             <!-- Стоимость по кубику -->
-            <div class="card shadow">
+            {% if dashboard_access.cubes %}<div class="card shadow">
                 <div class="card-header py-3"><h6 class="m-0 font-weight-bold text-warning">Стоимость по кубику {{"₽{:,.0f}".format(total_cubes_price|default(0))}}</h6></div>
                 <div class="card-body">
                     {% for item in cubes_list %}
                     <div class="mb-3">
                         <div class="d-flex justify-content-between mb-1"><span>{{ item.name }}</span><strong class="text-warning">{{ "₽{:,.0f}".format(item.price or 0) }}</strong></div>
-                        <div class="progress" data-ui="height-10px"><div class="progress-bar bg-warning" data-percent="{{ ((item.price / total_cubes_price * 100) if total_cubes_price > 0 else 0)|round|int }}"></div></div>
+                        <div class="progress" data-ui="height-10px"><div class="progress-bar bg-warning" data-percent="{{ (((item.price or 0) / total_cubes_price * 100) if total_cubes_price > 0 else 0)|round|int }}"></div></div>
                     </div>
                     {% endfor %}
                 </div>
-            </div>
+            </div>{% endif %}
         </div>
     </div>
 

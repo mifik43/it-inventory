@@ -1,0 +1,35 @@
+<div class="card">
+    {% for event in page.items %}
+    <article class="stock-event p-3">
+        {% if request.endpoint == 'warehouse.history' %}
+        <div class="mb-2">
+            {% if event.device_id %}
+            <a href="{{ url_for('warehouse.device', device_id=event.device_id) }}">{{ event.device.name }} · {{ event.device.serial_number or ('№' ~ event.device.id) }}</a>
+            {% else %}
+            <a href="{{ url_for('warehouse.item', item_id=event.item_id) }}">{{ event.item.name }}</a>
+            {% endif %}
+            <span class="text-muted small"> · {{ event.organization.name }}</span>
+        </div>
+        {% endif %}
+        <div class="stock-line">
+            <strong>{{ actions[event.action] }}</strong>
+            <span class="small text-muted">{{ moscow(event.created_at) }} МСК · {{ event.actor_name }}</span>
+        </div>
+        <div class="mt-1">
+            {% if event.before and event.before != event.after %}<span class="text-muted">{{ event.before }} → </span>{% endif %}{{ event.after }}
+        </div>
+        {% if show_devices and event.item_id and event.printer_event %}
+        <a href="{{ url_for('warehouse.printer', device_id=event.printer_event.device_id) }}">{{ printer_actions[event.printer_event.action] }} · принтер №{{ event.printer_event.device_id }}</a>
+        {% endif %}
+        {% if event.employee_name and event.action == 'issue' %}
+        <div class="small">Получатель · {{ event.employee_name }}{% if event.employee_id %} · №{{ event.employee_id }}{% endif %}</div>
+        {% endif %}
+        {% if show_sites and event.new_site %}
+        <div>Объект · {% if event.old_site and event.old_site != event.new_site %}{{ event.old_site }} → {% endif %}{{ event.new_site }}</div>
+        {% endif %}
+        {% if event.note %}<p class="stock-note mt-2 mb-0">{{ event.note }}</p>{% endif %}
+    </article>
+    {% else %}
+    <p class="text-muted p-3 mb-0">Записей в журнале пока нет.</p>
+    {% endfor %}
+</div>

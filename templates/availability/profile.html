@@ -1,0 +1,51 @@
+{% if profile %}
+<section class="card p-3 mb-3 text-break" id="agent-profile">
+    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start mb-3">
+        <h2 class="h5 mb-0"><i class="bi bi-pc-display me-1"></i>Характеристики компьютера</h2>
+        {% if stale %}<span class="badge bg-warning text-dark">Отчёт старше 48 часов</span>{% endif %}
+    </div>
+    <p class="small text-muted">Отчёт агента · {{ moscow(profile.received_at) }} МСК</p>
+    {% set data = profile.data %}
+    <dl class="row mb-0">
+        <dt class="col-sm-4">Имя компьютера</dt><dd class="col-sm-8">{{ data.hostname }}</dd>
+        <dt class="col-sm-4">Система</dt><dd class="col-sm-8">{{ data.os }} · {{ data.arch }}</dd>
+        <dt class="col-sm-4">Процессор</dt><dd class="col-sm-8">{{ data.cpu }}
+            <div class="small text-muted">Ядра · {{ data.cores or '—' }} &nbsp; Потоки · {{ data.threads or '—' }}</div>
+        </dd>
+        <dt class="col-sm-4">Память</dt><dd class="col-sm-8">{{ capacity(data.ram) }}</dd>
+    </dl>
+    <h3 class="h6 border-top pt-3 mt-2">Разделы дисков</h3>
+    {% for disk in data.disks %}
+    {% set low = disk.free * 10 < disk.total %}
+    <div class="mb-2">
+        <strong>{{ disk.name }}</strong> · {{ disk.fs }}
+        {% if low %}<span class="badge bg-danger">Свободно меньше 10%</span>{% endif %}
+        <div class="small">Свободно {{ capacity(disk.free) }} из {{ capacity(disk.total) }}</div>
+        <meter class="w-100" min="0" max="{{ disk.total }}" high="{{ disk.total * 0.9 }}" optimum="0"
+               value="{{ disk.total - disk.free }}" aria-label="Занято на разделе {{ disk.name }}"></meter>
+    </div>
+    {% else %}<div class="text-muted small">Нет данных о разделах</div>{% endfor %}
+    <h3 class="h6 border-top pt-3 mt-2">Сетевые адаптеры</h3>
+    {% for adapter in data.network %}
+    <div class="mb-2">
+        <strong>{{ adapter.name }}</strong>{% if adapter.mac %} · <span class="font-monospace">{{ adapter.mac }}</span>{% endif %}
+        <div class="small">
+            {% for ip in adapter.ips %}
+            {% if ipam_access %}<a href="{{ url_for('ipam.index', q=ip) }}">{{ ip }}</a>{% else %}{{ ip }}{% endif %}{{ ' · ' if not loop.last }}
+            {% else %}IP не указан{% endfor %}
+        </div>
+    </div>
+    {% else %}<div class="text-muted small">Нет данных об адаптерах</div>{% endfor %}
+    {% if changes %}
+    <details class="mt-2 border-top pt-3">
+        <summary>Изменения конфигурации · {{ changes|length }}</summary>
+        {% for when, fields in changes %}
+        <div class="mt-3 small">
+            <strong>{{ moscow(when) }} МСК</strong>
+            {% for label, old, new in fields %}<div>{{ label }} · {{ old or '—' }} → {{ new or '—' }}</div>{% endfor %}
+        </div>
+        {% endfor %}
+    </details>
+    {% endif %}
+</section>
+{% endif %}

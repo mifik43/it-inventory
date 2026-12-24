@@ -40,7 +40,9 @@
                     <tbody>
                         {% for e in employees %}
                         <tr>
-                            <td><strong>{{ e.full_name }}</strong></td>
+                            <td><strong>{{ e.full_name }}</strong>
+                                {% if can_view_absences %}<br><a href="{{ url_for('time_tracking.employee_absences', emp_id=e.id) }}">История отсутствий</a>{% endif %}
+                            </td>
                             <td>{{ e.position or '—' }}</td>
                             <td>
                                 {% if e.site_name %}

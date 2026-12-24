@@ -24,6 +24,56 @@ def test_browser_origin():
     assert client.post('/form', headers={'Referer': 'https://inventory.example/page'}).status_code == 200
 
 
+def test_browser_origin_accepts_equivalent_standard_port_and_trailing_slash():
+    app = Flask('origin-normalization-test')
+    app.config.update(SECRET_KEY='test', PUBLIC_ORIGIN='https://192.168.23.153:8000/')
+    bp = Blueprint('users', __name__)
+    bp.add_url_rule('/form', 'form', lambda: 'ok', methods=['POST'])
+    app.register_blueprint(bp)
+    app.before_request(enforce_browser_security)
+    client = app.test_client()
+
+    assert client.post('/form', base_url='https://192.168.23.153:8000',
+                       headers={'Origin': 'https://192.168.23.153:8000'}).status_code == 200
+    assert client.post('/form', headers={'Origin': 'https://192.168.23.153'}).status_code == 403
+    assert client.post('/form', headers={'Origin': 'http://192.168.23.153:8000'}).status_code == 403
+
+
+def test_browser_origin_null_uses_same_origin_referer():
+    app = Flask('origin-null-test')
+    app.config.update(SECRET_KEY='test', PUBLIC_ORIGIN='https://192.168.23.153:8000')
+    bp = Blueprint('users', __name__)
+    bp.add_url_rule('/form', 'form', lambda: 'ok', methods=['POST'])
+    app.register_blueprint(bp)
+    app.before_request(enforce_browser_security)
+    client = app.test_client()
+
+    assert client.post('/form', headers={
+        'Origin': 'null', 'Referer': 'https://192.168.23.153:8000/passwords/folders',
+    }).status_code == 200
+    assert client.post('/form', headers={
+        'Origin': 'null', 'Referer': 'https://attacker.example/passwords/folders',
+    }).status_code == 403
+    assert client.post('/form', headers={'Origin': 'null'}).status_code == 403
+
+
+def test_missing_origin_and_referer_requires_session_csrf_token():
+    app = Flask('origin-missing-csrf-test')
+    app.config.update(SECRET_KEY='test', PUBLIC_ORIGIN='https://inventory.example')
+    bp = Blueprint('users', __name__)
+    bp.add_url_rule('/form', 'form', lambda: 'ok', methods=['POST'])
+    app.register_blueprint(bp)
+    app.before_request(enforce_browser_security)
+    client = app.test_client()
+    with client.session_transaction() as browser_session:
+        browser_session['browser_csrf_token'] = 'test-csrf-token'
+
+    assert client.post('/form', data={'csrf_token': 'test-csrf-token'}).status_code == 200
+    assert client.post('/form', data={'csrf_token': 'wrong'}).status_code == 403
+    assert client.post('/form', data={'csrf_token': 'ошибка'}).status_code == 403
+    assert client.post('/form').status_code == 403
+
+
 def test_local_login_alias_before_password():
     app = Flask('login-origin')
     canonical = 'http://127.0.0.1:8000'

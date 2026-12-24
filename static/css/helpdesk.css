@@ -1,0 +1,13 @@
+.desk { max-width: 1360px; margin-inline: auto; overflow-wrap: anywhere; }
+.desk .card { border-radius: .75rem; overflow: hidden; }
+.desk-form { max-width: 52rem; margin-inline: auto; }
+.desk-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.desk-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr) minmax(0, 1fr); gap: .75rem; align-items: center; color: var(--text-primary); text-decoration: none; }
+.desk-row:hover, .desk-row:focus-visible { background: var(--bg-hover); }
+.desk-row + .desk-row, .desk-event + .desk-event { border-top: 1px solid var(--border-color); }
+.desk-text { white-space: pre-wrap; }
+.desk-answer { padding: .8rem 1rem; border-inline-start: .25rem solid var(--bs-success); background-color: var(--bg-hover); }
+.desk dl { display: grid; grid-template-columns: minmax(5rem, 1fr) minmax(0, 2fr); gap: .8rem; }
+.desk dt { font-weight: normal; color: var(--text-muted); }
+.desk dd { margin: 0; }
+@media (max-width: 960px) { .desk-row { grid-template-columns: 1fr; } }

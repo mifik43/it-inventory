@@ -1,6 +1,7 @@
 """Chat-only app: does not import app.py, open the inventory DB or start pollers."""
 
 import base64
+import json
 import os
 import subprocess
 import uuid
@@ -18,7 +19,7 @@ from nacl.utils import random
 
 from models import Organization, User
 from templates.base.database_helper import db
-from templates.chat.chat_models import ChatIdentity, ChatMessage, ChatRoomMember, ChatCommunity, ChatCommunityMember, PinnedMessage, ChatReaction
+from templates.chat.chat_models import ChatIdentity, ChatMessage, ChatRoom, ChatRoomMember, ChatCommunity, ChatCommunityMember, PinnedMessage, ChatReaction, ChatPollVote
 from templates.chat.chat_events import register_chat_handlers
 from templates.chat.chat_routes import bluprint_chat_routes
 
@@ -152,6 +153,7 @@ def test_encrypted_delivery(chat):
         message_type="text",
     )
     assert a.post(url, json=packet).status_code == 201
+    stored_message_id = a.get(url).json[0]["id"]
     notifications = [e for e in sub.get_received() if e["name"] == "chat_refresh"]
     assert notifications
     assert notifications[-1]["args"][0]["room_id"] == rid
@@ -163,7 +165,11 @@ def test_encrypted_delivery(chat):
         )
         assert SecretBox(unwrapped).decrypt(base64.b64decode(msg["ciphertext"])) == text
     with app.app_context():
-        assert text.decode() not in ChatMessage.query.one().ciphertext
+        db.session.remove()
+        stored_message = db.session.get(ChatMessage, stored_message_id)
+        assert stored_message is not None
+        assert text.decode() not in stored_message.ciphertext
+        assert a.get(url).json[0]["id"] == stored_message_id
     assert a.delete(f"/chat/api/rooms/{rid}/members/2").status_code == 200
     assert b.get(url).status_code == 403
     assert a.post(url, json=packet).status_code == 409
@@ -455,6 +461,24 @@ def test_chat_menu_without_role(chat, social_enabled):
     assert app.test_client().get('/chat/').status_code == 401
 
 
+def test_module_registry_covers_registered_application_blueprints():
+    from flask import Blueprint
+    from templates.base.module_registry import BLUEPRINT_MODULES, CORE_BLUEPRINTS
+
+    app = Flask('module-registry-test')
+    for blueprint_name in (
+        'users', 'roles', 'providers', 'devices', 'cubes', 'guest_wifi',
+        'organizations', 'notes', 'articles', 'todo', 'shifts', 'network_scan',
+        'wtware', 'script', 'social', 'checklist', 'password_manager',
+        'security_scan', 'help', 'admin_modules', 'monitoring', 'db_monitoring',
+        'admin_settings', 'time_tracking', 'documents', 'expenses', 'kkm',
+        'chat', 'global_search',
+    ):
+        app.register_blueprint(Blueprint(blueprint_name, __name__))
+
+    assert set(app.blueprints) - set(BLUEPRINT_MODULES) - CORE_BLUEPRINTS - {'users', 'roles'} == set()
+
+
 def grant_broadcast(app, uid=1):
     from templates.roles.database_roles import save_role, save_roles_to_user_by_id
     from templates.roles.permissions import Role, Permissions
@@ -501,7 +525,7 @@ def test_broadcast_privacy_and_scope(chat):
 
 def test_invite_across_sites_and_without_site(chat):
     app, _ = chat
-    grant_broadcast(app)
+    grant_cross_org_chat_members(app)
     with app.app_context():
         db.session.get(User, 2).organization_id = None
         db.session.commit()
@@ -617,6 +641,71 @@ def test_message_reactions_are_member_scoped_and_toggle_idempotently(chat):
     assert recipient.get(f'/chat/api/rooms/{room}/messages').json[0]['reactions'] == []
 
 
+def test_poll_votes_are_member_scoped_single_choice_and_opaque(chat):
+    app, _ = chat
+    owner, recipient, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
+    room = owner.post('/chat/api/rooms', json={
+        'name': 'Опрос', 'is_group': True, 'is_private': True, 'member_ids': [2],
+    }).json['id']
+    option_a, option_b = 'a' * 32, 'b' * 32
+    with app.app_context():
+        message = ChatMessage(room_id=room, sender_id=1, ciphertext=json.dumps({
+            'sender_key': 'x', 'ciphertext': 'opaque', 'envelopes': {},
+            'poll_option_ids': [option_a, option_b], 'poll_multiple_choice': False,
+        }), message_type='poll', key_version=-1, counter=0)
+        db.session.add(message)
+        db.session.commit()
+        message_id = message.id
+
+    endpoint = f'/chat/api/messages/{message_id}/poll-vote'
+    assert recipient.post(endpoint, json={'option_id': option_a}).status_code == 200
+    assert recipient.post(endpoint, json={'option_id': option_b}).status_code == 200
+    assert recipient.post(endpoint, json={'option_id': 'c' * 32}).status_code == 400
+    assert outsider.post(endpoint, json={'option_id': option_a}).status_code == 403
+    poll = recipient.get(f'/chat/api/rooms/{room}/messages').json[0]
+    assert poll['poll_votes'] == {'counts': {option_b: 1}, 'mine': [option_b]}
+    assert owner.get(f'/chat/api/rooms/{room}/messages').json[0]['poll_votes'] == {
+        'counts': {option_b: 1}, 'mine': [],
+    }
+    assert recipient.delete(endpoint, json={'option_id': option_b}).status_code == 200
+    assert recipient.get(f'/chat/api/rooms/{room}/messages').json[0]['poll_votes']['counts'] == {}
+    assert recipient.post(endpoint, json={'option_id': option_a}).status_code == 200
+    close_endpoint = f'/chat/api/messages/{message_id}/poll-close'
+    assert recipient.post(close_endpoint, json={}).status_code == 403
+    assert owner.post(close_endpoint, json={}).status_code == 200
+    assert recipient.post(endpoint, json={'option_id': option_b}).status_code == 409
+    assert recipient.get(f'/chat/api/rooms/{room}/messages').json[0]['poll_closed_at']
+    assert recipient.delete(endpoint, json={'option_id': option_a}).status_code == 409
+    assert owner.delete(close_endpoint, json={}).status_code == 200
+    assert recipient.post(endpoint, json={'option_id': option_b}).status_code == 200
+
+
+def test_multiple_choice_poll_keeps_multiple_votes_and_toggles_each(chat):
+    app, _ = chat
+    owner, recipient = signed_in(app, 1), signed_in(app, 2)
+    room = owner.post('/chat/api/rooms', json={
+        'name': 'Множественный опрос', 'is_group': True, 'is_private': True, 'member_ids': [2],
+    }).json['id']
+    option_a, option_b = 'd' * 32, 'e' * 32
+    with app.app_context():
+        message = ChatMessage(room_id=room, sender_id=1, ciphertext=json.dumps({
+            'sender_key': 'x', 'ciphertext': 'opaque', 'envelopes': {},
+            'poll_option_ids': [option_a, option_b], 'poll_multiple_choice': True,
+        }), message_type='poll', key_version=-1, counter=0)
+        db.session.add(message)
+        db.session.commit()
+        message_id = message.id
+
+    endpoint = f'/chat/api/messages/{message_id}/poll-vote'
+    assert recipient.post(endpoint, json={'option_id': option_a}).status_code == 200
+    assert recipient.post(endpoint, json={'option_id': option_b}).status_code == 200
+    poll = recipient.get(f'/chat/api/rooms/{room}/messages').json[0]
+    assert poll['poll_votes'] == {'counts': {option_a: 1, option_b: 1}, 'mine': [option_a, option_b]}
+    assert recipient.post(endpoint, json={'option_id': option_a}).status_code == 200
+    poll = recipient.get(f'/chat/api/rooms/{room}/messages').json[0]
+    assert poll['poll_votes'] == {'counts': {option_b: 1}, 'mine': [option_b]}
+
+
 def test_favorites_virtual_room_lists_only_accessible_saved_messages(chat):
     app, _ = chat
     owner, recipient = signed_in(app, 1), signed_in(app, 2)
@@ -714,11 +803,129 @@ def test_room_message_pinning_is_room_scoped_and_owner_managed(chat):
 def test_profile_full_name_update_does_not_deactivate_account(chat):
     app, _ = chat
     client = signed_in(app, 1)
-    response = client.post('/users/profile/full-name', json={'full_name':'  Петров   Пётр Петрович '})
+    assert client.post('/users/profile/full-name', json={'last_name':'Петров'}).status_code == 400
+    response = client.post('/users/profile/full-name', json={
+        'last_name':'  Петров ', 'first_name':' Пётр ', 'patronymic':'Петрович'
+    })
     assert response.status_code == 200
-    assert response.json == {'ok':True,'full_name':'Петров Пётр Петрович','is_active':True}
+    assert response.json == {'ok':True,'full_name':'Петров Пётр Петрович',
+                             'last_name':'Петров','first_name':'Пётр','is_active':True}
     with app.app_context():
         assert db.session.get(User, 1).is_active is True
+        assert db.session.get(User, 1).patronymic == 'Петрович'
+
+
+def test_contact_surname_search_is_organization_scoped(chat):
+    app, _ = chat
+    with app.app_context():
+        db.session.get(User, 2).organization_id = 2
+        db.session.get(User, 3).organization_id = 1
+        db.session.get(User, 1).organization_id = 1
+        db.session.get(User, 1).last_name = 'Иванов'
+        db.session.get(User, 1).first_name = 'Иван'
+        db.session.get(User, 2).last_name = 'Петров'
+        db.session.get(User, 2).first_name = 'Борис'
+        db.session.get(User, 3).last_name = 'Петров'
+        db.session.get(User, 3).first_name = 'Виктор'
+        db.session.commit()
+    client = signed_in(app, 1)
+    matches = client.get('/chat/api/contacts?last_name=Петров')
+    assert matches.status_code == 200
+    assert matches.json == []
+    assert client.post('/chat/api/contacts', json={'user_id':2}).status_code == 403
+
+
+def test_contact_edit_block_delete_and_dm_block(chat):
+    app, _ = chat
+    owner, peer = signed_in(app, 1), signed_in(app, 2)
+    assert owner.post('/chat/api/contacts', json={'user_id': 2}).status_code == 200
+    room_id = owner.post('/chat/api/dm/2').json['id']
+    changed = owner.patch('/chat/api/contacts/2', json={'nickname': 'Коллега', 'is_blocked': True})
+    assert changed.status_code == 200 and changed.json['nickname'] == 'Коллега'
+    assert owner.post('/chat/api/dm/2').status_code == 403
+    assert owner.post(f'/chat/api/rooms/{room_id}/messages', json={}).status_code == 403
+    assert peer.post(f'/chat/api/rooms/{room_id}/messages', json={}).status_code == 403
+    assert owner.patch('/chat/api/contacts/2', json={'is_blocked': False}).json['is_blocked'] is False
+    assert owner.get('/chat/api/contacts').json[0]['nickname'] == 'Коллега'
+    assert owner.delete('/chat/api/contacts/2').status_code == 200
+    assert owner.patch('/chat/api/contacts/2', json={'nickname': 'x'}).status_code == 404
+
+
+def test_room_transfer_and_cover_are_owner_scoped(chat):
+    from PIL import Image
+
+    app, _ = chat
+    owner, member, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
+    room_id = owner.post('/chat/api/rooms', json={
+        'name': 'Права', 'is_group': True, 'is_private': True, 'member_ids': [2],
+    }).json['id']
+    image = BytesIO()
+    Image.new('RGB', (4, 3), 'red').save(image, format='PNG')
+    payload = {'data': 'data:image/png;base64,' + base64.b64encode(image.getvalue()).decode()}
+    assert member.put(f'/chat/api/rooms/{room_id}/cover', json=payload).status_code == 403
+    assert owner.put(f'/chat/api/rooms/{room_id}/cover', json=payload).status_code == 200
+    assert member.get(f'/chat/api/rooms/{room_id}/cover').data
+    assert outsider.get(f'/chat/api/rooms/{room_id}/cover').status_code == 404
+    assert outsider.post(f'/chat/api/rooms/{room_id}/transfer', json={'user_id': 2}).status_code == 403
+    assert owner.post(f'/chat/api/rooms/{room_id}/transfer', json={'user_id': 2}).json['creator_id'] == 2
+    assert member.delete(f'/chat/api/rooms/{room_id}').status_code == 200
+
+
+def test_contact_card_is_client_encrypted_and_rendered(chat):
+    app, _ = chat
+    owner, peer = signed_in(app, 1), signed_in(app, 2)
+    room_id = owner.post('/chat/api/dm/2').json['id']
+    # Contact payloads use the same opaque ciphertext format as text messages.
+    assert 'contact' not in owner.get(f'/chat/api/rooms/{room_id}/messages').get_data(as_text=True)
+
+
+def test_cross_org_chat_members_requires_dedicated_permission(chat):
+    from templates.roles.database_roles import save_role, save_roles_to_user_by_id
+    from templates.roles.permissions import Permissions, Role
+
+    app, _ = chat
+    with app.app_context():
+        role = Role(None, 'Cross-org chat invitations', permissions={Permissions.chat_cross_org_members})
+        save_role(role, db=db.session)
+        save_roles_to_user_by_id(1, [role.id], db=db.session)
+        room = ChatRoom(
+            name='Cross-org', organization_id=1, is_group=True, is_private=True, creator_id=1
+        )
+        db.session.add(room); db.session.flush()
+        db.session.add(ChatRoomMember(room_id=room.id, user_id=1, role='owner'))
+        db.session.commit(); room_id = room.id
+    admin = signed_in(app, 1)
+    assert [u['id'] for u in admin.get(f'/chat/api/users?room_id={room_id}').json] == [2, 3]
+    with app.app_context():
+        ChatRoomMember.query.filter_by(room_id=room_id, user_id=1).delete()
+        db.session.query(ChatRoom).filter_by(id=room_id).delete()
+        db.session.commit()
+        room = ChatRoom(name='Cross-org', organization_id=2, is_group=True, is_private=True, creator_id=1)
+        db.session.add(room); db.session.flush()
+        db.session.add(ChatRoomMember(room_id=room.id, user_id=1, role='owner'))
+        db.session.commit(); room_id = room.id
+    assert [u['id'] for u in admin.get(f'/chat/api/users?room_id={room_id}').json] == [2, 3]
+    assert admin.post(f'/chat/api/rooms/{room_id}/members', json={'user_id':3}).status_code == 200
+    with app.app_context():
+        regular_room = ChatRoom(name='Regular', organization_id=1, is_group=True, is_private=True, creator_id=2)
+        db.session.add(regular_room); db.session.flush()
+        db.session.add(ChatRoomMember(room_id=regular_room.id, user_id=2, role='owner'))
+        db.session.commit(); regular_room_id = regular_room.id
+    assert signed_in(app, 2).get(f'/chat/api/users?room_id={regular_room_id}').json == [
+        item for item in signed_in(app, 2).get('/chat/api/users').json if item['id'] == 1
+    ]
+    assert signed_in(app, 2).post(
+        f'/chat/api/rooms/{regular_room_id}/members', json={'user_id':3}
+    ).status_code == 403
+
+
+def grant_cross_org_chat_members(app, uid=1):
+    from templates.roles.database_roles import save_role, save_roles_to_user_by_id
+    from templates.roles.permissions import Permissions, Role
+    with app.app_context():
+        role = Role(None, 'Cross-org chat invitations', permissions={Permissions.chat_cross_org_members})
+        save_role(role, db=db.session)
+        save_roles_to_user_by_id(uid, [role.id], db=db.session)
 
 
 def test_profile_edit_button_opens_name_form(chat):
@@ -735,6 +942,7 @@ def test_profile_edit_button_opens_name_form(chat):
     assert b'id="edit-profile-button"' in response.data
     assert b'id="edit-profile-details"' in response.data
     assert b"document.getElementById('edit-profile-details').open = true" in response.data
+    assert b"document.getElementById('profile-last-name').focus()" in response.data
 
 
 def test_profile_full_name_update_requires_login(chat):

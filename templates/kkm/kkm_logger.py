@@ -13,7 +13,8 @@ MAX_BYTES = 50 * 1024 * 1024
 BACKUP_COUNT = 2
 
 LOG_LOCK = threading.Lock()
-MEMORY_LOGS = deque(maxlen=2500)
+MEMORY_LOGS_WINDOW = 20_000
+MEMORY_LOGS = deque(maxlen=MEMORY_LOGS_WINDOW)
 
 VIEWERS_LOCK = threading.Lock()
 ACTIVE_VIEWERS = {}
@@ -43,11 +44,17 @@ COLORS = {
 
 
 def load_logs_from_disk():
-    if not os.path.exists(SYSTEM_LOG_FILE):
-        return
     try:
-        with open(SYSTEM_LOG_FILE, "r", encoding="utf-8", errors="ignore") as f:
-            lines = f.readlines()[-2500:]
+        lines = []
+        for suffix in ('', *(f'.{n}' for n in range(1, BACKUP_COUNT + 1))):
+            remaining = MEMORY_LOGS_WINDOW - len(lines)
+            if not remaining:
+                break
+            try:
+                with open(SYSTEM_LOG_FILE + suffix, encoding="utf-8", errors="ignore") as stream:
+                    lines[:0] = deque(stream, maxlen=remaining)
+            except FileNotFoundError:
+                continue
         pattern = re.compile(r"^\[(.*?)\]\s+\[(.*?)\]\s+\[(.*?)\]\s+(.*)$")
         loaded_items = []
         for i, line in enumerate(lines):
@@ -127,7 +134,7 @@ def log_event(category: str, message: str, obj_title: str = "", level: str = "IN
 
     if has_active_viewers():
         log_item = {
-            "id": f"{int(time.time()*1000)}_{len(MEMORY_LOGS)}",
+            "id": str(time.time_ns()),
             "time": now, "datetime": full_date,
             "cat": category.upper(), "obj": obj_title,
             "msg": message, "level": level.upper()
@@ -143,9 +150,11 @@ def log_repair(msg: str, obj: str = ""): log_event("REPAIR", msg, obj, "INFO")
 def log_telemetry(msg: str, obj: str = ""): log_event("TELEMETRY", msg, obj, "DEBUG")
 
 
-def get_system_logs(viewer_id: str = "", categories=None, search=None, limit=500):
+def get_system_logs(viewer_id: str = "", categories=None, search=None, limit=100, offset=0):
     if viewer_id:
         register_viewer(viewer_id)
+    elif not has_active_viewers():
+        load_logs_from_disk()
     with LOG_LOCK:
         logs = list(MEMORY_LOGS)
     if categories:
@@ -154,16 +163,21 @@ def get_system_logs(viewer_id: str = "", categories=None, search=None, limit=500
     if search:
         s = search.lower()
         logs = [l for l in logs if s in l["msg"].lower() or s in l["obj"].lower()]
-    logs_slice = logs[-limit:]
-    logs_slice.reverse()
-    return logs_slice
+    logs.reverse()
+    return logs[offset:offset + limit], len(logs)
 
 
 def clear_system_logs():
     with LOG_LOCK:
         MEMORY_LOGS.clear()
+    file_handler.acquire()
     try:
-        with open(SYSTEM_LOG_FILE, "w", encoding="utf-8") as f:
-            f.truncate(0)
-    except Exception:
-        pass
+        with open(SYSTEM_LOG_FILE, "w", encoding="utf-8"):
+            pass
+        for n in range(1, BACKUP_COUNT + 1):
+            try:
+                os.remove(f"{SYSTEM_LOG_FILE}.{n}")
+            except FileNotFoundError:
+                pass
+    finally:
+        file_handler.release()

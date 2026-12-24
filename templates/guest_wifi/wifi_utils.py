@@ -6,10 +6,11 @@ from flask import send_file
 from models import GuestWifi
 from logger import logger
 
-def export_guest_wifi_to_excel():
+def export_guest_wifi_to_excel(query=None):
     """Экспорт данных гостевого WiFi в Excel"""
     logger.info('Экспорт гостевого WiFi в Excel')
-    wifi_data = GuestWifi.query.order_by(GuestWifi.city, GuestWifi.organization).all()
+    wifi_query = query if query is not None else GuestWifi.query
+    wifi_data = wifi_query.order_by(GuestWifi.city, GuestWifi.organization).all()
     
     rows = []
     for wifi in wifi_data:
@@ -127,7 +128,7 @@ def generate_wifi_stats(wifi_data):
     
     return stats
 
-def import_guest_wifi_from_excel(file):
+def import_guest_wifi_from_excel(file, organization_id=None):
     """Импорт данных гостевого WiFi из Excel файла"""
     try:
         logger.info('Импорт гостевого WiFi из Excel')
@@ -184,6 +185,7 @@ def import_guest_wifi_from_excel(file):
                     errors.append(f"Строка {index + 2}: Отсутствует город")
                     continue
                 
+                row_data['organization_id'] = organization_id
                 wifi_record = GuestWifi(**row_data)
                 db.session.add(wifi_record)
                 imported_count += 1

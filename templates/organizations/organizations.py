@@ -4,7 +4,7 @@ from logger import logger
 from templates.base.database_helper import db
 from templates.base.requirements import permissions_required, login_required, get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
-from models import Organization, User, Log, Todo
+from models import Organization, User, Log, Todo, Site
 from templates.base.organization_utils import get_user_visible_organizations, get_all_children, ALL_ORGANIZATIONS
 from templates.organizations.history_utils import (log_organization_create, log_organization_delete, log_organization_changes, get_organization_snapshot,)
 
@@ -190,6 +190,10 @@ def edit_organization(org_id):
 @permissions_required([Permissions.organizations_manage])
 def delete_organization(org_id):
     org = _visible_organization_query(manage=True).filter_by(id=org_id).first_or_404()
+
+    if Site.query.filter_by(organization_id=org_id).first():
+        flash('Организация используется в паспортах объектов, включая архив.', 'error')
+        return redirect(url_for('organizations.organizations'))
 
     # Проверяем, используется ли организация в задачах
     tasks_count = Todo.query.filter_by(organization_id=org_id).count()

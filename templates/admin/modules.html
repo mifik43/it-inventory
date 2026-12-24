@@ -28,13 +28,16 @@
                             {{ m.name }}
                         </h5>
                         <small class="text-muted">
-                            {% if m.enabled %}
+                            {% if m.key in core_modules %}
+                                <span class="badge bg-info">Системный модуль</span>
+                            {% elif m.enabled %}
                                 <span class="badge bg-success">Включён</span>
                             {% else %}
                                 <span class="badge bg-secondary">Отключён</span>
                             {% endif %}
                         </small>
                     </div>
+                    {% if m.key not in core_modules %}
                     <form method="POST" action="{{ url_for('admin_modules.toggle_module', module_key=m.key) }}">
                         <button type="submit"
                                 class="btn btn-sm {% if m.enabled %}btn-outline-danger{% else %}btn-outline-success{% endif %}">
@@ -45,7 +48,17 @@
                             {% endif %}
                         </button>
                     </form>
+                    {% endif %}
                 </div>
+                {% if m.blueprints %}
+                <div class="card-footer text-muted small">
+                    Маршруты: {{ m.blueprints|join(', ') }}
+                </div>
+                {% elif m.key in module_aliases %}
+                <div class="card-footer text-muted small">
+                    Отдельно не маршрутизируется; входит в модуль {{ module_aliases[m.key] }}.
+                </div>
+                {% endif %}
             </div>
         </div>
         {% endfor %}

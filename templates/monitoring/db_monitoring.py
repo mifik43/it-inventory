@@ -1,9 +1,11 @@
 # templates/monitoring/db_monitoring.py
 from datetime import datetime, timedelta
-from flask import Blueprint, render_template, jsonify
+from flask import Blueprint, render_template, jsonify, request
 from sqlalchemy import text
 from templates.base.database_helper import db
-from templates.base.requirements import permissions_required
+from templates.base.requirements import get_current_user_permissions, permissions_required
+from templates.base.module_registry import is_module_enabled
+from templates.monitoring.backups import backup_status
 from templates.roles.permissions import Permissions
 
 bluprint_db_monitoring = Blueprint('db_monitoring', __name__, url_prefix='/monitoring/db')
@@ -196,16 +198,25 @@ def get_indexes_info(limit=10):
 
 # ========== МАРШРУТЫ ==========
 
+@bluprint_db_monitoring.app_context_processor
+def dashboard_backup_status():
+    if (request.endpoint in ('index', 'notifications.index') and Permissions.roles_manage in get_current_user_permissions()
+            and is_module_enabled('monitoring')):
+        return {'backup': backup_status()}
+    return {}
+
+
 @bluprint_db_monitoring.route('/')
 @permissions_required([Permissions.roles_manage])
 def index():
-    return render_template('monitoring/db.html')
+    return render_template('monitoring/db.html', backup=backup_status())
 
 
 @bluprint_db_monitoring.route('/api/summary')
 @permissions_required([Permissions.roles_manage])
 def api_summary():
     return jsonify({
+        'backup': backup_status(),
         'size': get_db_size(),
         'connections': get_connections(),
         'cache': get_cache_hit_ratio(),

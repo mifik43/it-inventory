@@ -1,5 +1,5 @@
 <div x-show="modalManage.show" x-cloak class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[90vh] flex flex-col" @click.outside="modalManage.show = false">
+    <div class="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto flex flex-col" @click.outside="modalManage.show = false">
         <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-3">
             <h3 class="text-lg font-bold text-white flex items-center gap-2">
                 🏢 Управление списком объектов (objects.json)
@@ -8,10 +8,10 @@
         </div>
 
         <div class="flex justify-between items-center mb-4 bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs">
-            <span class="text-slate-300">Резервная копия конфигурации:</span>
+            <span class="text-slate-300">Конфигурация без паролей</span>
             <div class="flex gap-2">
                 <button @click="exportBackupJson()" class="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded transition flex items-center gap-1">
-                    📥 Скачать бэкап
+                    📥 Скачать JSON
                 </button>
                 <label class="bg-purple-600 hover:bg-purple-500 text-white px-3 py-1.5 rounded transition cursor-pointer flex items-center gap-1">
                     📤 Импорт из JSON
@@ -47,8 +47,15 @@
                 </div>
                 <div>
                     <label class="block text-slate-400 mb-1">Пароль</label>
-                    <input type="password" x-model="editForm.password" placeholder="Ваш пароль" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white">
+                    <input type="password" x-model="editForm.password" :placeholder="editForm.id ? 'При смене адреса введите заново' : 'Пароль'" autocomplete="new-password" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white">
                 </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+                {% for key, label in [('legal_entity', 'Юрлицо / ИП'), ('address', 'Адрес'), ('atol_subscription', 'Подписка АТОЛ'), ('kkt_sn_manual', 'Заводской номер ККТ')] %}
+                <label class="text-slate-400">{{ label }}
+                    <input type="text" x-model="editForm.{{ key }}" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white">
+                </label>
+                {% endfor %}
             </div>
             <div class="flex justify-end gap-2">
                 <button @click="resetForm()" class="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-1.5 rounded">Сброс</button>
@@ -58,7 +65,7 @@
             </div>
         </div>
 
-        <div class="overflow-y-auto border border-slate-700 rounded-lg flex-1">
+        <div class="overflow-y-auto border border-slate-700 rounded-lg min-h-32">
             <table class="w-full text-left text-xs text-slate-300">
                 <thead class="bg-slate-900 text-slate-400 uppercase font-mono border-b border-slate-700 sticky top-0">
                     <tr>

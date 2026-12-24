@@ -36,6 +36,8 @@ class ChatRoom(db.Model):
     is_group = db.Column(db.Boolean, default=False)
     is_private = db.Column(db.Boolean, default=False, nullable=False)
     is_broadcast = db.Column(db.Boolean, default=False, nullable=False)
+    cover_image = db.Column(db.LargeBinary, nullable=True)
+    cover_mime = db.Column(db.String(40), nullable=True)
     community_id = db.Column(db.Integer, db.ForeignKey('chat_community.id', ondelete='SET NULL'), nullable=True, index=True)
     creator_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -122,6 +124,7 @@ class ChatMessage(db.Model):
     counter = db.Column(db.Integer, nullable=False)
     key_version = db.Column(db.Integer, default=0)
     edited_at = db.Column(db.DateTime, nullable=True)
+    poll_closed_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
     sender = db.relationship('User')
@@ -176,6 +179,15 @@ class ChatReaction(db.Model):
     __table_args__ = (db.UniqueConstraint('message_id', 'user_id', 'emoji', name='uq_chat_reaction_user'),)
 
 
+class ChatPollVote(db.Model):
+    __tablename__ = 'chat_poll_vote'
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(db.Integer, db.ForeignKey('chat_message.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    option_id = db.Column(db.String(32), nullable=False)
+    __table_args__ = (db.UniqueConstraint('message_id', 'user_id', 'option_id', name='uq_chat_poll_user_option'),)
+
+
 class PinnedMessage(db.Model):
     __tablename__ = 'chat_pinned_message'
     id = db.Column(db.Integer, primary_key=True)
@@ -192,6 +204,8 @@ class Contact(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     contact_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    nickname = db.Column(db.String(120), nullable=True)
+    is_blocked = db.Column(db.Boolean, nullable=False, default=False)
 
     __table_args__ = (
         db.UniqueConstraint('user_id', 'contact_id', name='uq_contact_pair'),

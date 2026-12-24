@@ -5,6 +5,7 @@ import uuid
 
 from flask import (Blueprint, render_template, request, redirect,
                    url_for, flash, jsonify, session, send_file)
+from markupsafe import escape
 from werkzeug.utils import secure_filename
 
 from templates.base.database_helper import db
@@ -219,6 +220,15 @@ def articles_list():
 @bluprint_articles_routes.route('/add_article', methods=['GET', 'POST'])
 @permissions_required(Permissions.articles_manage)
 def add_article():
+    source = None
+    if 'ticket_id' in request.args:
+        from templates.helpdesk.scope import is_staff, visible_tickets
+        ticket_id = request.args.get('ticket_id', type=int)
+        if not is_staff() or not ticket_id:
+            abort(403)
+        source = visible_tickets().filter_by(id=ticket_id).first_or_404()
+        if not source.resolution:
+            abort(404)
     if request.method == 'POST':
         title = request.form.get('title', '').strip()
         content = request.form.get('content', '').strip()
@@ -228,11 +238,12 @@ def add_article():
 
         if not title or not content:
             flash('Заголовок и содержание обязательны для заполнения', 'error')
-            return render_template('knowledge/articles/add_article.html')
+            return render_template('knowledge/articles/add_article.html', source=source)
 
         article = Article(
             title=title,
-            content=content,
+            # Article bodies support HTML, while HelpDesk solutions are plain text.
+            content=str(escape(content)) if source else content,
             category=category,
             tags=tags,
             author_id=session['user_id'],
@@ -265,18 +276,22 @@ def add_article():
             if uploaded_count:
                 msg += f' Загружено {uploaded_count} скриншотов.'
             flash(msg, 'success')
+            if not article.is_published:
+                return redirect(url_for('articles.edit_article', article_id=article.id))
             return redirect(url_for('articles.view_article', article_id=article.id))
         except Exception as e:
             db.session.rollback()
             flash(f'Ошибка при создании статьи: {str(e)}', 'error')
 
-    return render_template('knowledge/articles/add_article.html')
+    return render_template('knowledge/articles/add_article.html', source=source)
 
 
 @bluprint_articles_routes.route('/articles/<int:article_id>')
 @permissions_required(Permissions.articles_read)
 def view_article(article_id):
     article = Article.query.get_or_404(article_id)
+    if not article.is_published and article.author_id != session.get('user_id'):
+        abort(404)
     article.views = (article.views or 0) + 1
     db.session.commit()
 

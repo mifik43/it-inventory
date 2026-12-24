@@ -10,19 +10,21 @@ import httpx
 from html.parser import HTMLParser
 
 from templates.kkm.kkm_config import (
-    load_objects, load_server_settings, save_server_settings,
-    atomic_save_json, LOG_DIR, DEVICES_CACHE_FILE
+    load_objects, load_server_settings,
+    atomic_save_json, LOG_DIR as KKM_LOG_DIR, DEVICES_CACHE_FILE, BASE_DIR
 )
 from templates.kkm.kkm_logger import (
     log_action, log_warn, log_repair, log_telemetry
 )
 
+from .uptime import record_snapshot
+
 STATUS_CACHE = {}
 AUTO_REPAIR_TRACKER = {}
 
-LOG_DIR = os.path.join("logs", "auto_repair")
-TRACKER_FILE = os.path.join("logs", "auto_repair_tracker.json")
-DEVICES_CACHE_FILE = "devices_cache.json"
+LOG_DIR = os.path.join(KKM_LOG_DIR, "auto_repair")
+TRACKER_FILE = os.path.join(KKM_LOG_DIR, "auto_repair_tracker.json")
+TOPOLOGY_LOCK = threading.Lock()
 MAX_LOGS_BYTES = 50 * 1024 * 1024
 
 SERVER_BUILD_ID = str(int(time.time()))
@@ -39,10 +41,11 @@ HTTP_CLIENT = httpx.Client(
 
 # --- РАБОТА С JSON-КЭШЕМ ТОПОЛОГИИ ОБОРУДОВАНИЯ ---
 def load_devices_cache():
-    if not os.path.exists(DEVICES_CACHE_FILE):
-        return {}
+    path = DEVICES_CACHE_FILE
+    if not os.path.exists(path):
+        path = os.path.join(BASE_DIR, 'devices_cache.json')
     try:
-        with open(DEVICES_CACHE_FILE, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
@@ -159,12 +162,12 @@ def delete_repair_logs(obj_host=None, timestamp=None):
             with open(f_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, list):
-                if obj_host:
-                    new_data = [item for item in data if item.get("host") != obj_host]
-                elif timestamp:
-                    new_data = [item for item in data if item.get("timestamp") != timestamp]
-                else:
-                    new_data = []
+                new_data = [item for item in data if not (
+                    (not obj_host or item.get("host") == obj_host) and
+                    (not timestamp or item.get("timestamp") == timestamp)
+                )]
+                if len(new_data) == len(data):
+                    continue
 
                 if not new_data:
                     os.remove(f_path)
@@ -483,12 +486,11 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
             
             if res_devices.status_code == 200:
                 raw_devices = res_devices.json().get("ListUnit", [])
-                DEVICES_TOPOLOGY_CACHE[obj_id] = {
-                    "version": server_version,
-                    "uptime": server_uptime,
-                    "devices": raw_devices
-                }
-                save_devices_cache(DEVICES_TOPOLOGY_CACHE)
+                with TOPOLOGY_LOCK:
+                    DEVICES_TOPOLOGY_CACHE[obj_id] = {
+                        "version": server_version, "uptime": server_uptime, "devices": raw_devices,
+                    }
+                    save_devices_cache(DEVICES_TOPOLOGY_CACHE)
         except Exception as e:
             errors.append(f"List: {str(e)}")
 
@@ -664,14 +666,12 @@ def get_cached_or_fetch_status(obj: dict, force: bool = False, is_background_pol
     obj_id = obj["id"]
     now = time.time()
 
-    if not force and obj_id in STATUS_CACHE:
-        cached = STATUS_CACHE[obj_id]
-        if (now - cached["timestamp"]) < GLOBAL_SETTINGS["poll_interval"]:
-            res = dict(cached["data"])
-            res["cached"] = True
-            return res
+    cached = STATUS_CACHE.get(obj_id)
+    if not force and cached and now - cached["timestamp"] < GLOBAL_SETTINGS["poll_interval"]:
+        return dict(cached["data"], cached=True)
 
     fresh_data = check_single_object_sync(obj, is_background_poll=is_background_poll, force=force)
+    record_snapshot(obj, fresh_data)
     fresh_data["cached"] = False
     STATUS_CACHE[obj_id] = {
         "timestamp": now,
@@ -700,7 +700,7 @@ POLLER_LOCK = threading.Lock()
 
 def start_background_poller():
     global POLLER_STARTED
-    if os.environ.get('KKM_POLLER_ENABLED', 'false').lower() == 'false':
+    if os.environ.get('KKM_POLLER_ENABLED', '').lower() not in ('1', 'true', 'yes'):
         return
 
     # Запускаем поток только если это основной рабочий процесс (защита от Werkzeug Reloader)
@@ -713,12 +713,15 @@ def start_background_poller():
         POLLER_STARTED = True
 
     def poll_loop():
-        run_bulk_initial_poll()
+        if GLOBAL_SETTINGS["poll_interval"] > 0:
+            run_bulk_initial_poll()
         
         while True:
             interval = GLOBAL_SETTINGS["poll_interval"]
             if interval > 0:
                 time.sleep(interval)
+                if not GLOBAL_SETTINGS["poll_interval"]:
+                    continue
                 try:
                     objects = load_objects()
                     log_action(f"Запущен плановый точечный опрос {len(objects)} объектов...")

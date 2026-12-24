@@ -1,0 +1,22 @@
+{% extends 'base/base.html' %}
+{% block title %}Инвентаризация{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/inventory.css') }}">
+{% endblock %}
+{% block content %}
+<div class="inventory">
+    <nav class="inv-line mb-4" aria-label="Инвентаризация">
+        {% if request.endpoint == 'inventory.index' %}
+        <h1 class="h3 mb-0">Инвентаризация</h1>
+        {% else %}
+        <a href="{{ url_for('inventory.index') }}">← Инвентаризация</a>
+        {% endif %}
+        {% if request.endpoint != 'inventory.labels' %}
+        <a class="btn btn-outline-primary" href="{{ url_for('inventory.labels', site_id=selected.id if selected else none) }}">
+            <i class="bi bi-qr-code"></i> Генератор QR и штрихкодов{% if selected %} объекта{% endif %}
+        </a>
+        {% endif %}
+    </nav>
+    {% block inventory_content %}{% endblock %}
+</div>
+{% endblock %}

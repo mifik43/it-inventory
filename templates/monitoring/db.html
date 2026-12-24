@@ -20,6 +20,11 @@
         </div>
     </div>
 
+    <section id="backup" class="alert alert-{{ backup.level }}" aria-live="polite">
+        <h2 class="h5">Резервная копия PostgreSQL · <span id="backupTitle">{{ backup.title }}</span></h2>
+        <div id="backupDetail">{{ backup.detail }}</div>
+        <div class="small mt-1">Данные из backup_postgres.sh. Для проверки восстановления разверните копию в отдельной тестовой базе.</div>
+    </section>
     <!-- Быстрые метрики -->
     <div class="row mb-4">
         <div class="col-md-3 mb-3">
@@ -231,6 +236,9 @@ function refreshSummary() {
         .then(r => r.json())
         .then(data => {
             document.getElementById('dbSize').textContent = data.size.size_pretty;
+            document.getElementById('backup').className = 'alert alert-' + data.backup.level;
+            document.getElementById('backupTitle').textContent = data.backup.title;
+            document.getElementById('backupDetail').textContent = data.backup.detail;
             document.getElementById('connTotal').textContent = data.connections.total;
             const pct = data.connections.percent;
             document.getElementById('connBar').style.width = pct + '%';

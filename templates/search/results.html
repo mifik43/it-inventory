@@ -1,0 +1,29 @@
+{% extends "base/base.html" %}
+{% block title %}Общий поиск{% endblock %}
+{% block content %}
+<section class="container-fluid">
+  <h1 class="h3 mb-3">Общий поиск</h1>
+  <form action="{{ url_for('global_search.index') }}" method="get" class="mb-4">
+    <label for="global-search-query" class="form-label">Поиск по доступным разделам</label>
+    <div class="input-group">
+      <input id="global-search-query" class="form-control" type="search" name="q" maxlength="100" value="{{ query }}" required autofocus>
+      <button class="btn btn-primary" type="submit">Найти</button>
+    </div>
+  </form>
+  {% if query %}
+    <p class="text-muted" role="status">Найдено: {{ results|length }}{% if truncated %} (показаны первые 30 результатов в соответствующем разделе){% endif %}</p>
+    {% if results %}
+      <div class="list-group">
+        {% for result in results %}
+          <a class="list-group-item list-group-item-action" href="{{ result.url }}">
+            <span class="badge bg-secondary me-2">{{ result.kind }}</span><strong>{{ result.title }}</strong>
+            {% if result.detail %}<div class="small text-muted mt-1">{{ result.detail }}</div>{% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p>Совпадений в доступных разделах не найдено.</p>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

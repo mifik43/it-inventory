@@ -1,0 +1,265 @@
+<div x-show="modalCorrection.show" x-cloak class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] flex flex-col" @click.outside="modalCorrection.show = false">
+        
+        <!-- Шапка -->
+        <div class="flex justify-between items-center mb-3 border-b border-slate-700 pb-3 flex-shrink-0">
+            <div>
+                <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                    📝 Регистрация / Коррекция чека: <span class="text-amber-400" x-text="modalCorrection.obj?.name"></span>
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">Полный интерфейс формирования чека и коррекции по 54-ФЗ (ФФД 1.2)</p>
+            </div>
+            <button @click="modalCorrection.show = false" class="text-slate-400 hover:text-white text-xl">&times;</button>
+        </div>
+
+        <!-- Предупреждение -->
+        <div class="mb-3 bg-amber-950/60 border border-amber-700/60 p-2.5 rounded-lg text-amber-200 text-xs flex items-center gap-2 flex-shrink-0">
+            <span class="text-lg">🛡️</span>
+            <div>
+                <strong>ТЕСТОВЫЙ РЕЖИМ (ОБKАТКА):</strong> Отправка на фискальный накопитель заблокирована. Вы можете сформировать и проверить полный JSON-пакет чека любой сложности.
+            </div>
+        </div>
+
+        <div class="overflow-y-auto pr-2 space-y-4 text-xs flex-1">
+            
+            <!-- Секция 1: Основные реквизиты чека -->
+            <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                <div class="font-bold text-amber-400 uppercase text-[11px]">1. Общие реквизиты чека</div>
+                
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-slate-400 mb-1">Тип чека (TypeCheck)</label>
+                        <select x-model="correctionForm.TypeCheck" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white font-medium">
+                            <optgroup label="Чеки продажи (прихода) :">
+                                <option value="0">Продажа: Чек прихода</option>
+                                <option value="1">Продажа: Чек возв. приход</option>
+                                <option value="2">Продажа: Чек кор. прихода</option>
+                                <option value="3">Продажа: Чек кор. возв.прихода</option>
+                            </optgroup>
+                            <optgroup label="Чеки покупки (расхода) :">
+                                <option value="10">Покупка: Чек расхода</option>
+                                <option value="11">Покупка: Чек возв. расхода</option>
+                                <option value="12">Покупка: Чек кор. расхода</option>
+                                <option value="13">Покупка: Чек кор. возв.расхода</option>
+                            </optgroup>
+                            <optgroup label="Инкассация ДС :">
+                                <option value="101">Внесение наличных</option>
+                                <option value="102">Изъятие наличных</option>
+                            </optgroup>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Система налогообложения (TaxVariant)</label>
+                        <select x-model="correctionForm.TaxVariant" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white">
+                            <option value="1">УСН (Доход)</option>
+                            <option value="0">ОСН (Общая)</option>
+                            <option value="2">УСН (Доход минус расход)</option>
+                            <option value="3">ЕНВД</option>
+                            <option value="4">ЕСХН</option>
+                            <option value="5">Патент</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-slate-400 mb-1">ФИО кассира</label>
+                        <input type="text" x-model="correctionForm.CashierName" placeholder="Администратор" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">ИНН кассира (12 цифр)</label>
+                        <input type="text" x-model="correctionForm.CashierVATIN" placeholder="770000000000" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Email или Тел. клиента</label>
+                        <input type="text" x-model="correctionForm.ClientAddress" placeholder="client@mail.ru / +79000000000" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white">
+                    </div>
+                </div>
+
+                <!-- Раскрывающиеся Доп.Реквизиты -->
+                <div class="space-y-2 pt-2 border-t border-slate-800">
+                    
+                    <!-- Доп. реквизиты продавца -->
+                    <details class="group bg-slate-800/60 rounded border border-slate-700 p-2">
+                        <summary class="cursor-pointer font-bold text-slate-300 flex justify-between items-center">
+                            <span>+ Доп.реквизиты продавца (Место и адрес расчетов)</span>
+                        </summary>
+                        <div class="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-slate-700">
+                            <input type="text" x-model="correctionForm.PlaceMarket" placeholder="Место расчетов (ТЦ / Выезд)" class="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white">
+                            <input type="text" x-model="correctionForm.AddressSettle" placeholder="Адрес расчетов" class="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white">
+                            <input type="text" x-model="correctionForm.SenderEmail" placeholder="Email/Тел продавца" class="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white">
+                        </div>
+                    </details>
+
+                    <!-- Доп. реквизиты клиента -->
+                    <details class="group bg-slate-800/60 rounded border border-slate-700 p-2">
+                        <summary class="cursor-pointer font-bold text-slate-300 flex justify-between items-center">
+                            <span>+ Доп.реквизиты клиента (Наименование и ИНН организации)</span>
+                        </summary>
+                        <div class="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-slate-700">
+                            <input type="text" x-model="correctionForm.ClientInfo" placeholder="Наименование организации клиента" class="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white">
+                            <input type="text" x-model="correctionForm.ClientINN" placeholder="ИНН клиента (10 или 12 цифр)" class="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white font-mono">
+                        </div>
+                    </details>
+
+                    <!-- Доп. реквизиты коррекции (Акт основания) -->
+                    <details class="group bg-slate-800/60 rounded border border-slate-700 p-2" :open="isCorrectionType()">
+                        <summary class="cursor-pointer font-bold text-amber-300 flex justify-between items-center">
+                            <span>+ Реквизиты документа-основания коррекции (Тег 1178/1179)</span>
+                        </summary>
+                        <div class="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-slate-700">
+                            <input type="text" x-model="correctionForm.CorrectionBaseName" placeholder="Наименование акта (Акт об излишках)" class="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white">
+                            <input type="text" x-model="correctionForm.CorrectionBaseNumber" placeholder="Номер документа (42)" class="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white font-mono">
+                            <input type="date" x-model="correctionForm.CorrectionBaseDate" class="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white">
+                        </div>
+                    </details>
+
+                </div>
+            </div>
+
+            <!-- Секция 2: Фискальная строка (Товарная позиция) -->
+            <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                <div class="font-bold text-amber-400 uppercase text-[11px] flex justify-between items-center">
+                    <span>2. Фискальная строка (Позиция чека №1)</span>
+                    <span class="text-slate-400 font-mono text-[10px]">Количество × Цена = <strong class="text-emerald-400" x-text="(correctionForm.ItemQuantity * correctionForm.ItemPrice).toFixed(2) + ' руб.'"></strong></span>
+                </div>
+                
+                <div>
+                    <label class="block text-slate-400 mb-1">Наименование товара / услуги</label>
+                    <input type="text" x-model="correctionForm.ItemName" placeholder="Услуга / Товар" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white font-medium">
+                </div>
+
+                <div class="grid grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-slate-400 mb-1">Количество</label>
+                        <input type="number" step="0.001" min="0" x-model="correctionForm.ItemQuantity" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Цена за ед. (руб.)</label>
+                        <input type="number" step="0.01" min="0" x-model="correctionForm.ItemPrice" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Ставка НДС (Tax)</label>
+                        <select x-model="correctionForm.ItemTax" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white font-mono">
+                            <option value="-1">Без НДС</option>
+                            <option value="22">НДС 22%</option>
+                            <option value="20">НДС 20%</option>
+                            <option value="10">НДС 10%</option>
+                            <option value="7">НДС 7%</option>
+                            <option value="5">НДС 5%</option>
+                            <option value="0">НДС 0%</option>
+                            <option value="122">НДС 122/22%</option>
+                            <option value="120">НДС 120/20%</option>
+                            <option value="110">НДС 110/10%</option>
+                            <option value="107">НДС 107/7%</option>
+                            <option value="105">НДС 105/5%</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-slate-400 mb-1">Признак способа расчета</label>
+                        <select x-model="correctionForm.SignMethodCalculation" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-white text-[11px]">
+                            <option value="4">ПОЛНЫЙ РАСЧЕТ</option>
+                            <option value="1">ПРЕДОПЛАТА 100%</option>
+                            <option value="2">ПРЕДОПЛАТА</option>
+                            <option value="3">АВАНС</option>
+                            <option value="5">ЧАСТИЧНЫЙ РАСЧЕТ И КРЕДИТ</option>
+                            <option value="6">ПЕРЕДАЧА В КРЕДИТ</option>
+                            <option value="7">ОПЛАТА КРЕДИТА</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Признак предмета расчета</label>
+                        <select x-model="correctionForm.SignCalculationObject" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-white text-[11px]">
+                            <option value="4">УСЛУГА</option>
+                            <option value="1">ТОВАР</option>
+                            <option value="2">ПОДАКЦИЗНЫЙ ТОВАР</option>
+                            <option value="3">РАБОТА</option>
+                            <option value="10">ПЛАТЕЖ</option>
+                            <option value="11">АГЕНТСКОЕ ВОЗНАГРАЖДЕНИЕ</option>
+                            <option value="13">ИНОЙ ПРЕДМЕТ РАСЧЕТА</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Мера количества</label>
+                        <select x-model="correctionForm.MeasureOfQuantity" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-white text-[11px]">
+                            <option value="0">шт. или ед</option>
+                            <option value="10">г</option>
+                            <option value="11">кг</option>
+                            <option value="12">т</option>
+                            <option value="70">сутки</option>
+                            <option value="71">час</option>
+                            <option value="72">мин</option>
+                            <option value="255">Прочее</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Маркировка КИЗ -->
+                <details class="group bg-slate-800/60 rounded border border-slate-700 p-2">
+                    <summary class="cursor-pointer font-bold text-slate-300 flex justify-between items-center">
+                        <span>+ Система маркировки КИЗ (Честный ЗНАК)</span>
+                    </summary>
+                    <div class="space-y-2 mt-2 pt-2 border-t border-slate-700">
+                        <input type="text" x-model="correctionForm.BarCode" placeholder="Код Маркировки DataMatrix со сканера" class="w-full bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white font-mono">
+                        <label class="flex items-center gap-2 text-slate-300">
+                            <input type="checkbox" x-model="correctionForm.AcceptOnBad" class="rounded border-slate-600 bg-slate-800 text-blue-500">
+                            Использовать плохой КМ (Регистрировать даже если КМ не прошел проверку)
+                        </label>
+                    </div>
+                </details>
+            </div>
+
+            <!-- Секция 3: Разделение по формам оплаты -->
+            <div class="bg-slate-900/80 p-3.5 rounded-lg border border-slate-700 space-y-3">
+                <div class="font-bold text-amber-400 uppercase text-[11px]">3. Принятая оплата по чеку (Распределение сумм)</div>
+                
+                <div class="grid grid-cols-2 md:grid-cols-5 gap-2">
+                    <div>
+                        <label class="block text-slate-400 mb-1">Наличными</label>
+                        <input type="number" step="0.01" min="0" x-model="correctionForm.Cash" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Безналичными</label>
+                        <input type="number" step="0.01" min="0" x-model="correctionForm.ElectronicPayment" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Зачет аванса</label>
+                        <input type="number" step="0.01" min="0" x-model="correctionForm.AdvancePayment" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">В кредит</label>
+                        <input type="number" step="0.01" min="0" x-model="correctionForm.Credit" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Встречное предст.</label>
+                        <input type="number" step="0.01" min="0" x-model="correctionForm.CashProvision" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-white font-mono">
+                    </div>
+                </div>
+            </div>
+
+            <!-- ИНСПЕКТОР СФОРМИРОВАННОГО JSON -->
+            <div x-show="modalCorrection.previewJson" class="bg-slate-950 border border-slate-700 p-3 rounded-lg space-y-2">
+                <div class="font-bold text-emerald-400 flex items-center justify-between">
+                    <span>✅ Валидный JSON-пакет KKM Server (готовый к отправке):</span>
+                    <button @click="copyJsonToClipboard()" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded">📋 Копировать JSON</button>
+                </div>
+                <pre class="text-[11px] text-slate-300 font-mono overflow-x-auto p-2 bg-slate-900 rounded max-h-56" x-text="modalCorrection.previewJson"></pre>
+            </div>
+
+        </div>
+
+        <!-- Кнопка генерации и Сервисные действия -->
+        <div class="mt-4 pt-3 border-t border-slate-700 flex flex-col md:flex-row justify-between items-center gap-3 flex-shrink-0">
+            
+            <button @click="generateCorrectionJson()" class="bg-rose-700 hover:bg-rose-600 text-white font-bold text-xs px-4 py-2.5 rounded transition shadow flex items-center gap-2">
+                🛑 Сформировать JSON (Отправка заблокирована)
+            </button>
+
+            <button @click="modalCorrection.show = false" class="bg-slate-700 hover:bg-slate-600 text-white text-xs px-4 py-2 rounded">Закрыть</button>
+        </div>
+
+    </div>
+</div>

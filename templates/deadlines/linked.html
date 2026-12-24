@@ -1,0 +1,17 @@
+{% if linked_deadlines is defined %}
+<section class="card p-3 my-3">
+    <div class="d-flex align-items-center gap-3 flex-wrap">
+        <h2 class="h5 mb-0">Сроки и ТО</h2>
+        <a href="{{ url_for('deadlines.index', **deadline_filter) }}">Все записи</a>
+        {% if deadline_manage %}
+        <a class="btn btn-sm btn-outline-primary ms-auto" href="{{ url_for('deadlines.create', organization_id=site.organization_id if site is defined else device.organization_id, **deadline_filter) }}">Добавить срок</a>
+        {% endif %}
+    </div>
+    {% for item in linked_deadlines %}
+    <div class="border-top mt-2 pt-2">
+        <span class="{{ 'text-danger' if item.due_on < deadline_today }}">{{ item.due_on.strftime('%d.%m.%Y') }}</span>
+        · {{ deadline_kinds[item.kind] }} · <a href="{{ url_for('deadlines.detail', record_id=item.id) }}">{{ item.title }}</a>
+    </div>
+    {% else %}<small class="text-muted mt-2">Активных сроков нет</small>{% endfor %}
+</section>
+{% endif %}

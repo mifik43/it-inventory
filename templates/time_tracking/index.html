@@ -38,9 +38,11 @@
             </a>
 
             <!-- Отсутствия -->
+            {% if can_view_absences %}
             <a href="{{ url_for('time_tracking.absences_list') }}" class="btn btn-outline-warning">
                 <i class="bi bi-calendar-x"></i> Отсутствия
             </a>
+            {% endif %}
 
             <!-- Экспорт табеля (Excel + PDF) -->
             <div class="dropdown">

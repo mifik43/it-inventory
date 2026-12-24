@@ -8,7 +8,7 @@ load_dotenv(Path.home() / '.config/it-inventory/local.env', override=False)
 
 def get_connection_string():
     # URL.create handles delimiters in generated passwords and Unix socket paths.
-    return URL.create('postgresql', username=os.getenv('POSTGRES_USER', 'postgres'),
+    return URL.create('postgresql+psycopg2', username=os.getenv('POSTGRES_USER', 'postgres'),
                       password=os.getenv('POSTGRES_PASSWORD'), host=os.getenv('POSTGRES_HOST', 'localhost'),
                       port=int(os.getenv('POSTGRES_PORT', '5432')), database=os.getenv('POSTGRES_DB', 'it_inventory'))
 
@@ -16,6 +16,11 @@ def get_connection_string():
 class Config:
     SECRET_KEY = os.environ.get('SECRET_KEY')
     PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN')
+    MONITOR_WATCHDOG = os.getenv('MONITOR_WATCHDOG', 'true').lower() in ('true', '1', 'yes')
+    BACKUP_STATUS_DIR = os.getenv('BACKUP_STATUS_DIR') or Path(__file__).resolve().parent / 'backup-status'
+    BACKUP_MAX_AGE_HOURS = os.getenv('BACKUP_MAX_AGE_HOURS', '36')
+    GUACAMOLE_PUBLIC_URL = os.environ.get('GUACAMOLE_PUBLIC_URL', '')
+    GUACAMOLE_JSON_SECRET_KEY = os.environ.get('GUACAMOLE_JSON_SECRET_KEY', '')
     
     SESSION_COOKIE_SAMESITE = 'Lax'
     SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'true').lower() != 'false'

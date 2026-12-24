@@ -1,0 +1,57 @@
+{% extends 'warehouse/base.html' %}
+{% from 'warehouse/fields.html' import amount, note, pagination, text_input %}
+{% block title %}{{ device.name }} · Обслуживание принтера{% endblock %}
+{% block warehouse_content %}
+<h2 class="h4">{{ device.name }} · {{ device.model or device.type }}</h2>
+<p>{{ device.organization.name }} · {{ device.location }} · {{ device.serial_number or ('№' ~ device.id) }} ·
+    <a href="{{ url_for('warehouse.device', device_id=device.id) }}">{{ device.status }}</a>
+    {% if last_meter is not none %} · Счётчик {{ last_meter }} стр.{% endif %}</p>
+<div class="row g-3">
+    {% if manage_devices and not retired %}
+    {% set action = request.form.get('action') or request.args.get('action', 'install') %}
+    {% if action not in printer_actions %}{% set action = 'install' %}{% endif %}
+    <div class="col-lg-5">
+        <form class="card p-3 gap-3" method="post">
+            <input type="hidden" name="version" value="{{ version }}">
+            <input type="hidden" name="action" value="{{ action }}">
+            <nav class="nav nav-pills">
+                {% for key, label in printer_actions.items() %}
+                <a class="nav-link {{ 'active' if action == key }}" href="{{ url_for('warehouse.printer', device_id=device.id, action=key) }}">{{ label }}</a>
+                {% endfor %}
+            </nav>
+            {% set install = action == 'install' %}
+            <label>{{ 'Картридж со склада · 1 шт.' if install else 'Материал со склада' }}
+                <select class="form-select" name="item_id" {{ 'required' if action != 'refill' }}>
+                    <option value="">{{ 'Без расхода со склада' if action == 'refill' else 'Выберите позицию' }}</option>
+                    {% for item in items if item.category == ('cartridge' if install else 'supply') %}
+                    <option value="{{ item.id }}" {{ 'disabled' if item.quantity == 0 }} {{ 'selected' if item.id == request.form.get('item_id')|int }}>{{ item.name }} · {{ item.quantity }} {{ item.unit }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            {% if not install %}<div>{{ amount('quantity', 'Количество при расходе со склада', 1, 1) }}</div>{% endif %}
+            {% if action != 'supply' %}<div>{{ text_input('cartridge', 'Номер или маркировка картриджа', required=action == 'refill') }}</div>{% endif %}
+            <label>Счётчик страниц
+                <input class="form-control" type="number" min="{{ last_meter or 0 }}" max="999999999" name="meter" value="{{ request.form.get('meter', '') }}">
+            </label>
+            <div>{{ note() }}</div>
+            <button class="btn btn-primary">Записать операцию</button>
+        </form>
+    </div>
+    {% endif %}
+    <section class="col">
+        <h3 class="h5">История обслуживания</h3>
+        {% for event in page.items %}
+        <article class="card p-3 mb-2">
+            <strong>{{ printer_actions[event.action] }}{% if event.cartridge %} · {{ event.cartridge }}{% endif %}</strong>
+            <small class="text-muted">{{ moscow(event.created_at) }} МСК · {{ event.actor_name }}</small>
+            {% if event.movement %}
+            <a href="{{ url_for('warehouse.item', item_id=event.movement.item_id) }}">{{ event.movement.item.name }} · {{ event.movement.before }} → {{ event.movement.after }}</a>
+            {% else %}Без расхода со склада{% endif %}
+            {% if event.meter is not none %}<div>Счётчик {{ event.meter }} стр.</div>{% endif %}
+            {% if event.note %}<div class="stock-note">{{ event.note }}</div>{% endif %}
+        </article>
+        {% else %}<p class="text-muted">Обслуживание ещё не отмечали.</p>{% endfor %}
+        {{ pagination(page, 'warehouse.printer', device_id=device.id) }}
+    </section>
+</div>
+{% endblock %}

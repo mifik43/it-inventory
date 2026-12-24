@@ -1,0 +1,63 @@
+{% extends 'inventory/base.html' %}
+{% from 'inventory/fields.html' import scanner, pagination %}
+{% block inventory_content %}
+<div class="inv-grid mb-4">
+    <section class="card p-3 p-md-4">
+        <h2 class="h5 mb-3">Найти устройство</h2>
+        <form class="d-grid gap-3" method="post" enctype="multipart/form-data" action="{{ url_for('inventory.lookup') }}">
+            {{ scanner() }}
+            <button type="submit" class="btn btn-outline-primary">Открыть карточку</button>
+        </form>
+    </section>
+    {% if check_access %}
+    <section class="card p-3 p-md-4">
+        <h2 class="h5 mb-3">Проверка по объекту</h2>
+        {% if sites %}
+        <form method="get" action="{{ url_for('inventory.index') }}" class="d-grid gap-3">
+            <div>
+                <label for="site_id" class="form-label">Объект и организация</label>
+                <select id="site_id" name="site_id" class="form-select" required>
+                    <option value="">Выберите объект</option>
+                    {% for site in sites %}
+                    <option value="{{ site.id }}" {% if selected and selected.id == site.id %}selected{% endif %}>{{ site.name }} · {{ site.organization.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% if manage %}
+            <p class="small text-muted mb-0">В план попадёт техника из паспорта объекта, кроме списанной. Если проверка уже идёт, она откроется с сохранёнными отметками.</p>
+            <button class="btn btn-primary" type="submit" formmethod="post" formaction="{{ url_for('inventory.start') }}">Начать или продолжить проверку</button>
+            {% endif %}
+            <button class="btn btn-outline-secondary" type="submit">Показать историю объекта</button>
+        </form>
+        {% else %}
+        <p>Нет доступных объектов. Для проверки нужен действующий паспорт объекта с привязанной техникой.</p>
+        <a href="{{ url_for('sites.index') }}">Открыть объекты →</a>
+        {% endif %}
+    </section>
+    {% endif %}
+</div>
+{% if check_access %}
+<div class="inv-line mb-3">
+    <h2 class="h5 mb-0">История проверок{% if selected %} · {{ selected.name }}{% endif %}</h2>
+    {% if selected %}<a href="{{ url_for('inventory.index') }}">Все объекты</a>{% endif %}
+</div>
+<div class="card">
+    {% for check in page.items %}
+    <div class="inv-line inv-row p-3">
+        <div>
+            <a class="fw-bold" href="{{ url_for('inventory.detail', check_id=check.id) }}">№{{ check.id }} · {{ check.site_name }}</a>
+            <div class="small text-muted">{{ check.organization.name }} · {{ moscow(check.started_at) }} МСК · {{ check.started_by }}</div>
+        </div>
+        <div class="d-flex flex-wrap gap-3 align-items-center">
+            {% if check.closed_at %}<span>Завершена {{ moscow(check.closed_at) }} МСК</span>
+            {% else %}<span class="badge bg-primary">В работе</span>{% endif %}
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('inventory.export', check_id=check.id) }}">Excel</a>
+        </div>
+    </div>
+    {% else %}
+    <p class="p-3 mb-0 text-muted">Проверок пока нет.</p>
+    {% endfor %}
+</div>
+{{ pagination(page, 'inventory.index', site_id=selected.id if selected else none) }}
+{% endif %}
+{% endblock %}

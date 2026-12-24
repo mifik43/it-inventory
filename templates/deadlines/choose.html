@@ -1,0 +1,10 @@
+{% extends 'base/base.html' %}
+{% block title %}Добавить срок{% endblock %}
+{% block content %}
+<h1 class="h3">Выберите организацию</h1>
+<div class="list-group">
+    {% for org in orgs %}
+    <a class="list-group-item list-group-item-action" href="{{ url_for('deadlines.create', organization_id=org.id, site_id=request.args.get('site_id'), device_id=request.args.get('device_id')) }}">{{ org.name }}</a>
+    {% else %}Нет доступных организаций{% endfor %}
+</div>
+{% endblock %}

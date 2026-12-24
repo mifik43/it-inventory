@@ -19,9 +19,14 @@
                             </div>
 
                             <div class="mb-3">
-                                <label for="full_name" class="form-label">Отображаемое имя (ФИО)</label>
-                                <input type="text" class="form-control" id="full_name" name="full_name"
-                                       autocomplete="name" maxlength="200" value="{{ user.full_name or '' }}">
+                                <label for="last_name" class="form-label">Фамилия *</label>
+                                <input type="text" class="form-control" id="last_name" name="last_name"
+                                       autocomplete="family-name" maxlength="100" value="{{ user.last_name or '' }}" required>
+                                <label for="first_name" class="form-label">Имя *</label>
+                                <input type="text" class="form-control" id="first_name" name="first_name"
+                                       autocomplete="given-name" maxlength="100" value="{{ user.first_name or '' }}" required>
+                                <label for="patronymic" class="form-label">Отчество</label>
+                                <input type="text" class="form-control" id="patronymic" name="patronymic" maxlength="100" value="{{ user.patronymic or '' }}">
                             </div>
                             
                            

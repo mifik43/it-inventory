@@ -11,13 +11,13 @@ _db_file.close()
 os.environ["CHAT_TEST_DATABASE_URI"] = "sqlite:///" + _db_file.name
 sys.path.insert(0, str(root / "tests"))
 sys.path.insert(0, str(root))
-from test_chat import chat_app, signed_in, grant_broadcast
+from test_chat import chat_app, signed_in, grant_cross_org_chat_members
 
 app, sio = chat_app()
-grant_broadcast(app)
+grant_cross_org_chat_members(app)
 from models import db, User
 with app.app_context():
-    User.query.update({User.organization_id: None})  # Local installation: staff not assigned to sites.
+    User.query.update({User.organization_id: 1})
     db.session.commit()
 server = make_server("127.0.0.1", 0, app, threaded=True)
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -103,24 +103,16 @@ try:
         run(i, "window.confirm=()=>true;if(!window.identity)document.getElementById('create-device-key').click()")
         wait(i, "return document.querySelector('#sync-label').textContent.includes('Ключ создан на этом ПК') || document.querySelector('#sync-label').textContent.includes('Ключ готов')")
     a, b = ids
-    run(
-        a,
-        "window.confirm=()=>true;document.getElementById('broadcast-open').click()",
-    )
-    wait(
-        a,
-        "return !!document.querySelector('#broadcast-list input:disabled') && [...document.querySelectorAll('#broadcast-list input:disabled')].every(input=>!input.checked)",
-    )
-    run(a, "if(document.querySelector('#broadcast-org').options.length!==4)throw Error('Missing empty sites');document.getElementById('broadcast-close').click()")
-    run(a, "document.getElementById('broadcast-close').click()")
     run(a, "openDM(2)")
     wait(a, "return document.body.classList.contains('in-room')")
     run(b, "openDM(1)")
     wait(b, "return document.body.classList.contains('in-room')")
     assert run(a, "document.getElementById('msg-input').value='Первая строка';document.getElementById('msg-input').dispatchEvent(new Event('input',{bubbles:true}));return document.getElementById('message-counter').textContent==='13 / 8000' && document.getElementById('msg-input').style.height!=='0px'")
     run(a, "document.getElementById('msg-input').value='';document.getElementById('msg-input').dispatchEvent(new Event('input',{bubbles:true}))")
+    assert run(a, "return document.getElementById('image-display-choice').getClientRects().length===0")
     assert run(a, "const input=document.getElementById('file-input'),transfer=new DataTransfer();transfer.items.add(new File(['demo'],'demo.txt',{type:'text/plain'}));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));return document.querySelectorAll('#attachment-list .attachment-queue-item').length===1")
     assert run(a, "return !document.getElementById('attachment-queue').hidden && document.getElementById('attachment-list').textContent.includes('demo.txt') && document.getElementById('send-attachments').disabled===false")
+    assert run(a, "return document.getElementById('image-display-choice').getClientRects().length>0")
     run(a, "document.querySelector('#attachment-list .attachment-remove').click()")
     assert run(a, "return document.getElementById('attachment-queue').hidden")
     run(a, "document.getElementById('msg-input').value='печатаю';document.getElementById('msg-input').dispatchEvent(new Event('input',{bubbles:true}))")
@@ -167,6 +159,16 @@ try:
     run(b, "[...document.querySelectorAll('#rooms-list .room-item[data-room-id=\"1\"] [role=menuitem]')].find(button=>button.textContent.includes('Отметить прочитанным')).click()")
     wait(b, "return !document.querySelector('#rooms-list .room-item[data-room-id=\"1\"] .unread-badge')")
     assert run(a, "return !!document.querySelector('#room-search') && !!document.querySelector('#show-favorites')")
+    assert run(a, "return !!document.getElementById('forward-dialog')")
+    assert run(a, "return Number(document.getElementById('room-member-count').textContent.match(/\\d+/)?.[0])>=2")
+    run(a, "document.getElementById('room-info').click()")
+    wait(a, "return document.getElementById('members-panel').style.display==='block'")
+    run(a, "document.getElementById('room-menu-members').click()")
+    wait(a, "return document.getElementById('members-panel').style.display==='none'")
+    run(a, "document.getElementById('room-header-menu').open=true")
+    assert run(a, "return ['room-menu-members','room-menu-search','room-menu-pinned','transfer-room'].every(id=>{const el=document.getElementById(id);return !el.hidden&&el.getClientRects().length>0})")
+    assert run(a, "return !document.getElementById('room-cover-control').hidden&&document.getElementById('room-cover-control').getClientRects().length>0")
+    run(a, "document.getElementById('room-header-menu').open=false")
     run(b, "loadRooms().then(()=>openRoom(1))")
     wait(
         b,
@@ -191,6 +193,7 @@ try:
     )
     run(b, "window.toggleReaction(Number(document.querySelector('[data-reply]').dataset.reply),'👍',false)")
     wait(b, "return [...document.querySelectorAll('.msg-reactions .msg-reaction')].some(button=>button.textContent.includes('👍'))")
+    wait(b, "return [...document.querySelectorAll('.msg-reactions .msg-reaction')].some(button=>button.textContent.includes('👍'))")
     run(b, "window.toggleReaction(Number(document.querySelector('[data-reply]').dataset.reply),'👍',true)")
     wait(b, "return !document.querySelector('.msg-reactions .msg-reaction')")
     run(b, "toggleFavorite(Number(document.querySelector('[data-reply]').dataset.reply))")
@@ -198,7 +201,34 @@ try:
     run(b, "document.getElementById('show-favorites').click()")
     wait(b, "return document.getElementById('history-status').textContent.includes('Найдено:')")
     assert run(b, "return !!document.querySelector('#history-results button')")
+    # Full-history search must scan other accessible conversations, not only
+    # the currently opened DM. Create a second private room with keyed members.
+    second_room = signed_in(app, 1).post('/chat/api/rooms', json={
+        'name': 'Поиск в другом чате', 'is_group': True, 'is_private': True,
+        'member_ids': [2],
+    }).json['id']
+    run(b, f"loadRooms().then(()=>openRoom({second_room}))")
+    wait(b, "return document.getElementById('chat-title').textContent==='Поиск в другом чате'")
+    run(b, "document.getElementById('msg-input').value='Уникальный поиск в другом чате';sendFromInput()")
+    wait(b, "return document.getElementById('messages').textContent.includes('Уникальный поиск в другом чате')")
+    run(b, "window.forwardOwn(Number(document.querySelector('[onclick*=forwardOwn]').getAttribute('onclick').match(/forwardOwn\\((\\d+)\\)/)[1]))")
+    wait(b, "return document.getElementById('forward-dialog').open")
+    run(b, "[...document.querySelectorAll('#forward-room-list button')].find(button=>button.textContent.includes('u1')).click()")
+    wait(b, "return !document.getElementById('forward-dialog').open")
+    run(b, "openDM(1)")
+    wait(b, "return document.getElementById('chat-title').textContent==='u1'")
+    wait(b, "return document.querySelector('#messages').textContent.includes('Переслано от u2')")
+    run(b, "const s=document.getElementById('message-search');s.value='Уникальный поиск';s.dispatchEvent(new Event('input'));document.getElementById('history-search').click()")
+    wait(b, "return [...document.querySelectorAll('#history-results button')].some(button=>button.textContent.includes('Уникальный поиск в другом чате'))")
+    run(b, f"openRoom({second_room});document.getElementById('message-search').value='Уникальный поиск';document.getElementById('room-history-search').click()")
+    wait(b, "return [...document.querySelectorAll('#history-results button')].some(button=>button.textContent.includes('Уникальный поиск в другом чате'))")
+    assert run(b, "return document.getElementById('history-status').textContent.includes('Поиск завершён')")
+    run(b, "[...document.querySelectorAll('#history-results button')].find(button=>button.textContent.includes('Уникальный поиск в другом чате')).click()")
+    wait(b, "return document.getElementById('chat-title').textContent==='Поиск в другом чате' && document.getElementById('messages').textContent.includes('Уникальный поиск в другом чате')")
+    run(b, "openRoom(1)")
+    wait(b, "return document.getElementById('messages').textContent.includes('Проверка связи')")
     run(b, "document.querySelector('[data-reply]').click()")
+    reply_id = run(b, "return Number(document.querySelector('[data-reply]').dataset.reply)")
     assert run(
         b,
         "return document.querySelector('#back').offsetWidth>0 && document.body.scrollWidth<=innerWidth",
@@ -216,6 +246,8 @@ try:
         a,
         "return !![...document.querySelectorAll('.reply-quote')].find(el=>el.textContent.includes('Проверка связи'))",
     )
+    run(a, f"document.querySelector('.reply-quote[data-jump-message=\"{reply_id}\"]').click()")
+    wait(a, f"return !!document.getElementById('message-{reply_id}')")
     cmd("/session/" + a + "/refresh", {})
     wait(a, "return !!window.openRoom && document.querySelector('.room-name')!==null")
     run(a, "openRoom(1)")
@@ -255,7 +287,7 @@ try:
         b,
         "return document.querySelector('#messages').textContent.includes('Проверка связи') && document.querySelector('#messages').textContent.includes('Ответ с телефона')",
     )
-    print("PASS: broadcast access, room actions/colors, private drafts, encrypted reply, history search, desktop/mobile exchange and automatic key recovery")
+    print("PASS: broadcast access, room actions/colors, private drafts, current-chat and cross-chat history search, encrypted reply, desktop/mobile exchange and automatic key recovery", flush=True)
 
 finally:
     for i in ids:

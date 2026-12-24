@@ -1,0 +1,28 @@
+{% extends 'base/base.html' %}
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse.css') }}">
+{% endblock %}
+{% block title %}Склад{% endblock %}
+{% block content %}
+<div class="warehouse">
+    <header class="stock-line mb-3">
+        <h1 class="h3 mb-0">Склад</h1>
+        {% if request.endpoint in ['warehouse.index', 'warehouse.history'] %}
+        <div class="d-flex flex-wrap gap-2">
+            {% if manage_devices %}<a class="btn btn-primary" href="{{ url_for('warehouse.receive') }}">Принять технику</a>{% endif %}
+            {% if manage %}<a class="btn btn-outline-primary" href="{{ url_for('warehouse.create_item') }}">Добавить расходник</a>{% endif %}
+        </div>
+        {% endif %}
+    </header>
+    <nav class="nav nav-pills mb-4" aria-label="Разделы склада">
+        {% if show_devices %}<a class="nav-link {{ 'active' if tab == 'devices' }}" href="{{ url_for('warehouse.index', tab='devices') }}">Техника</a>{% endif %}
+        {% if show_devices %}<a class="nav-link {{ 'active' if request.endpoint in ('warehouse.printers', 'warehouse.printer') }}" href="{{ url_for('warehouse.printers') }}">Принтеры и МФУ</a>{% endif %}
+        <a class="nav-link {{ 'active' if tab == 'items' }}" href="{{ url_for('warehouse.index', tab='items') }}">Расходники и картриджи</a>
+        <a class="nav-link {{ 'active' if tab == 'low' }}" href="{{ url_for('warehouse.index', tab='low') }}">Пополнить
+            {% if low_stock_count %}<span class="badge bg-warning text-dark">{{ low_stock_count }}</span>{% endif %}
+        </a>
+        <a class="nav-link {{ 'active' if request.endpoint == 'warehouse.history' }}" href="{{ url_for('warehouse.history') }}">Журнал движения</a>
+    </nav>
+    {% block warehouse_content %}{% endblock %}
+</div>
+{% endblock %}

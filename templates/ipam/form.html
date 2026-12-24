@@ -1,0 +1,27 @@
+{% macro settings(csrf, subnet=none, orgs=[]) %}
+<form class="row g-3 mt-1" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    {% if subnet %}
+    <input type="hidden" name="action" value="edit">
+    {% else %}
+    <label class="col-md-6">Организация
+        <select class="form-select" name="organization_id" required>
+            {% for org in orgs %}<option value="{{ org.id }}" {% if request.form.get('organization_id') == org.id|string %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
+        </select>
+    </label>
+    <label class="col-md-6">Подсеть IPv4 или IPv6
+        <input class="form-control" name="cidr" value="{{ request.form.get('cidr','') }}" placeholder="192.168.10.0/24" maxlength="50" required>
+    </label>
+    {% endif %}
+    <label class="col-md-5">Название
+        <input class="form-control" name="name" maxlength="120" required value="{{ subnet.name if subnet else request.form.get('name','') }}" placeholder="Офис · принтеры">
+    </label>
+    <label class="col-md-3">VLAN
+        <input class="form-control" type="number" min="1" max="4094" name="vlan" value="{{ (subnet.vlan or '') if subnet else request.form.get('vlan','') }}" placeholder="1–4094">
+    </label>
+    <label class="col-md-4">Шлюз
+        <input class="form-control" name="gateway" maxlength="45" value="{{ (subnet.gateway or '') if subnet else request.form.get('gateway','') }}">
+    </label>
+    <div><button class="btn btn-primary">{{ 'Сохранить' if subnet else 'Добавить подсеть' }}</button></div>
+</form>
+{% endmacro %}

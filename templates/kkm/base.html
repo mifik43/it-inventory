@@ -10,8 +10,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/kkm/base.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
 </head>
-<body class="bg-slate-900 text-slate-100 min-h-screen font-sans" x-data="dashboard()">
+<body class="bg-slate-900 text-slate-100 min-h-screen font-sans">
     {% block content %}{% endblock %}
-    <script src="/static/kkm/js/dashboard.js"></script>
+    {% if request.endpoint in ['kkm.index', 'kkm.cards'] %}
+    <script src="{{ url_for('static', filename='kkm/js/dashboard.js', v='20261223') }}"></script>
+    {% endif %}
 </body>
 </html>

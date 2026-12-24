@@ -1,0 +1,14 @@
+{% extends 'base/base.html' %}
+{% block title %}Подключение источника · {{ device.name }}{% endblock %}
+{% block content %}
+<section class="card p-4">
+    <h1 class="h4 text-break">{{ device.name }} · Подключение источника</h1>
+    <p>Сохраните токен в защищённом хранилище агента. Он показан один раз и действует только для этого устройства.</p>
+    <code class="p-3 border rounded text-break user-select-all" id="monitor-token">{{ secret }}</code>
+    {% include 'availability/agent.html' %}
+    <h2 class="h6 mt-4">Отправка сигналов по HTTPS</h2>
+    <p>Отправляйте POST на <code>{{ url_for('availability.signal') }}</code> этого сайта. Передайте заголовки <code>Authorization: Bearer &lt;токен&gt;</code> и <code>Content-Type: application/json</code>.</p>
+    <p>При нормальной работе отправляйте <code>{"state":"up"}</code> чаще заданного интервала. При аварии отправьте <code>{"state":"down"}</code>, после восстановления — <code>{"state":"up"}</code>.</p>
+    <div><a class="btn btn-primary" href="{{ url_for('availability.detail', device_id=device.id) }}">Вернуться к устройству</a></div>
+</section>
+{% endblock %}

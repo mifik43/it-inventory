@@ -221,3 +221,33 @@ def test_invalid_employee_edit_does_not_modify_existing_profile(hr_app):
         assert employee.full_name == 'Исходное ФИО'
         assert employee.position == 'Оператор'
         assert employee.phone == '123'
+
+def test_absence_history_and_month_are_scoped(hr_app):
+    from models import TimeAbsence
+
+    app, client, permissions = hr_app
+    history = '/time-tracking/employees/1/absences'
+    month = '/time-tracking/absences'
+    assert client.get(history).status_code == 403
+    permissions.append(P.roles_manage)
+    with app.app_context():
+        db.session.add_all([
+            TimeTrackingEmployee(id=1, full_name='Иван Иванов', organization_id=1),
+            TimeTrackingEmployee(id=2, full_name='Анна Смирнова', organization_id=2),
+            TimeAbsence(id=1, employee_id=2, date_from=date(2026, 9, 1), date_to=date(2026, 9, 2),
+                        absence_type='vacation', reason='Чужой отпуск'),
+        ])
+        db.session.commit()
+    data = dict(employee_id=1, absence_type='business_trip', date_from='2026-08-31',
+                date_to='2026-09-01', reason='Филиал')
+    assert client.post(month + '/add', data=data).status_code == 302
+    response = client.get(month + '?year=2026&month=9')
+    assert history in response.text and 'Филиал' in response.text
+    assert 'Анна Смирнова' not in response.text and 'Чужой отпуск' not in response.text
+    assert history in client.get('/time-tracking/employees').text
+    response = client.get(history)
+    assert response.status_code == 200 and 'Командировка' in response.text and '31.08.2026' in response.text
+    assert client.get('/time-tracking/employees/2/absences').status_code == 404
+    assert client.post(month + '/add', data={**data, 'employee_id': 2}).status_code == 404
+    assert client.post(month + '/1/delete').status_code == 404
+    assert client.get(month + '?month=13').status_code == 400

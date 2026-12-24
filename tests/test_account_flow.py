@@ -7,10 +7,12 @@ from werkzeug.security import check_password_hash
 
 from models import Role, User, UserRole
 from templates.auth.users import bluprint_user_routes
+from templates.help.help_routes import bluprint_help_routes
 from templates.base.database_helper import db, init_db
 from templates.base.navigation import create_main_menu
 from templates.base.settings_utils import set_setting
 from templates.password_manager.crypto import generate_password
+from templates.search.routes import search_bp
 
 
 @pytest.fixture()
@@ -19,9 +21,9 @@ def accounts():
     app.config.update(TESTING=True, SECRET_KEY='test', SQLALCHEMY_DATABASE_URI='sqlite://')
     db.init_app(app)
     app.register_blueprint(bluprint_user_routes)
+    app.register_blueprint(search_bp)
     app.add_url_rule('/', 'index', lambda: '')
-    for endpoint in ('help.api_for_endpoint', 'help.index'):
-        app.add_url_rule('/' + endpoint, endpoint, lambda: '')
+    app.register_blueprint(bluprint_help_routes)
     app.context_processor(lambda: {'menu': create_main_menu()})
     init_db(app)
     return app, app.test_client()
@@ -40,7 +42,7 @@ def test_registration(accounts):
         set_setting('registration_enabled', 'true')
         set_setting('default_role_on_register', 'admin')  # Ignore unsafe legacy configuration.
     assert 'Создание аккаунта' in client.get('/users/register').text
-    data = {'username': 'новый', 'full_name': '  Новый   Пользователь  ', 'password': 'short'}
+    data = {'username': 'новый', 'last_name': 'Новый', 'first_name': 'Пользователь', 'password': 'short'}
     assert '8 до 128' in client.post('/users/register', data=data).text
     data['password'] = '1234567'
     assert '8 до 128' in client.post('/users/register', data=data).text

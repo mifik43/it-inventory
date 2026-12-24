@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 
 # Все данные ККМ хранятся в отдельной папке
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -15,27 +16,23 @@ DEVICES_CACHE_FILE = os.path.join(DATA_DIR, "devices_cache.json")
 
 
 def atomic_save_json(filepath, data):
-    try:
-        os.makedirs(os.path.dirname(filepath), exist_ok=True)
-        temp_file = f"{filepath}.tmp"
-        with open(temp_file, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(temp_file, filepath)
-    except Exception as e:
+    directory = os.path.dirname(filepath)
+    os.makedirs(directory, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory, delete=False) as tmp:
         try:
-            with open(filepath, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-        except Exception as ex:
-            print(f"Ошибка сохранения {filepath}: {ex}")
+            json.dump(data, tmp, ensure_ascii=False, indent=2)
+            tmp.close()
+            os.replace(tmp.name, filepath)
+        finally:
+            if os.path.exists(tmp.name):
+                os.unlink(tmp.name)
 
 
 def load_objects():
-    if not os.path.exists(OBJECTS_FILE):
-        return []
     try:
-        with open(OBJECTS_FILE, "r", encoding="utf-8") as f:
+        with open(OBJECTS_FILE, encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except FileNotFoundError:
         return []
 
 

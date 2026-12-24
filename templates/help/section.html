@@ -10,7 +10,7 @@
             <p class="text-muted">{{ section.description or '' }}</p>
         </div>
         <div>
-            {% if current_user and current_user.role in ('admin', 'superadmin') %}
+            {% if is_admin %}
             <a href="{{ url_for('help.edit_section', key=section.key) }}" class="btn btn-warning">
                 <i class="bi bi-pencil"></i> Редактировать
             </a>

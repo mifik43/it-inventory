@@ -1,0 +1,25 @@
+@page { size: A4 portrait; margin: 10mm; }
+body { margin: 0; font: 10pt/1.2 sans-serif; color: black; background: white; }
+main { display: flex; flex-wrap: wrap; max-width: 190mm; margin: auto; }
+article {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    width: 63mm;
+    height: 34mm;
+    padding: 1mm;
+    border: 0.2mm dashed #aaa;
+    break-inside: avoid;
+}
+img { width: 28mm; height: 28mm; image-rendering: pixelated; }
+.code128 article { flex-direction: column; justify-content: center; text-align: center; }
+.code128 img { width: 58mm; height: 15mm; }
+.code128 article div { width: 100%; }
+.code128 article span, .code128 article small { -webkit-line-clamp: 1; }
+article div { min-width: 0; overflow-wrap: anywhere; }
+strong { font: bold 10pt monospace; }
+span, small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 1mm; }
+small { -webkit-line-clamp: 2; }
+header { max-width: 190mm; margin: 1rem auto; padding: 1rem; font-size: 1rem; }
+button { padding: .6rem 1rem; font-size: inherit; cursor: pointer; }
+@media print { header { display: none; } }

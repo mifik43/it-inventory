@@ -13,7 +13,7 @@
                     </h4>
                 </div>
                 <div class="card-body">
-                    <form method="POST" action="{{ url_for('checklist.edit_checklist_task', task_id=task.id) }}">
+                    <form method="POST" action="{{ url_for('checklist.edit_checklist_task', task_id=task.id, stage=request.args.get('stage')) }}">
                         <div class="row mb-3">
                             <div class="col-md-6">
                                 <label for="task_number" class="form-label">Номер задачи</label>
@@ -26,8 +26,8 @@
                                 <label for="stage" class="form-label">Этап</label>
                                 <select class="form-select" id="stage" name="stage" required>
                                     <option value="">Выберите этап</option>
-                                    {% for s in ['Договора/подрядчик/закупки', 'Сервисы', 'Честный знак', 'Карусель', 'Монтаж'] %}
-                                    <option value="{{ s }}" {% if task.stage == s %}selected{% endif %}>{{ s }}</option>
+                                    {% for stage in stages %}
+                                    <option value="{{ stage }}" {% if stage == task.stage %}selected{% endif %}>{{ stage }}</option>
                                     {% endfor %}
                                 </select>
                             </div>
@@ -113,7 +113,7 @@
                             <button type="submit" class="btn btn-primary">
                                 <i class="bi bi-check-circle me-2"></i>Сохранить изменения
                             </button>
-                            <a href="{{ url_for('checklist.checklist') }}" class="btn btn-secondary">
+                            <a href="{{ url_for('checklist.checklist', stage=request.args.get('stage')) }}" class="btn btn-secondary">
                                 <i class="bi bi-x-circle me-2"></i>Отмена
                             </a>
                         </div>

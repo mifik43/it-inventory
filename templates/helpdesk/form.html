@@ -1,0 +1,73 @@
+{% extends 'helpdesk/base.html' %}
+{% from 'helpdesk/fields.html' import files, priority_select with context %}
+{% block title %}Новая заявка{% endblock %}
+{% block desk_content %}
+<div class="desk-form">
+    <a href="{{ url_for('helpdesk.index') }}">← Заявки</a>
+    <h1 class="h3 my-3">Новая заявка</h1>
+    {% if not org %}
+    <form method="get" class="card p-4">
+        {% if organizations %}
+        <label for="organization_id" class="form-label">Выберите организацию</label>
+        <select name="organization_id" id="organization_id" class="form-select mb-3" required>
+            {% for item in organizations %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-primary align-self-start">Продолжить</button>
+        {% else %}
+        <p class="mb-0">Для создания заявки нужна доступная организация.</p>
+        {% endif %}
+    </form>
+    {% else %}
+    <form method="post" class="card p-3 p-md-4" enctype="multipart/form-data">
+        <input type="hidden" name="organization_id" value="{{ org.id }}">
+        <div class="mb-3 text-muted">{{ org.name }} · {{ actor.display_name }}</div>
+        <div class="row g-3">
+            <div class="col-12">
+                <label class="form-label" for="title">Тема</label>
+                <input class="form-control" id="title" name="title" required maxlength="200" value="{{ request.form.get('title', '') }}" placeholder="Например, принтер в бухгалтерии не печатает">
+            </div>
+            {% if show_sites %}
+            <div class="col-md-6">
+                <label class="form-label" for="site_id">Объект</label>
+                <select class="form-select" name="site_id" id="site_id">
+                    <option value="">Без привязки</option>
+                    {% for item in sites %}<option value="{{ item.id }}" {% if site == item %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+                </select>
+            </div>
+            {% endif %}
+            {% if show_devices %}
+            <div class="col-md-6">
+                <label class="form-label" for="device_id">Устройство</label>
+                <select class="form-select" name="device_id" id="device_id">
+                    <option value="">Без привязки</option>
+                    {% for device in devices %}
+                    <option data-sites="{{ linked.get(device.id, [])|join(',') }}" value="{{ device.id }}" {% if request.form.get('device_id') == device.id|string %}selected{% endif %}>
+                        {{ device.name }} · {{ device.serial_number or device.location }}
+                    </option>
+                    {% endfor %}
+                </select>
+                {% if show_sites %}<div class="form-text">При выборе объекта доступны устройства из его паспорта.</div>{% endif %}
+            </div>
+            {% endif %}
+            <div class="col-12">
+                <label class="form-label" for="description">Описание</label>
+                <textarea class="form-control" id="description" name="description" rows="5" maxlength="10000" required placeholder="Что произошло, когда и кому это мешает работать?">{{ request.form.get('description', '') }}</textarea>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="priority">Приоритет и срок первого ответа</label>
+                {{ priority_select(request.form.get('priority', 'normal')) }}
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="contact">Телефон или почта для связи</label>
+                <input class="form-control" id="contact" name="contact" maxlength="200" value="{{ request.form.get('contact', actor.phone or actor.email or '') }}">
+            </div>
+            <div class="col-12">{{ files() }}</div>
+            <div class="col-12"><button class="btn btn-primary">Создать заявку</button></div>
+        </div>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/helpdesk.js') }}"></script>
+{% endblock %}

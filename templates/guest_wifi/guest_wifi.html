@@ -80,7 +80,7 @@
                 <div class="d-flex align-items-center">
                     <i class="bi bi-currency-ruble fs-3 me-3"></i>
                     <div>
-                        <h4 class="mb-0">{{ "%.2f"|format(wifi_list|sum(attribute='price')|float) }}</h4>
+        <h4 class="mb-0">{{ "%.2f"|format(wifi_list|rejectattr('price', 'none')|sum(attribute='price')|float) }}</h4>
                         <small>Общая стоимость</small>
                     </div>
                 </div>

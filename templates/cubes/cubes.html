@@ -22,7 +22,9 @@
             <tr>
                 <th>Программа</th>
                 <th>Услуга</th>
+                    <th>Лицензия</th>
                 <th>Договор</th>
+                    <th>Пользователи</th>
                 <th>Стоимость</th>
                 <th>Объект</th>
                 <th>Город</th>
@@ -56,10 +58,12 @@
                     {% endif %}
                 </td>
                 <td>
-                    <span class="badge bg-info">{{ cube.users_count }} </span>
+                    <span class="badge bg-info">{{ cube.users_count if cube.users_count is not none else '—' }}</span>
                 </td>
                 <td>
-                    {% if cube.price and cube.price > 0 %}
+                    {% if cube.price is none %}
+                        Не указана
+                    {% elif cube.price != 0 %}
                         {{ "₽{:,.2f}".format(cube.price).replace(',', ' ') }}
                     {% else %}
                         Бесплатно
@@ -129,9 +133,8 @@
                     <li><strong>Всего программ:</strong> {{ cubes|length }}</li>
                     <li><strong>Активных:</strong> {{ cubes|selectattr('status', 'equalto', 'Активен')|list|length }}</li>
                     <li><strong>Общая стоимость:</strong> 
-                        {{ "₽{:,.2f}".format(cubes|sum(attribute='price')).replace(',', ' ') }}
+                        {{ "₽{:,.2f}".format(cubes|rejectattr('price', 'none')|sum(attribute='price')).replace(',', ' ') }}
                     </li>
-                    <!--<li><strong>Всего лицензий:</strong> {{ cubes|sum(attribute='users_count') }}</li>-->
                 </ul>
             </div>
         </div>

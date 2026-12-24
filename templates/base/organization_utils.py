@@ -1,7 +1,8 @@
+from flask import abort, session
 from models import Organization
 from logger import logger
 from templates.auth.users import User
-from templates.base.requirements import get_current_user_permissions
+from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
 ALL_ORGANIZATIONS = 'all'  # Специальное значение для режима "все организации"
 
@@ -43,3 +44,26 @@ def filter_by_organization(query, model_class, org_id):
     if org_id:
         return query.filter(model_class.organization_id == org_id)
     return query.filter(model_class.organization_id.is_(None))
+
+
+def selected_organization_key(user):
+    selected = session.get('current_org_id', user.organization_id)
+    if selected is None and Permissions.organizations_manage_all in get_current_user_permissions():
+        return ALL_ORGANIZATIONS
+    return selected
+
+
+def selected_organization_scope():
+    """Visible organizations narrowed to the active selection, plus the selection key."""
+    user = get_current_user()
+    global_access = Permissions.organizations_manage_all in get_current_user_permissions()
+    organizations = [org for org in get_user_visible_organizations(user) if isinstance(org, Organization)]
+    selected = selected_organization_key(user)
+    if selected == ALL_ORGANIZATIONS:
+        if not global_access:
+            abort(403)
+    else:
+        organizations = [org for org in organizations if str(org.id) == str(selected)]
+        if selected is not None and not organizations:
+            abort(403)
+    return sorted(organizations, key=lambda org: org.name), selected

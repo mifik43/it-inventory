@@ -1,19 +1,120 @@
 {% extends 'base/base.html' %}
+{% from 'devices/connect.html' import connect with context %}
 {% block title %}Оборудование устройства{% endblock %}
 {% block content %}
-<a href="{{ url_for('devices.devices') }}">← Устройства</a>
-<h1 class="h3 mt-3">Оборудование: {{ device.name }}</h1>
-<p>Организация: {{ device.organization.name if device.organization else 'не назначена' }}</p>
-<div class="table-responsive"><table class="table"><thead><tr><th>Тип</th><th>Название</th><th>Адрес</th><th>Учётная запись</th><th></th></tr></thead><tbody>
-{% for item in device.equipment %}<tr><td>{{ item.kind }}</td><td>{{ item.name }}</td><td>{{ item.address or '—' }}</td><td>
-{% if item.entry_id in by_id %}{% set account = by_id[item.entry_id] %}<a href="{{ url_for('password_manager.view_entry', entry_id=account.id) }}">{{ account.name }}{% if account.username %} · {{ account.username }}{% endif %}</a>{% else %}—{% endif %}</td>
-<td>{% if manage %}<form method="post" action="{{ url_for('devices.remove_equipment', device_id=device.id, item_id=item.id) }}"><button class="btn btn-outline-danger btn-sm">Отвязать</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="5">Пока нет оборудования.</td></tr>{% endfor %}</tbody></table></div>
-{% if manage and device.organization_id %}<form method="post" class="card p-3" action="{{ url_for('devices.add_equipment', device_id=device.id) }}">
-<h2 class="h5">Добавить оборудование</h2>
-<label class="mb-2">Тип <input class="form-control" name="kind" list="kinds" required maxlength="80" placeholder="Выберите или введите свой"><datalist id="kinds"><option>Камера</option><option>MikroTik</option><option>Коммутатор</option></datalist></label>
-<label class="mb-2">Название <input class="form-control" name="name" required maxlength="200"></label>
-<label class="mb-2">Адрес (необязательно) <input class="form-control" name="address" maxlength="255" placeholder="IP или имя узла, без логина и пароля"></label>
-<label class="mb-3">Запись из хранилища <select class="form-select" name="entry_id"><option value="">Без учётных данных</option>{% for e in entries %}<option value="{{ e.id }}">{{ e.name }} · {{ e.username or 'без логина' }}</option>{% endfor %}</select></label>
-<button class="btn btn-primary">Добавить</button></form>{% elif manage %}<p>Сначала назначьте устройству организацию.</p>{% endif %}
+<div class="d-flex flex-wrap gap-3">
+    <a href="{{ url_for('devices.devices') }}">← Устройства</a>
+    {% if qr_access and device.organization_id %}<a href="{{ url_for('inventory.device', device_id=device.id) }}">Карточка и коды</a>{% endif %}
+</div>
+<h1 class="h3 mt-3">{{ device.name }}</h1>
+<p class="text-muted">{{ device.organization.name if device.organization else 'Организация не назначена' }} · {{ device.ip_address or 'IP не указан' }}</p>
+<section class="card p-3 mb-4" id="remote">
+    <h2 class="h5">Удалённый доступ через браузер</h2>
+    {% if not device.organization_id %}
+    <p>Сначала назначьте устройству организацию.</p>
+    {% elif not vault_access %}
+    <p>Для подключения нужен доступ к менеджеру паролей и учётной записи устройства.</p>
+    {% elif gateway_error %}
+    <p class="text-warning">{{ gateway_error }}</p>
+    {% else %}
+    <p class="text-muted">Сеанс SSH, RDP или VNC откроется в новой вкладке через Apache Guacamole.</p>
+    {% endif %}
+    {% for item in device.equipment if item.id in endpoints %}
+    {% set endpoint = endpoints[item.id] %}
+    <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap border-top py-3">
+        <div class="text-break">
+            <strong>{{ item.name }}</strong> · {{ item.kind|upper }}
+            {% if endpoint.error %}<div class="text-danger">{{ endpoint.error }}</div>
+            {% else %}<div>{{ endpoint.hostname }} · порт {{ endpoint.port }}</div>{% endif %}
+            {% if item.entry_id in by_id %}
+            <a href="{{ url_for('password_manager.view_entry', entry_id=item.entry_id) }}">{{ by_id[item.entry_id].name }}</a>
+            {% elif vault_access %}<small class="text-muted">{{ 'Нет доступа к учётной записи' if item.entry_id else 'Не выбрана учётная запись' }}</small>{% endif %}
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            {% if can_connect and not gateway_error and not endpoint.error and item.entry_id in by_id %}
+            {{ connect(device, endpoint) }}
+            {% endif %}
+            {% if manage_equipment %}{{ remove(item) }}{% endif %}
+        </div>
+    </div>
+    {% else %}<p class="mb-2">У этого устройства пока нет подключений.</p>{% endfor %}
+    {% if manage_equipment and vault_access %}
+    {% if entries %}
+    <form method="post" class="border-top pt-3" action="{{ url_for('devices.add_equipment', device_id=device.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ session['equipment_connect_csrf'] }}">
+        <h3 class="h6">Добавить подключение</h3>
+        <div class="row g-3">
+            <label class="col-md-4">Протокол
+                <select class="form-select" name="kind" required>
+                    {% for protocol, port in ports.items() %}<option value="{{ protocol|upper }}">{{ protocol|upper }} · {{ port }}</option>{% endfor %}
+                </select>
+            </label>
+            <label class="col-md-5">Адрес узла
+                <input class="form-control" name="address" maxlength="255" placeholder="{{ device.ip_address or 'IP или имя узла' }}" {% if not device.ip_address %}required{% endif %}>
+            </label>
+            <label class="col-md-3">Порт
+                <input class="form-control" type="number" min="1" max="65535" name="port" placeholder="Стандартный">
+            </label>
+            <label class="col-md-6">Название подключения
+                <input class="form-control" name="name" maxlength="200" value="{{ device.name }}" required>
+            </label>
+            <label class="col-md-6">Запись из хранилища
+                <select class="form-select" name="entry_id" required>
+                    <option value="">Выберите запись</option>
+                    {% for e in entries %}<option value="{{ e.id }}">{{ e.name }} · {{ e.username or 'без логина' }}</option>{% endfor %}
+                </select>
+            </label>
+        </div>
+        <details class="mt-3">
+            <summary>Проверка подлинности сервера SSH или RDP</summary>
+            <label class="mt-2 w-100">Ключ узла SSH или отпечаток сертификата RDP
+                <input class="form-control" name="server_identity" maxlength="2048" autocomplete="off">
+            </label>
+            <p class="form-text">Для SSH укажите строку known_hosts без комментария, для RDP — отпечаток SHA-256 сертификата, полученный у администратора. Для VNC оставьте поле пустым.</p>
+        </details>
+        <p class="form-text">При пустом адресе используется IP устройства. Для RDP поддерживается логин вида ДОМЕН\пользователь. Пароль хранится в менеджере паролей.</p>
+        <button class="btn btn-primary" type="submit">Сохранить подключение</button>
+    </form>
+    {% else %}
+    <p class="mb-0">Добавьте доступную учётную запись в <a href="{{ url_for('password_manager.folders') }}">менеджер паролей</a> этой организации.</p>
+    {% endif %}
+    {% endif %}
+</section>
+<h2 class="h5">Оборудование</h2>
+<div class="table-responsive">
+    <table class="table align-middle">
+        <thead><tr><th>Тип</th><th>Название</th><th>Адрес</th><th>Учётная запись</th><th></th></tr></thead>
+        <tbody>
+        {% for item in device.equipment if item.id not in endpoints %}
+        <tr>
+            <td>{{ item.kind }}</td><td>{{ item.name }}</td><td>{{ item.address or device.ip_address or '—' }}</td>
+            <td>{% if item.entry_id in by_id %}{% set account = by_id[item.entry_id] %}
+                <a href="{{ url_for('password_manager.view_entry', entry_id=account.id) }}">{{ account.name }}{% if account.username %} · {{ account.username }}{% endif %}</a>
+            {% else %}—{% endif %}</td>
+            <td>{% if manage_equipment %}{{ remove(item) }}{% endif %}</td>
+        </tr>
+        {% else %}<tr><td colspan="5">Пока нет оборудования.</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+{% if manage_equipment and device.organization_id %}
+<form method="post" class="card p-3" action="{{ url_for('devices.add_equipment', device_id=device.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ session['equipment_connect_csrf'] }}">
+    <h2 class="h5">Добавить оборудование</h2>
+    <label class="mb-2">Тип <input class="form-control" name="kind" list="kinds" required maxlength="80" placeholder="Выберите или введите свой"><datalist id="kinds"><option>Камера</option><option>MikroTik</option><option>Коммутатор</option></datalist></label>
+    <label class="mb-2">Название <input class="form-control" name="name" required maxlength="200"></label>
+    <label class="mb-2">Адрес (необязательно) <input class="form-control" name="address" maxlength="255" placeholder="IP или имя узла"><span class="form-text">Логин и пароль в это поле не вводите.</span></label>
+    {% if entries %}
+    <label class="mb-3">Запись из хранилища <select class="form-select" name="entry_id"><option value="">Без учётных данных</option>{% for e in entries %}<option value="{{ e.id }}">{{ e.name }} · {{ e.username or 'без логина' }}</option>{% endfor %}</select></label>
+    {% endif %}
+    <button class="btn btn-primary">Добавить</button>
+</form>
+{% endif %}
 {% endblock %}
+
+{% macro remove(item) %}
+<form method="post" class="d-inline" action="{{ url_for('devices.remove_equipment', device_id=device.id, item_id=item.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ session['equipment_connect_csrf'] }}">
+    <button class="btn btn-outline-danger btn-sm" type="submit">Отвязать</button>
+</form>
+{% endmacro %}

@@ -50,12 +50,28 @@ def excel_scope(data_type, *, write=False):
     perms = get_current_user_permissions()
     if (manage if write else read) not in perms:
         abort(403)
+    if model is Todo:
+        from templates.base.organization_utils import selected_organization_scope
+        from templates.base.module_registry import is_module_enabled
+        if not is_module_enabled('todo'):
+            abort(404)
+        organizations, selected = selected_organization_scope()
+        return model, {org.id for org in organizations}, selected, selected == ALL_ORGANIZATIONS
     ids = {o.id for o in get_user_visible_organizations(user) if isinstance(o, Organization)}
     selected = session.get('current_org_id', user.organization_id)
+    cube_global_admin = False
+    if model is SoftwareCube:
+        from templates.providers.providers import is_provider_superadmin
+        cube_global_admin = is_provider_superadmin(user)
+    elif model is Provider:
+        from templates.providers.providers import provider_organization_ids
+        ids = provider_organization_ids(user)
     if selected not in (None, ALL_ORGANIZATIONS):
         if str(selected) not in {str(i) for i in ids}:
             abort(403)
         ids = {int(selected)}
+    elif selected == ALL_ORGANIZATIONS and model is SoftwareCube and not cube_global_admin:
+        abort(403)
     if selected is None and model is not Organization:
         ids.clear()
     if write and model is Organization and P.organizations_manage_all not in perms:
@@ -325,6 +341,7 @@ def import_from_excel(file, data_type, column_mapping=None):
     Возвращает (success: bool, message: str).
     """
     model, allowed_ids, selected, _ = excel_scope(data_type, write=True)
+    cube_global_admin = model is SoftwareCube and _is_provider_superadmin()
     columns_by_name = {c.name: c for c in model.__table__.columns}
     skip_fields = {'id', 'created_at', 'updated_at', 'lk_password_encrypted'}
 
@@ -349,30 +366,36 @@ def import_from_excel(file, data_type, column_mapping=None):
         scope_field = 'parent_id' if model is Organization else 'organization_id'
         org_values = []
         provider_superadmin = model is Provider and _is_provider_superadmin()
-        provider_allowed_ids = allowed_ids
-        if model is Provider and provider_superadmin:
-            provider_allowed_ids = {organization.id for organization in Organization.query.all()}
+        organization_allowed_ids = allowed_ids
+        if cube_global_admin:
+            organization_allowed_ids = {organization.id for organization in Organization.query.all()}
+        elif provider_superadmin:
+            organization_allowed_ids = {organization.id for organization in Organization.query.all()}
         for value in (df[scope_field] if scope_field in df.columns else [None] * len(df)):
             if pd.isna(value) or str(value).strip() == '':
                 if model is Organization and selected in (None, ALL_ORGANIZATIONS):
                     org_values.append(None)
                     continue
-                if model is Provider and selected in (None, ALL_ORGANIZATIONS):
-                    if not provider_superadmin:
+                if model in (Provider, SoftwareCube) and selected in (None, ALL_ORGANIZATIONS):
+                    if cube_global_admin and model is SoftwareCube and selected == ALL_ORGANIZATIONS:
+                        org_values.append(None)
+                        continue
+                    if cube_global_admin and model is SoftwareCube and selected is None:
+                        return False, 'Импорт отменён: выберите организацию или режим «Все организации».'
+                    if provider_superadmin and model is Provider:
                         return False, 'Импорт отменён: провайдер без организации доступен только супер-администратору.'
-                    org_values.append(None)
-                    continue
+                    return False, 'Импорт отменён: выберите организацию для импортируемых записей.'
                 value = selected
             try:
                 number = Decimal(str(value))
-                if not number.is_finite() or number not in provider_allowed_ids:
+                if not number.is_finite() or number not in organization_allowed_ids:
                     raise ValueError
             except (InvalidOperation, ValueError):
                 return False, 'Импорт отменён: укажите доступную организацию для каждой строки.'
             org_values.append(int(number))
-        if model is Provider:
-            if provider_superadmin:
-                allowed_ids = provider_allowed_ids
+        if model in (Provider, SoftwareCube):
+            if provider_superadmin or cube_global_admin:
+                allowed_ids = organization_allowed_ids
             for value in org_values:
                 if value is not None and value not in allowed_ids:
                     return False, 'Импорт отменён: укажите доступную организацию для каждой строки.'
@@ -536,6 +559,28 @@ def scoped_export_query(data_type):
             if selected == ALL_ORGANIZATIONS:
                 ids = provider_organization_ids(user)
             global_access = False
+    elif model is SoftwareCube:
+        from templates.providers.providers import is_provider_superadmin
+        user = get_current_user()
+        if is_provider_superadmin(user):
+            selected = session.get('current_org_id', user.organization_id if user else None)
+            if selected == ALL_ORGANIZATIONS:
+                ids = {org.id for org in Organization.query.all()}
+                global_access = True
+            elif selected in (None, ''):
+                ids = set()
+                global_access = True
+            else:
+                try:
+                    selected_id = int(selected)
+                except (TypeError, ValueError):
+                    abort(403)
+                if selected_id not in ids:
+                    abort(403)
+                ids = {selected_id}
+                global_access = False
+        elif selected == ALL_ORGANIZATIONS:
+            abort(403)
     field = model.id if model is Organization else model.organization_id
     predicate = field.in_(ids)
     if model is not Organization and global_access and selected in (None, ALL_ORGANIZATIONS):

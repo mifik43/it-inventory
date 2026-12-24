@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from templates.base.database_helper import db
 
@@ -16,6 +16,10 @@ def apply_sql_migrations(app):
         return
 
     with app.app_context():
+        # The first chat migration already references users. Bootstrap only a
+        # fresh schema, preserving migration order for existing installations.
+        if not inspect(db.engine).get_table_names():
+            db.create_all()
         for migration in files:
             sql = migration.read_text(encoding="utf-8").strip()
             if not sql:

@@ -1,0 +1,9 @@
+.warehouse { max-width: 1280px; margin-inline: auto; overflow-wrap: anywhere; }
+.warehouse .card { border-radius: .75rem; overflow: hidden; }
+.stock-form { max-width: 48rem; margin-inline: auto; }
+.stock-line { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; }
+.stock-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: .75rem; color: var(--text-primary); text-decoration: none; }
+.stock-row + .stock-row, .stock-event + .stock-event { border-top: 1px solid var(--border-color); }
+.stock-row:hover, .stock-row:focus-visible { background: var(--bg-hover); }
+.stock-note { white-space: pre-wrap; }
+@media (max-width: 840px) { .stock-row { grid-template-columns: minmax(0, 1fr); } .stock-row .text-end { text-align: left !important; } }

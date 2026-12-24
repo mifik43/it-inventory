@@ -116,3 +116,14 @@ def test_device_forms_allow_missing_serial_and_have_distinct_device_types(device
         device = Device.query.filter_by(name='Малый компьютер').one()
         assert device.serial_number is None
         assert device.type == 'Мини ПК'
+
+
+@pytest.mark.parametrize('term', ['AA:11:22:33:44:55', 'AA-11-22-33-44-55', 'aa11.2233.4455', 'aa1122334455'])
+def test_device_search_matches_mac_formats(device_list_app, term):
+    app, _ = device_list_app
+    with app.app_context():
+        Device.query.filter_by(serial_number='SN-01').one().mac_address = 'aa:11:22:33:44:55'
+        db.session.commit()
+    html = app.test_client().get('/devices', query_string={'q': term}).text
+    assert 'Найдено устройств: 1</p>' in html
+    assert 'SN-01' in html and 'aa:11:22:33:44:55' in html

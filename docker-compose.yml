@@ -3,38 +3,53 @@ services:
     image: postgres:15  # можно заменить на postgres:15, postgres:14 и т.д.
     container_name: postgres_db
     environment:
-      POSTGRES_USER: postgres      # имя пользователя
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a persistent PostgreSQL password}
       POSTGRES_DB: it_inventory    # название БД по умолчанию
     volumes:
       - postgres_data:/var/lib/postgresql/data  # сохранение данных
       #- ./init.sql:/docker-entrypoint-initdb.d/init.sql  # опционально: скрипт инициализации
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - postgres_network
 
   app:
-      build: .
+      build:
+        context: .
+        dockerfile: dockerfile
       container_name: it_inventory_app
       ports:
         - "127.0.0.1:8000:8000"
       environment:
         - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-true}
         - PUBLIC_ORIGIN=${PUBLIC_ORIGIN:-}
+        - MONITOR_WATCHDOG=${MONITOR_WATCHDOG:-true}
+        - BACKUP_MAX_AGE_HOURS=${BACKUP_MAX_AGE_HOURS:-36}
+        - BACKUP_STATUS_DIR=/app/backup-status
         - PASSWORD_VAULT_KEY=${PASSWORD_VAULT_KEY:-}
+        - CHAT_KEY_ENCRYPTION_KEY=${CHAT_KEY_ENCRYPTION_KEY:?Set and preserve a persistent chat encryption key}
+        - GUACAMOLE_PUBLIC_URL=${GUACAMOLE_PUBLIC_URL:-}
+        - GUACAMOLE_JSON_SECRET_KEY=${GUACAMOLE_JSON_SECRET_KEY:-}
         - INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:-}
         - SECRET_KEY=${SECRET_KEY:?Set a random persistent SECRET_KEY before starting the app}
         - POSTGRES_HOST=postgres_db
         - POSTGRES_PORT=5432
-        - POSTGRES_USER=postgres
+        - POSTGRES_USER=${POSTGRES_USER:-postgres}
         - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set a persistent PostgreSQL password}
         - POSTGRES_DB=it_inventory
       volumes:
         - inventory_instance:/app/instance
+        - ${BACKUP_STATUS_DIR:-./backup-status}:/app/backup-status:ro
       depends_on:
         - postgres
       networks:
-      - postgres_network
+        - postgres_network
       restart: unless-stopped
       develop:
         watch:

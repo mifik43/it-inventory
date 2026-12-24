@@ -29,6 +29,15 @@
                 </div>
 
                 <form method="POST" enctype="multipart/form-data">
+                    {% if simple_data_type == 'cubes' %}
+                    <div class="mb-3">
+                        <label for="organization_id" class="form-label">Организация для импортируемых программ</label>
+                        <select id="organization_id" name="organization_id" class="form-select" {% if not is_global_cube_admin %}required{% endif %}>
+                            {% if is_global_cube_admin %}<option value="">Без организации (только глобальный режим)</option>{% endif %}
+                            {% for org in organizations %}<option value="{{ org.id }}" {% if org.id|string == current_org_id|string %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    {% endif %}
                     <div class="mb-3">
                         <label for="excel_file" class="form-label">Выберите Excel файл:</label>
                         <input type="file" class="form-control" id="excel_file" name="excel_file" accept=".xlsx,.xls" required>

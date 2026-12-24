@@ -1,0 +1,9 @@
+{% extends "base/base.html" %}
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/sites.css') }}">
+{% endblock %}
+{% block content %}
+<div class="site-page">
+    {% block site_content %}{% endblock %}
+</div>
+{% endblock %}

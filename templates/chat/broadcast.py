@@ -13,6 +13,10 @@ def can_broadcast():
     return Permissions.organizations_manage_all in get_current_user_permissions()
 
 
+def can_add_cross_org_chat_members():
+    return Permissions.chat_cross_org_members in get_current_user_permissions()
+
+
 def audience(user, scope, org):
     if not can_broadcast():
         abort(403)

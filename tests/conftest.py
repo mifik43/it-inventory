@@ -11,10 +11,15 @@ from templates.roles.database_roles import (
 )
 
 @pytest.fixture(autouse=True)
-def test_env(monkeypatch):
-    """Автоматически применяется для всех тестов в файле"""
+def test_env(monkeypatch, tmp_path):
+    """Keep both background and on-demand KKM queries away from the real registry."""
+    monkeypatch.setenv('KKM_POLLER_ENABLED', 'false')
+    from templates.kkm import kkm_config
+    monkeypatch.setattr(kkm_config, 'OBJECTS_FILE', tmp_path / 'test-objects.json')
     monkeypatch.setenv("INITIAL_ADMIN_PASSWORD", "test-admin-password")
     monkeypatch.setattr(config, "SECRET_KEY", "test-only")
+    monkeypatch.setattr(config, "PUBLIC_ORIGIN", "http://localhost")
+    monkeypatch.setattr(config, "MONITOR_WATCHDOG", False)
     monkeypatch.setenv("POSTGRES_HOST", "localhost")
     monkeypatch.setenv("POSTGRES_PORT", "5432")
     monkeypatch.setenv("POSTGRES_DB", "test_db")

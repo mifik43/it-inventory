@@ -141,20 +141,8 @@ def can_edit_document(doc, user):
 
 # ========== МАРШРУТЫ ==========
 
-@bluprint_documents.route('/')
-@login_required
-def index():
-    """Список документов с фильтрами."""
-    user = get_current_user()
+def visible_documents(user):
     role = session.get('role')
-
-    status = request.args.get('status', '')
-    category_id = request.args.get('category_id', type=int)
-    org_id = request.args.get('org_id', type=int)
-    search = request.args.get('q', '').strip()
-    my_only = request.args.get('my') == '1'
-    for_approval = request.args.get('for_approval') == '1'
-
     query = Document.query
 
     # Фильтр по видимости
@@ -175,6 +163,24 @@ def index():
             and_(Document.organization_id.isnot(None), Document.organization_id == user.organization_id),
             Document.id.in_(subq_docs),
         ))
+
+    return query
+
+
+@bluprint_documents.route('/')
+@login_required
+def index():
+    """Список документов с фильтрами."""
+    user = get_current_user()
+
+    status = request.args.get('status', '')
+    category_id = request.args.get('category_id', type=int)
+    org_id = request.args.get('org_id', type=int)
+    search = request.args.get('q', '').strip()
+    my_only = request.args.get('my') == '1'
+    for_approval = request.args.get('for_approval') == '1'
+
+    query = visible_documents(user)
 
     # Фильтры
     if status:

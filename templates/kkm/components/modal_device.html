@@ -28,7 +28,7 @@
     <div class="font-bold text-amber-400 uppercase text-[11px] flex justify-between items-center">
         <span>🕒 Состояние и время кассовой смены</span>
         <span class="text-slate-400 font-mono text-[10px]" x-show="modalDevice.dev?.BalanceCash">
-            В кассе: <strong class="text-emerald-400" x-text="modalDevice.dev?.BalanceCash.toFixed(2) + ' руб.'"></strong>
+            В кассе: <strong class="text-emerald-400" x-text="Number(modalDevice.dev?.BalanceCash || 0).toFixed(2) + ' руб.'"></strong>
         </span>
     </div>
     

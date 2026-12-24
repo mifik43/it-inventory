@@ -8,8 +8,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY ./static/ ./static/
 COPY ./templates/ ./templates/
 COPY ./migrations/ ./migrations/
+COPY ./scripts/device_signal.py ./scripts/device_signal.py
 
-COPY ./*.py .
+COPY ./*.py ./
 
 expose 8000
 
