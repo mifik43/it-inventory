@@ -197,13 +197,14 @@
                     </button>
                     <a href="{{ url_for('organizations.organizations') }}" class="btn btn-secondary">Отмена</a>
                 </div>
-                <form method="POST" action="{{ url_for('organizations.delete_organization', org_id=org.id) }}"
-                      onsubmit="return confirm('Удалить организацию «{{ org.name }}»?');">
-                    <button type="submit" class="btn btn-outline-danger">
-                        <i class="bi bi-trash"></i> Удалить
-                    </button>
-                </form>
+                <button type="submit" form="delete-organization-form" class="btn btn-outline-danger">
+                    <i class="bi bi-trash"></i> Удалить
+                </button>
             </div>
+        </form>
+        <form id="delete-organization-form" method="POST" action="{{ url_for('organizations.delete_organization', org_id=org.id) }}"
+              data-confirm="Удалить организацию «{{ org.name }}»?" onsubmit="return confirm(this.dataset.confirm)">
+            {% include 'base/browser_csrf_input.html' %}
         </form>
     </div>
 </div>

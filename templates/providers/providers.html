@@ -102,8 +102,11 @@
                 </td>
 {% if can_manage_providers %}<td>
                         <a href="{{ url_for('providers.edit_provider', provider_id=provider.id) }}" class="btn btn-sm btn-outline-primary">Редактировать</a>
-                        <a href="{{ url_for('providers.delete_provider', provider_id=provider.id) }}" class="btn btn-sm btn-outline-danger" 
-                           onclick="return confirm('Удалить провайдера?')">Удалить</a>
+                        <form method="POST" action="{{ url_for('providers.delete_provider', provider_id=provider.id) }}" class="d-inline"
+                              data-confirm="Удалить провайдера?" onsubmit="return confirm(this.dataset.confirm)">
+                            {% include 'base/browser_csrf_input.html' %}
+                            <button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button>
+                        </form>
                     </td>
                     {% endif %}
             </tr>

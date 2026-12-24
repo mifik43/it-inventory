@@ -375,7 +375,7 @@ def edit_provider(provider_id):
 # УДАЛЕНИЕ И ПОИСК
 # ============================================================
 
-@bluprint_provider_routes.route('/delete_provider/<int:provider_id>')
+@bluprint_provider_routes.post('/delete_provider/<int:provider_id>')
 @permissions_required([Permissions.providers_manage])
 def delete_provider(provider_id):
     provider = _get_visible_provider_or_404(provider_id)

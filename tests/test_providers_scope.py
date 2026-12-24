@@ -145,7 +145,8 @@ def test_guest_wifi_list_search_export_and_crud_are_organization_scoped(provider
     assert client.get('/export/guest_wifi').status_code == 200
     assert client.get('/edit_guest_wifi/2').status_code == 404
     assert client.post('/edit_guest_wifi/2', data={'city': 'changed'}).status_code == 404
-    assert client.get('/delete_guest_wifi/2').status_code == 404
+    assert client.get('/delete_guest_wifi/2').status_code == 405
+    assert client.post('/delete_guest_wifi/2').status_code == 404
 
 
 def test_guest_wifi_create_and_edit_validate_organization_assignment(provider_scope_app):
@@ -186,7 +187,8 @@ def test_cube_list_search_and_crud_are_organization_scoped(provider_scope_app):
         assert 'Cube Legacy' not in response.text
     assert client.get('/edit_cube/2').status_code == 404
     assert client.post('/edit_cube/2', data={}).status_code == 404
-    assert client.get('/delete_cube/2').status_code == 404
+    assert client.get('/delete_cube/2').status_code == 405
+    assert client.post('/delete_cube/2').status_code == 404
 
 
 def test_cube_create_assignment_is_validated(provider_scope_app):
@@ -252,7 +254,8 @@ def test_organization_list_is_scoped_to_user_organization(provider_scope_app):
     assert 'ИП Ахмарова' in response.text
     assert 'ИП Бирюкова' not in response.text
     assert client.get('/edit_organization/2').status_code == 404
-    assert client.get('/delete_organization/2').status_code == 404
+    assert client.get('/delete_organization/2').status_code == 405
+    assert client.post('/delete_organization/2').status_code == 404
     assert client.get('/hierarchy').status_code == 200
     assert client.get('/users').status_code == 200
     assert client.get('/reports/activity').status_code == 200
@@ -269,7 +272,10 @@ def test_organization_management_honors_child_scope(provider_scope_app):
         database.session.add(UserRole(user_id=1, role_id=role.id))
         database.session.commit()
     assert client.get('/edit_organization/2').status_code == 200
-    assert client.get('/delete_organization/2').status_code == 302
+    assert client.get('/delete_organization/2').status_code == 405
+    with provider_scope_app.app_context():
+        assert database.session.get(Organization, 2) is not None
+    assert client.post('/delete_organization/2').status_code == 302
     with provider_scope_app.app_context():
         assert database.session.get(Organization, 2) is None
     users_response = client.get('/users')
@@ -585,7 +591,8 @@ def test_other_organization_and_unassigned_provider_ids_are_hidden(provider_scop
     client = provider_client(provider_scope_app, 1)
     for provider_id in (2, 3):
         assert client.get(f'/edit_provider/{provider_id}').status_code == 404
-        assert client.get(f'/delete_provider/{provider_id}').status_code == 404
+        assert client.get(f'/delete_provider/{provider_id}').status_code == 405
+        assert client.post(f'/delete_provider/{provider_id}').status_code == 404
 
 
 def test_provider_create_and_edit_cannot_change_organization(provider_scope_app):

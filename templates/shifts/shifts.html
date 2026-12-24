@@ -116,11 +116,11 @@
                                    class="btn btn-sm btn-outline-primary">
                                     <i class="bi bi-pencil"></i>
                                 </a>
-                                <a href="{{ url_for('shifts.delete_shift', shift_id=s.id) }}"
-                                   class="btn btn-sm btn-outline-danger"
-                                   onclick="return confirm('Удалить смену?')">
-                                    <i class="bi bi-trash"></i>
-                                </a>
+                                <form method="POST" action="{{ url_for('shifts.delete_shift', shift_id=s.id) }}" class="d-inline"
+                                      data-confirm="Удалить смену?" onsubmit="return confirm(this.dataset.confirm)">
+                                    {% include 'base/browser_csrf_input.html' %}
+                                    <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+                                </form>
                             </td>
                         </tr>
                         {% endfor %}

@@ -115,11 +115,9 @@
                                                 data-description="{{ screenshot.description or '' }}">
                                             <i class="bi bi-pencil"></i>
                                         </button>
-                                        <a href="{{ url_for('articles.delete_screenshot', screenshot_id=screenshot.id) }}" 
-                                           class="btn btn-outline-danger btn-sm"
-                                           onclick="return confirm('Удалить этот скриншот?')">
+                                        <button type="submit" form="delete-screenshot-{{ screenshot.id }}" class="btn btn-outline-danger btn-sm">
                                             <i class="bi bi-trash"></i>
-                                        </a>
+                                        </button>
                                     </div>
                                 </div>
                             </div>
@@ -148,13 +146,21 @@
                     <button type="submit" class="btn btn-primary">Сохранить изменения</button>
                     <a href="{{ url_for('articles.view_article', article_id=article.id) }}" class="btn btn-secondary">Отмена</a>
                 </div>
-                <a href="{{ url_for('articles.delete_article', article_id=article.id) }}" 
-                   class="btn btn-danger"
-                   onclick="return confirm('Вы уверены, что хотите удалить статью \"{{ article.title }}\"?')">
+                <button type="submit" form="delete-article-form" class="btn btn-danger">
                     <i class="bi bi-trash"></i> Удалить статью
-                </a>
+                </button>
             </div>
         </form>
+        <form id="delete-article-form" method="POST" action="{{ url_for('articles.delete_article', article_id=article.id) }}"
+              data-confirm="Удалить статью «{{ article.title }}»?" onsubmit="return confirm(this.dataset.confirm)">
+            {% include 'base/browser_csrf_input.html' %}
+        </form>
+        {% for screenshot in screenshots %}
+        <form id="delete-screenshot-{{ screenshot.id }}" method="POST" action="{{ url_for('articles.delete_screenshot', screenshot_id=screenshot.id) }}"
+              data-confirm="Удалить этот скриншот?" onsubmit="return confirm(this.dataset.confirm)">
+            {% include 'base/browser_csrf_input.html' %}
+        </form>
+        {% endfor %}
     </div>
 </div>
 
@@ -220,14 +226,14 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     function handleFiles(files) {
-        if ({{ files|length }} > 0) {
+        if (files.length > 0) {
             uploadProgress.classList.remove('d-none');
             
             // Здесь можно добавить AJAX-загрузку файлов
             // Пока просто показываем прелоадер
             setTimeout(() => {
                 uploadProgress.classList.add('d-none');
-                alert(`Выбрано ${{{ files|length }}} файлов. Они будут загружены при сохранении статьи.`);
+                alert(`Выбрано ${files.length} файлов. Они будут загружены при сохранении статьи.`);
             }, 1000);
         }
     }
@@ -269,7 +275,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 } else {
                     const newDescription = document.createElement('div');
                     newDescription.className = 'mt-1';
-                    newDescription.innerHTML = `<small class="text-info">${description}</small>`;
+                    const text = document.createElement('small');
+                    text.className = 'text-info';
+                    text.textContent = description;
+                    newDescription.appendChild(text);
                     card.querySelector('.card-body').appendChild(newDescription);
                 }
                 
@@ -283,7 +292,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     // Скрываем сообщение "нет скриншотов" если они есть
-    if (screenshotsList.{{ children|length }} > 0 && noScreenshots) {
+    if (screenshotsList.children.length > 0 && noScreenshots) {
         noScreenshots.style.display = 'none';
     }
 });

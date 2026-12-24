@@ -167,11 +167,11 @@
                                    class="btn btn-outline-secondary btn-sm">
                                     <i class="bi bi-pencil"></i>
                                 </a>
-                                <a href="{{ url_for('articles.delete_article', article_id=article.id) }}" 
-                                   class="btn btn-outline-danger btn-sm"
-                                   onclick="return confirm('Удалить статью \"{{ article.title }}\"?')">
-                                    <i class="bi bi-trash"></i>
-                                </a>
+                                <form method="POST" action="{{ url_for('articles.delete_article', article_id=article.id) }}" class="d-inline"
+                                      data-confirm="Удалить статью «{{ article.title }}»?" onsubmit="return confirm(this.dataset.confirm)">
+                                    {% include 'base/browser_csrf_input.html' %}
+                                    <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i></button>
+                                </form>
                                 {% endif %}
                             </div>
                         </div>
