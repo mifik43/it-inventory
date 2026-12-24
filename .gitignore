@@ -34,3 +34,6 @@ instance/
 static/uploads/password_files/
 backups/
 backup-status/
+
+# Chat PWA manifest is public application metadata.
+!static/chat/manifest.json

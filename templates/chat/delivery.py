@@ -292,6 +292,8 @@ def register_delivery(bp):
             db.session.rollback()
             return jsonify(error="Конфликт отправки. Повторите попытку."), 409
         notify_users((int(i) for i in keys), room_id=rid, sender_id=user.id)
+        from .push import enqueue_push
+        enqueue_push(msg.id)
         return jsonify(id=msg.id), 201
 
     @bp.delete("/api/messages/<int:mid>")

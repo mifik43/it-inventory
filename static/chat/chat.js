@@ -1493,7 +1493,7 @@
       <div class="room-item ${r.id === currentRoom ? 'active' : ''} ${r.is_broadcast ? 'broadcast-room' : ''} ${unreadCount ? 'has-unread' : ''}" data-room-id="${r.id}" data-room-name="${esc(r.name)}" data-kind="${kind}" data-preference="${esc(preference)}" data-unread="${unreadCount ? 1:0}" style="${roomStyle}">
         <button type="button" id="room-open-${r.id}" class="room-open" onclick="openRoom(${r.id})" aria-label="Открыть чат ${esc(r.name)}">
           <span class="room-avatar">${avatarMarkup(r.avatar_url || r.cover_url, r.avatar_id || r.id, r.name)}</span>
-          <span class="room-lines"><span class="room-top"><span class="room-name">${preference==='pinned' ? '<span class="room-pin" title="Закреплённый чат" aria-label="Закреплённый чат">📌</span> ' : ''}${r.is_broadcast ? '📣 ' : ''}${esc(r.name)}${r.is_private ? ' <span class="room-lock" aria-label="Приватный">🔒</span>' : ''}</span><span class="room-time">${esc(roomTimeLabel(r))}</span></span>
+          <span class="room-lines"><span class="room-top"><span class="room-name">${preference==='pinned' ? '<span class="room-pin" title="Закреплённый чат" aria-label="Закреплённый чат">📌</span> ' : ''}${r.is_broadcast ? '📣 ' : ''}${esc(r.name)}${r.push_muted ? ' <span class="room-push-muted" title="Фоновые уведомления отключены" aria-label="Без push">🔕</span>' : ''}${r.is_private ? ' <span class="room-lock" aria-label="Приватный">🔒</span>' : ''}</span><span class="room-time">${esc(roomTimeLabel(r))}</span></span>
           <span class="room-bottom"><span class="room-preview ${preview.draft?'draft':''}">${esc(preview.text)}</span>${unreadCount ? `<b class="unread-badge" aria-label="${unreadCount} непрочитанных сообщений">${unreadCount>99?'99+':unreadCount}</b>` : ''}</span></span>
         </button>
         <span class="room-actions">
@@ -1501,6 +1501,7 @@
             <summary title="Действия с чатом" aria-label="Действия с чатом">⋮</summary>
             <div class="room-action-panel" role="menu">
               <button type="button" role="menuitem" onclick="event.stopPropagation();toggleRoomSound(${r.id})">${soundEnabled(r.id) ? '🔔 Выключить звук' : '🔕 Включить звук'}</button>
+              ${r.joined ? `<button type="button" role="menuitem" onclick="event.stopPropagation();toggleRoomPush(${r.id},${!r.push_muted})">${r.push_muted?'🔔 Включить push':'🔕 Отключить push'}</button>` : ''}
               ${unreadCount ? `<button type="button" role="menuitem" onclick="event.stopPropagation();markRoomRead(${r.id})">✓ Отметить прочитанным</button>` : ''}
               <button type="button" role="menuitem" onclick="event.stopPropagation();showRoomColors(${r.id})">🎨 Изменить цвета</button>
               <button type="button" role="menuitem" onclick="event.stopPropagation();openRoomPinned(${r.id})">📌 Закреплённые сообщения</button>
@@ -1566,6 +1567,14 @@
     soundSettings[roomId] = !soundEnabled(roomId);
     localStorage.setItem(soundSettingsKey, JSON.stringify(soundSettings));
     loadRooms();
+  };
+  window.toggleRoomPush=async function(roomId,muted){
+    document.querySelectorAll('.room-more-menu[open]').forEach(menu=>menu.open=false);
+    try{
+      await api(`/api/rooms/${roomId}/push-muted`,{method:'PUT',body:JSON.stringify({muted})});
+      showActionToast(muted?'Фоновые уведомления чата выключены':'Фоновые уведомления чата включены');
+      await loadRooms();
+    }catch(error){showActionToast(error.message);}
   };
   window.setRoomPreference = async function(roomId,state) {
     document.querySelectorAll('.room-more-menu[open]').forEach(menu=>menu.open=false);
@@ -2380,8 +2389,18 @@
   try {await initIdentity();} catch(e) {offerNewDeviceKey('Не удалось загрузить ключ: '+e.message+' Нажмите «Сгенерировать ключ», чтобы создать ключ на этом устройстве.');}
   updateComposer();
   await Promise.all([loadRooms(),loadContacts(),loadFavorites()]);
+  const query=new URLSearchParams(location.search);
+  const target=Number(query.get('account'))===ME?Number(query.get('room')):null;
   const previous=Number(sessionStorage.getItem('chat.room.'+ME));
-  if(rooms.some(r=>r.id===previous)) await openRoom(previous);
+  const initial=rooms.some(r=>r.id===target)?target:previous;
+  if(rooms.some(r=>r.id===initial)) await openRoom(initial);
+  if(query.has('room')||query.has('account'))history.replaceState(null,'','/chat/');
+  if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',async event=>{
+    if(event.data?.type!=='chat-push-open'||event.data.account_id!==ME)return;
+    await loadRooms();
+    if(rooms.some(r=>r.id===event.data.room_id))await openRoom(event.data.room_id);
+  });
+  window.setupChatPush?.(api,showActionToast);
   if(socket){
     socket.on('chat_refresh',async(data={})=>{
       if (data.room_id) pendingRoomNotifications.set(Number(data.room_id), data.sender_id == null ? null : Number(data.sender_id));

@@ -48,6 +48,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE printer_events'))
         db.session.execute(text('DROP TABLE audit_events'))
         db.session.execute(text('DROP TABLE chat_room_preference'))
+        db.session.execute(text('DROP TABLE chat_push_subscription'))
         db.session.execute(text('ALTER TABLE helpdesk_events DROP COLUMN source'))
         db.session.add_all([
             Organization(id=1, name='Миграционный тест'),
@@ -59,6 +60,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         assert db.session.get(User, 1).username == 'migration-test'
         db.session.execute(text('SELECT port, server_identity FROM device_equipment LIMIT 1'))
         db.session.execute(text('SELECT source FROM helpdesk_events LIMIT 1'))
+        db.session.execute(text('SELECT push_muted FROM chat_room_preference LIMIT 1'))
         columns = set(db.session.execute(text("""
                 SELECT column_name FROM information_schema.columns
                 WHERE table_schema = 'public' AND table_name = 'users'
@@ -69,7 +71,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
             SELECT table_name FROM information_schema.tables
             WHERE table_schema = 'public'
         """)).scalars())
-        assert {'chat_attachment', 'chat_community', 'chat_pinned_message', 'chat_room_preference'} <= tables
+        assert {'chat_attachment', 'chat_community', 'chat_pinned_message', 'chat_room_preference', 'chat_push_subscription'} <= tables
         assert {'inventory_checks', 'inventory_lines'} <= tables
         assert {'device_outages', 'device_monitors', 'device_profiles'} <= tables
         assert {'ip_subnets', 'ip_reservations'} <= tables
@@ -194,3 +196,22 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
     db.session.remove()
     apply_sql_migrations(app)
     assert db.session.get(ChatRoomPreference, (1, 1)).state == 'archived'
+    # Web Push uses real PostgreSQL upserts without changing archive state.
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    from templates.chat.push import b64url
+    app.config.update(
+        CHAT_VAPID_PRIVATE_KEY=b64url(ec.generate_private_key(ec.SECP256R1()).private_numbers().private_value.to_bytes(32, 'big')),
+        CHAT_VAPID_SUBJECT='mailto:test@example.invalid',
+    )
+    point = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    subscription = {'endpoint':'https://fcm.googleapis.com/fcm/send/isolated-test',
+                    'keys':{'p256dh':b64url(point), 'auth':b64url(os.urandom(16))}}
+    assert client.post('/chat/api/push', json=subscription).status_code == 200
+    assert client.post('/chat/api/push', json=subscription).status_code == 200
+    assert client.get('/chat/api/push').json['enabled']
+    assert client.put('/chat/api/rooms/1/push-muted', json={'muted':True}).json['muted']
+    assert client.get('/chat/api/rooms').json[0]['push_muted']
+    assert client.get('/chat/api/rooms').json[0]['preference_state'] == 'archived'
+    assert client.delete('/chat/api/push').json == {'enabled':False}

@@ -1,0 +1,12 @@
+{
+  "id": "/chat/",
+  "name": "IT Inventory · Чаты",
+  "short_name": "Чаты",
+  "lang": "ru",
+  "start_url": "/chat/",
+  "scope": "/chat/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [{"src": "/static/chat/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

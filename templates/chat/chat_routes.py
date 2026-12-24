@@ -146,11 +146,15 @@ def upload_chat_attachment_chunk(attachment_id, chunk_index):
 @login_required
 def complete_chat_attachment(attachment_id):
     user = get_current_user()
-    row = db.session.get(ChatAttachment, attachment_id)
+    row = ChatAttachment.query.filter_by(id=attachment_id).with_for_update().first()
     if not row or row.sender_id != user.id or not user_can_access_room(user, db.session.get(ChatRoom, row.room_id)) or row.uploaded_chunks != row.chunk_count:
         abort(404)
+    already_complete = row.complete
     row.complete = True
     db.session.commit()
+    if not already_complete:
+        from .push import enqueue_push
+        enqueue_push(row.message_id)
     return jsonify(ok=True)
 
 
@@ -279,6 +283,7 @@ def api_rooms():
                 "unread_count": unread_counts.get(r.id, 0),
                 "read_cursor_id": read_cursors.get(r.id, 0),
                 "preference_state": preferences[r.id].state if r.id in preferences else "normal",
+                "push_muted": bool(preferences.get(r.id) and preferences[r.id].push_muted),
                 "preference_updated_at": preferences[r.id].updated_at.isoformat() if r.id in preferences else None,
                 "can_manage_members": (r.is_group or not r.is_private) and r.creator_id == user.id,
             }
@@ -1582,3 +1587,7 @@ from .pairing import register_pairing
 register_pairing(bluprint_chat_routes)
 
 register_broadcast(bluprint_chat_routes)
+
+from .push import register_push
+
+register_push(bluprint_chat_routes)

@@ -8,7 +8,7 @@
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=38) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=39) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
@@ -34,6 +34,10 @@
       <button onclick="addContactPrompt()">＋ контакт</button>
       <button onclick="doSync()">Синхронизация</button>
     </section>
+    <div class="chat-push-settings">
+      <button id="chat-push-toggle" type="button" disabled aria-pressed="false">Включить уведомления</button>
+      <small id="chat-push-status" role="status">Проверка уведомлений…</small>
+    </div>
   <details data-ui="padding-0-12px"><summary>Ключ чата и резервная копия</summary><p>Сообщения и вложения шифруются на устройствах. Сервер хранит зашифрованную копию закрытого ключа и автоматически восстанавливает её после входа. Поэтому это защищает данные в базе без секрета сервера, но не от оператора, у которого есть и база, и CHAT_KEY_ENCRYPTION_KEY. Сохраните резервную копию ключа в защищённом месте; пароль к ней храните отдельно. Потеря ключа означает потерю доступа к старой истории.</p><button id="backup">Экспорт ключа</button><label>Импорт ключа <input id="restore" type="file" accept=".json" data-ui="max-width-110px"></label></details>
     <div role="status" id="sync-label" class="muted" data-ui="padding-0-16px-10px"></div>
     <button id="create-device-key" type="button" hidden data-ui="margin-8px-12px">Создать ключ на этом ПК</button>
@@ -153,6 +157,7 @@
   <script src="/static/js/socket.io.js"></script>
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
-  <script src="/static/chat/chat.js?v=43"></script>
+  <script src="/static/chat/push.js?v=1"></script>
+  <script src="/static/chat/chat.js?v=44"></script>
 </body>
 </html>
