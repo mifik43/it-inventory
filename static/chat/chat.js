@@ -288,7 +288,7 @@
   function tryDecrypt(m,oldKeys=legacy){
     if(!identity)return null;
     try{
-      if(m.key_version===-2){if(!m.envelope)return null;return decodeMessage(m,unbox(m.envelope,m.sender_key));}
+      if(m.key_version===-2){if(!m.envelope)return null;const plain=decodeMessage(m,unbox(m.envelope,m.sender_key));return plain.room_id===m.room_id&&plain.sender_id===m.sender_id?plain:null;}
       if(m.key_version===-1){
         if(!m.envelope)return null;
         const plain=decodeMessage(m,unbox(m.envelope,m.sender_key));
@@ -518,27 +518,6 @@
       await refresh();
     } catch (error) { status('Не удалось изменить реакцию: '+error.message); }
   }
-  window.forwardOwn=async messageId=>{
-    const message=currentMessages.find(item=>item.id===messageId);
-    const plain=message && (message.plaintext || tryDecrypt(message,legacy));
-    if(!plain || plain.type!=='text' || !plain.text){status('Пересылка пока доступна только для текстовых сообщений.');return;}
-    const dialog=document.getElementById('forward-dialog'), list=document.getElementById('forward-room-list');
-    list.replaceChildren();
-    const available=rooms.filter(room=>room.id>0 && !room.is_favorites && room.id!==message.room_id);
-    if(!available.length){status('Нет других доступных чатов для пересылки.');return;}
-    for(const room of available){
-      const button=document.createElement('button');button.type='button';button.className='forward-room-choice';button.textContent=room.name;
-      button.onclick=async()=>{
-        try{
-          const sourceAuthor=message.sender_display_name || message.sender_username || 'Участник';
-          await send(room.id,{type:'text',text:plain.text,forward:{author:sourceAuthor,room:rooms.find(item=>item.id===message.room_id)?.name || 'Чат',created_at:message.created_at}});
-          dialog.close();status('Сообщение переслано.');
-        }catch(error){status('Не удалось переслать сообщение: '+error.message);}
-      };
-      list.append(button);
-    }
-    dialog.showModal();
-  };
   window.castPollVote=async(messageId,optionId)=>{
     const message=currentMessages.find(item=>item.id===messageId);
     if(message?.poll_closed_at){status('Опрос закрыт.');return;}
@@ -802,7 +781,250 @@
   const search=document.getElementById('message-search'), starredOnly=document.getElementById('only-favorites');
   const roomSearch=document.getElementById('room-search');
   let reply=null;
-  let forwardMessageId=null;
+  // Selection belongs only to the currently displayed room and loaded history.
+  const selectedIds=new Set(), maxSelection=50;
+  let selecting=false,selectionBusy=false,selectionRoom=null;
+  const selectionBar=document.getElementById('message-selection');
+  const selectCancel=document.getElementById('selection-cancel');
+  const selectAll=document.getElementById('selection-all');
+  const selectForward=document.getElementById('selection-forward');
+  const selectCopy=document.getElementById('selection-copy');
+  const selectFavorite=document.getElementById('selection-favorite');
+  const selectDelete=document.getElementById('selection-delete');
+  const plainOf=message=>message?.plaintext||tryDecrypt(message,legacy);
+  const selectable=message=>Boolean(message&&!message.pending&&currentRoom&&message.room_id===currentRoom);
+  const forwardable=message=>{
+    if(!selectable(message))return false;
+    const plain=plainOf(message);
+    return Boolean((plain?.type==='text'&&typeof plain.text==='string'&&plain.text.length)
+      ||(plain?.type==='file'&&(typeof plain.data_b64==='string'||(message.key_version===-2&&message.file_envelope))));
+  };
+  function selectedMessages(){
+    return currentMessages.filter(message=>selectable(message)&&selectedIds.has(message.id)).sort((a,b)=>a.id-b.id);
+  }
+  function visibleSelectable(){
+    return [...document.querySelectorAll('#messages .msg[data-selectable="1"]')].map(row=>Number(row.dataset.messageId));
+  }
+  function updateSelectionUI(){
+    if(selecting&&selectionRoom!==currentRoom){selecting=false;selectedIds.clear();}
+    const available=new Set(currentMessages.filter(selectable).map(message=>message.id));
+    for(const id of selectedIds)if(!available.has(id))selectedIds.delete(id);
+    const chosen=selectedMessages();
+    selectionBar.hidden=!selecting;
+    document.body.classList.toggle('message-selecting',selecting);
+    document.getElementById('selection-count').textContent='Выбрано: '+chosen.length;
+    const visible=visibleSelectable();
+    const allVisible=visible.length>0&&visible.every(id=>selectedIds.has(id));
+    selectAll.textContent=allVisible?'Снять все':'Выбрать все';
+    selectAll.disabled=selectionBusy||!visible.length;
+    selectCancel.disabled=selectionBusy;
+    selectForward.disabled=selectionBusy||!identity||!chosen.length||!chosen.every(forwardable);
+    selectCopy.disabled=selectionBusy||!chosen.length||!chosen.every(m=>plainOf(m)?.type==='text');
+    selectFavorite.disabled=selectionBusy||!chosen.length;
+    const allSaved=chosen.length>0&&chosen.every(m=>favorites.has(m.id));
+    selectFavorite.querySelector('.selection-label').textContent=allSaved?'Убрать из избранного':'В избранное';
+    selectFavorite.classList.toggle('is-saved',allSaved);
+    selectDelete.disabled=selectionBusy||!chosen.length||!chosen.every(m=>m.sender_id===ME);
+    for(const row of document.querySelectorAll('#messages .msg[data-message-id]')){
+      const id=Number(row.dataset.messageId),checked=selectedIds.has(id);
+      row.classList.toggle('selected',selecting&&checked);
+      let check=row.querySelector(':scope > .message-check');
+      if(selecting&&row.dataset.selectable==='1'){
+        if(!check){check=document.createElement('button');check.type='button';check.className='message-check';check.dataset.checkMessage=String(id);check.textContent='✓';row.prepend(check);}
+        check.setAttribute('aria-pressed',String(checked));
+        check.setAttribute('aria-label',checked?'Снять выделение сообщения':'Выбрать сообщение');
+      }else check?.remove();
+    }
+  }
+  function resetSelection(){
+    selectedIds.clear();selecting=false;selectionRoom=null;updateSelectionUI();
+  }
+  function startSelection(id=null){
+    if(!currentRoom||selectionBusy)return false;
+    if(activeEdit()||voiceSession){
+      showActionToast('Сначала завершите редактирование или запись.');return false;
+    }
+    if(!selecting){selecting=true;selectionRoom=currentRoom;selectedIds.clear();emojiPicker.open=false;window.getSelection()?.removeAllRanges();}
+    if(id!==null&&currentMessages.some(m=>m.id===id&&selectable(m)))selectedIds.add(id);
+    document.querySelectorAll('.message-menu[open]').forEach(menu=>menu.open=false);
+    updateSelectionUI();
+    return true;
+  }
+  function toggleSelected(id){
+    if(selectionBusy||!currentMessages.some(m=>m.id===id&&selectable(m)))return;
+    if(selectedIds.has(id))selectedIds.delete(id);
+    else if(selectedIds.size<maxSelection)selectedIds.add(id);
+    else showActionToast('Можно выбрать до '+maxSelection+' сообщений.');
+    updateSelectionUI();
+  }
+  selectCancel.onclick=resetSelection;
+  selectAll.onclick=()=>{
+    if(selectionBusy)return;
+    const visible=visibleSelectable();
+    if(visible.every(id=>selectedIds.has(id)))visible.forEach(id=>selectedIds.delete(id));
+    else for(const id of visible){if(selectedIds.size>=maxSelection)break;selectedIds.add(id);}
+    updateSelectionUI();
+  };
+  document.getElementById('room-menu-select').onclick=()=>{
+    document.getElementById('room-header-menu').open=false;startSelection();
+  };
+  document.getElementById('messages').addEventListener('click',event=>{
+    const choose=event.target.closest('[data-select-message]');
+    if(choose){event.preventDefault();event.stopImmediatePropagation();startSelection(Number(choose.dataset.selectMessage));return;}
+    if(!selecting)return;
+    const row=event.target.closest('.msg[data-selectable="1"]');
+    if(!row)return;
+    if(Date.now()<selectionIgnoreClickUntil){selectionIgnoreClickUntil=0;event.preventDefault();event.stopImmediatePropagation();return;}
+    event.preventDefault();event.stopImmediatePropagation();toggleSelected(Number(row.dataset.messageId));
+  },true);
+  // Long-press on touch, context menu on desktop. Links and media keep their
+  // native controls outside selection mode; vertical scrolling cancels press.
+  let selectionPress=null,selectionIgnoreClickUntil=0;
+  function cancelSelectionPress(){if(selectionPress)clearTimeout(selectionPress.timer);selectionPress=null;}
+  messagesBox.addEventListener('pointerdown',event=>{
+    cancelSelectionPress();
+    selectionIgnoreClickUntil=0;
+    if(event.pointerType!=='touch'||selecting||event.target.closest('button,a,input,video,audio,summary'))return;
+    const row=event.target.closest('.msg[data-selectable="1"]');
+    if(!row)return;
+    const press={id:event.pointerId,x:event.clientX,y:event.clientY};
+    press.timer=setTimeout(()=>{
+      if(selectionPress!==press)return;
+      if(startSelection(Number(row.dataset.messageId)))selectionIgnoreClickUntil=Date.now()+1200;
+      cancelSelectionPress();
+    },500);
+    selectionPress=press;
+  });
+  messagesBox.addEventListener('pointermove',event=>{
+    if(selectionPress?.id===event.pointerId&&Math.hypot(event.clientX-selectionPress.x,event.clientY-selectionPress.y)>9)cancelSelectionPress();
+  });
+  for(const name of ['pointerup','pointercancel','scroll'])messagesBox.addEventListener(name,cancelSelectionPress,{passive:true});
+  messagesBox.addEventListener('contextmenu',event=>{
+    const row=event.target.closest('.msg[data-selectable="1"]');
+    if(!row||event.target.closest('button,a,input,video,audio,summary')||window.getSelection()?.toString())return;
+    event.preventDefault();
+    if(selecting)return;
+    const menu=row.querySelector('.message-menu');if(menu)menu.open=true;
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&selecting&&!selectionBusy&&!document.querySelector('dialog[open]')){
+      resetSelection();event.preventDefault();
+    }
+  });
+  async function copySelection(){
+    const messages=selectedMessages();
+    if(!messages.length||!messages.every(m=>plainOf(m)?.type==='text'))return;
+    const text=messages.map(m=>String(plainOf(m).text||'')).join('\n\n');
+    try{await navigator.clipboard.writeText(text);showActionToast('Сообщения скопированы');}
+    catch(_){const temp=document.createElement('textarea');temp.value=text;temp.style.position='fixed';temp.style.left='-9999px';document.body.append(temp);temp.select();let ok=false;try{ok=document.execCommand('copy');}catch(_){}temp.remove();showActionToast(ok?'Сообщения скопированы':'Не удалось скопировать сообщения');}
+  }
+  selectCopy.onclick=copySelection;
+  selectFavorite.onclick=async()=>{
+    const chosen=selectedMessages(),rid=currentRoom;
+    if(selectionBusy||!chosen.length)return;
+    const favorite=!chosen.every(m=>favorites.has(m.id));
+    selectionBusy=true;updateSelectionUI();
+    try{
+      const data=await api(`/api/rooms/${rid}/favorites/bulk`,{method:'POST',body:JSON.stringify({message_ids:chosen.map(m=>m.id),favorite})});
+      for(const id of data.message_ids){if(favorite)favorites.add(id);else favorites.delete(id);}
+      if(currentRoom===rid){resetSelection();renderMessages();}
+      await loadFavorites();await loadRooms();showActionToast(favorite?'Добавлено в избранное':'Удалено из избранного');
+    }catch(error){showActionToast('Не удалось изменить избранное: '+error.message);}
+    finally{selectionBusy=false;updateSelectionUI();}
+  };
+  selectDelete.onclick=async()=>{
+    const chosen=selectedMessages(),rid=currentRoom;
+    if(selectionBusy||!chosen.length||!chosen.every(m=>m.sender_id===ME))return;
+    if(!confirm(`Удалить у всех выбранные сообщения (${chosen.length})? Это необратимо.`))return;
+    selectionBusy=true;updateSelectionUI();
+    try{
+      const data=await api(`/api/rooms/${rid}/messages/bulk-delete`,{method:'POST',body:JSON.stringify({message_ids:chosen.map(m=>m.id)})});
+      if(currentRoom===rid){
+        currentMessages=currentMessages.filter(m=>!data.deleted.includes(m.id));resetSelection();renderMessages();await refresh();
+      }
+      await loadFavorites();await loadRooms();showActionToast('Сообщения удалены');
+    }catch(error){showActionToast('Не удалось удалить: '+error.message);}
+    finally{selectionBusy=false;updateSelectionUI();}
+  };
+
+  const forwardDialog=document.getElementById('forward-dialog');
+  const forwardList=document.getElementById('forward-room-list');
+  const forwardSearch=document.getElementById('forward-room-search');
+  const forwardHide=document.getElementById('forward-hide-author');
+  const forwardSend=document.getElementById('forward-send');
+  const forwardCancel=document.getElementById('forward-cancel');
+  const forwardProgress=document.getElementById('forward-progress');
+  let forwardJob=null;
+  function paintForward(){
+    if(!forwardJob)return;
+    const job=forwardJob,query=forwardSearch.value.trim().toLocaleLowerCase();
+    forwardList.replaceChildren();
+    const available=rooms.filter(room=>room.id>0&&room.joined&&!room.is_favorites&&room.id!==job.source&&room.name.toLocaleLowerCase().includes(query));
+    for(const room of available){
+      const button=document.createElement('button');button.type='button';button.className='forward-room-choice';
+      button.setAttribute('aria-pressed',String(room.id===job.target));button.disabled=job.busy||job.sent>0;
+      const name=document.createElement('span');name.textContent=room.name;
+      button.innerHTML=avatarMarkup(room.avatar_url||room.cover_url,room.avatar_id||room.id,room.name);button.append(name);
+      button.onclick=()=>{job.target=room.id;paintForward();};forwardList.append(button);
+    }
+    if(!available.length){const empty=document.createElement('p');empty.className='muted';empty.textContent='Нет подходящих чатов';forwardList.append(empty);}
+    forwardSend.disabled=job.busy||!job.target||!job.remaining.length;
+    forwardSend.textContent=job.busy?'Пересылаю…':job.sent?'Переслать оставшиеся':'Переслать';
+    forwardCancel.disabled=job.busy;forwardHide.disabled=job.busy||job.sent>0;forwardSearch.disabled=job.busy;
+    document.getElementById('forward-summary').textContent=`Сообщений: ${job.remaining.length+job.sent} · будет создана новая зашифрованная копия`;
+  }
+  function openForward(messages){
+    if(!identity||!currentRoom||!messages.length||!messages.every(forwardable)||forwardDialog.open)return;
+    // Keep only identifiers; re-fetch each source under current permissions
+    // immediately before forwarding. Never copy a source room name or reply ID.
+    forwardJob={source:currentRoom,remaining:messages.map(m=>m.id).sort((a,b)=>a-b),target:null,sent:0,busy:false};
+    forwardSearch.value='';forwardHide.checked=false;forwardProgress.textContent='';
+    paintForward();forwardDialog.showModal();forwardSearch.focus();
+  }
+  window.forwardOwn=id=>{const message=currentMessages.find(m=>m.id===id);if(message)openForward([message]);};
+  selectForward.onclick=()=>openForward(selectedMessages());
+  forwardSearch.oninput=paintForward;
+  forwardCancel.onclick=()=>{if(!forwardJob?.busy)forwardDialog.close();};
+  forwardDialog.addEventListener('cancel',event=>{if(forwardJob?.busy)event.preventDefault();});
+  forwardDialog.addEventListener('close',()=>{if(!forwardJob?.busy)forwardJob=null;});
+  forwardSend.onclick=async()=>{
+    const job=forwardJob;
+    if(!job||job.busy||!job.target)return;
+    job.busy=true;paintForward();
+    const hideAuthor=forwardHide.checked;
+    try{
+      while(job.remaining.length){
+        const id=job.remaining[0];
+        forwardProgress.textContent=`Переслано: ${job.sent}. Отправка следующего сообщения…`;
+        const list=await api(`/api/rooms/${job.source}/messages?limit=1&before_id=${id+1}`);
+        const message=list.find(m=>m.id===id&&m.room_id===job.source);
+        if(!message)throw Error('Исходное сообщение недоступно.');
+        const old=message.key_version>=0?await api(`/api/rooms/${job.source}/legacy-keys`):[];
+        const plain=tryDecrypt(message,old);
+        if(!plain)throw Error('Не удалось расшифровать исходное сообщение.');
+        const forward=hideAuthor?{}:{author:String(message.sender_display_name||message.sender_username||'Участник').slice(0,160)};
+        if(plain.type==='text'&&typeof plain.text==='string'){
+          await send(job.target,{type:'text',text:plain.text,forward});
+        }else if(plain.type==='file'){
+          let blob;
+          if(typeof plain.data_b64==='string')blob=new Blob([b64decode(plain.data_b64)],{type:plain.mime||'application/octet-stream'});
+          else blob=await decryptLargeAttachment(message,plain);
+          if(blob.size>200*1024*1024)throw Error('Слишком большой файл.');
+          const file=new File([blob],String(plain.name||'Вложение').slice(0,255),{type:blob.type});
+          const duration=voiceDuration(plain);
+          await sendFile(file,{roomId:job.target,quoted:null,forward,displayMode:plain.display_mode==='inline'?'inline':'link',voiceNote:duration?{duration_ms:duration}:null});
+        }else throw Error('Этот тип сообщения не поддерживает пересылку.');
+        job.remaining.shift();job.sent++;
+        if(currentRoom===job.source)selectedIds.delete(id);
+        updateSelectionUI();
+      }
+      forwardProgress.textContent=`Переслано: ${job.sent}`;
+      job.busy=false;forwardDialog.close();resetSelection();await loadRooms();
+      showActionToast('Сообщения пересланы: '+job.sent);
+    }catch(error){
+      forwardProgress.textContent=`Переслано: ${job.sent}. Осталось: ${job.remaining.length}. ${error.message}`;
+    }finally{job.busy=false;if(forwardJob===job)paintForward();}
+  };
   function setReply(value){reply=value;document.getElementById('reply-bar').hidden=!value;
     document.getElementById('reply-preview').textContent=value?`${value.author}: ${value.quote}`:'';}
   async function jumpToMessage(messageId){
@@ -1018,7 +1240,7 @@
   // intercepting vertical scrolling, playback, links or other controls.
   let replyGesture=null;
   messagesBox.addEventListener('touchstart',event=>{
-    if(event.touches.length!==1||event.target.closest('button,a,audio,video,input,textarea,.message-menu')){replyGesture=null;return;}
+    if(selecting||event.touches.length!==1||event.target.closest('button,a,audio,video,input,textarea,.message-menu')){replyGesture=null;return;}
     const row=event.target.closest('.msg[id]');
     if(!row){replyGesture=null;return;}
     const touch=event.changedTouches[0];
@@ -1027,7 +1249,7 @@
   messagesBox.addEventListener('touchcancel',()=>{replyGesture=null;},{passive:true});
   messagesBox.addEventListener('touchend',event=>{
     const gesture=replyGesture;replyGesture=null;
-    if(!gesture)return;
+    if(selecting||!gesture)return;
     const touch=[...event.changedTouches].find(item=>item.identifier===gesture.touch);
     if(!touch)return;
     const dx=Math.abs(touch.clientX-gesture.x),dy=Math.abs(touch.clientY-gesture.y);
@@ -1343,11 +1565,11 @@
     // object URL remains valid, so playback does not restart with each message.
     const players=new Map([...box.querySelectorAll('.chat-media-player')].map(player=>[player.dataset.mediaKey,player]));
     pruneMediaCache();
-    if (currentRoom===null){for(const player of players.values())player.pause();box.innerHTML='<div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div>';updateLatestButton();return;}
+    if (currentRoom===null){for(const player of players.values())player.pause();box.innerHTML='<div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div>';updateLatestButton();updateSelectionUI();return;}
     if (!currentMessages.length) {
       for(const player of players.values())player.pause();
       box.innerHTML = '<div class="empty-chat">Сообщений пока нет</div>';
-      updateLatestButton();
+      updateLatestButton();updateSelectionUI();
       return;
     }
     let previousDay = null, previousMessage = null;
@@ -1385,7 +1607,7 @@
         date && previousMessage.date && Math.abs(date-previousMessage.date)<5*60*1000;
       previousDay=day; previousMessage={sender_id:m.sender_id,date};
       return `${newDay ? `<div class="message-date"><span>${esc(dayLabel(date))}</span></div>` : ''}
-        <div id="message-${m.id}" class="msg ${mine ? 'mine' : ''} ${grouped?'grouped':''}">
+        <div id="message-${m.id}" data-message-id="${m.id}" data-selectable="${selectable(m)?1:0}" class="msg ${mine ? 'mine' : ''} ${grouped?'grouped':''}">
           ${avatarMarkup(m.sender_avatar, m.sender_id, mine ? 'Я' : (m.sender_display_name || m.sender_username || m.sender_id))}
           <div class="msg-body">
             <div class="msg-head">
@@ -1394,9 +1616,9 @@
               ${m.pending ? '<span class="muted" title="Отправляется">⏳</span>' : mine ? readStatusMarkup(m) : ''}
             </div>
             ${plain?.reply ? `<button type="button" class="reply-quote" data-jump-message="${Number(plain.reply.id)||0}" ${Number(plain.reply.id)>0?'':'disabled'} aria-label="Перейти к исходному сообщению">${esc(plain.reply.author)}: ${esc(plain.reply.quote)}</button>` : ''}
-            ${forwarded ? `<div class="forward-label">↗ Переслано от ${esc(forwarded.author)} · ${esc(forwarded.room)}</div>` : ''}
+            ${forwarded ? `<div class="forward-label">↗ ${forwarded.author ? `Переслано от ${esc(forwarded.author)}` : 'Пересланное сообщение'}</div>` : ''}
             ${!m.pending && plain && currentRoom ? `<button type="button" class="quick-reply" data-reply="${m.id}" title="Ответить" aria-label="Быстрый ответ">↩︎</button>` : ''}
-            ${!m.pending ? `<details class="message-menu"><summary title="Действия с сообщением" aria-label="Действия с сообщением">⋯</summary><div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${plain?.type==='text' && currentRoom!==0 ? `<button type="button" class="msg-btn" onclick="forwardOwn(${m.id})">Переслать</button>` : ''}${plain?.type==='text' ? `<button type="button" class="msg-btn" data-copy-message="${m.id}">Копировать текст</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из избранного" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div></details>` : ''}
+            ${!m.pending ? `<details class="message-menu"><summary title="Действия с сообщением" aria-label="Действия с сообщением">⋯</summary><div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${forwardable(m) ? `<button type="button" class="msg-btn" onclick="forwardOwn(${m.id})">Переслать</button>` : ''}${selectable(m) ? `<button type="button" class="msg-btn" data-select-message="${m.id}">Выбрать</button>` : ''}${plain?.type==='text' ? `<button type="button" class="msg-btn" data-copy-message="${m.id}">Копировать текст</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из избранного" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div></details>` : ''}
             ${currentRoom===0 && m.source_room_name ? `<button type="button" class="favorite-source" onclick="openRoom(${m.source_room_id})">↗ ${esc(m.source_room_name)}</button>` : ''}
             <div class="msg-text">${body}</div>
             ${(m.reactions || []).length ? `<div class="msg-reactions">${m.reactions.map(reaction=>`<button type="button" class="msg-reaction ${reaction.mine?'mine':''}" aria-label="${esc(reaction.emoji)} ${reaction.count}" onclick="toggleReaction(${m.id},${JSON.stringify(reaction.emoji)},${reaction.mine})">${esc(reaction.emoji)} ${reaction.count}</button>`).join('')}</div>` : ''}
@@ -1418,6 +1640,7 @@
         box.scrollTop += restored.getBoundingClientRect().top - box.getBoundingClientRect().top - anchorOffset;
       }
     }
+    updateSelectionUI();
     updateLatestButton();
     scheduleReadCursor();
   }
@@ -1809,6 +2032,7 @@
     updateComposerTextState();
   }
   function switchComposer(nextRoom){
+    if(selecting)resetSelection();
     if(nextRoom!==currentRoom){stopVoiceForSwitch();clearMediaCache();switchAttachmentQueue(nextRoom);}
     const input=document.getElementById('msg-input');
     const previousEdit=activeEdit();
@@ -2161,13 +2385,13 @@
   async function sendFile(file,options={}){
     const rid=options.roomId || currentRoom;
     const quoted=Object.prototype.hasOwnProperty.call(options,'quoted') ? options.quoted : reply;
-    const extra=options.voiceNote ? {voice_note:options.voiceNote} : {};
+    const extra={...(options.voiceNote?{voice_note:options.voiceNote}:{}),...(options.forward?{forward:options.forward}:{})};
     if(!rid)throw Error('Сначала откройте чат.');
     if(file.size>200*1024*1024)throw Error('Максимальный размер файла — 200 МБ');
     // Older/cached templates may not contain the display preference yet.
     // Prefer inline images in that case instead of aborting the upload.
     const inlineImages=document.getElementById('show-images-inline')?.checked ?? true;
-    const displayMode=options.voiceNote?'inline':inlineImages?'inline':'link';
+    const displayMode=options.voiceNote?'inline':options.displayMode||(inlineImages?'inline':'link');
     if(currentRoom===rid){beforeId=null;keepMessagesAtBottom=true;}
     // Inline JSON/base64 encryption expands files several times and exceeds the
     // API packet limit well before 1 MiB. Use chunked encrypted uploads earlier.
@@ -2405,8 +2629,7 @@
     socket.on('chat_refresh',async(data={})=>{
       if (data.room_id) pendingRoomNotifications.set(Number(data.room_id), data.sender_id == null ? null : Number(data.sender_id));
       await loadRooms();
-      // The open room delivers individual messages over the room socket.
-      // Avoid replacing its complete DOM tree on every incoming message.
+      if(Number(data.room_id)===currentRoom)await refresh();
       const newUnread=rooms.some(r=>r.id!==currentRoom&&Number(r.unread_count||0)>0);
       if(newUnread)document.title='🟢 Новое сообщение · Чаты';
     });

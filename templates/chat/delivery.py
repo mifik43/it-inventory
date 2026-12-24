@@ -14,6 +14,8 @@ from templates.base.database_helper import db
 from templates.base.requirements import get_current_user
 from .chat_models import (
     ChatIdentity,
+    ChatAttachment,
+    ChatAttachmentChunk,
     ChatMessage,
     Contact,
     ChatRoom,
@@ -113,6 +115,26 @@ def key_vault():
         return Fernet(secret.encode("ascii"))
     except (ValueError, UnicodeEncodeError) as exc:
         raise RuntimeError("CHAT_KEY_ENCRYPTION_KEY must be a Fernet key") from exc
+
+
+def selected_message_ids():
+    data = request.get_json(silent=True) or {}
+    ids = data.get("message_ids")
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 50
+            or any(type(mid) is not int or not 0 < mid <= 2147483647 for mid in ids)
+            or len(set(ids)) != len(ids)):
+        abort(400)
+    return data, ids
+
+
+def delete_message_rows(ids):
+    # Explicit cleanup also covers isolated databases without FK cascades.
+    attachment_ids = db.select(ChatAttachment.id).where(ChatAttachment.message_id.in_(ids))
+    ChatAttachmentChunk.query.filter(ChatAttachmentChunk.attachment_id.in_(attachment_ids)).delete(synchronize_session=False)
+    ChatAttachment.query.filter(ChatAttachment.message_id.in_(ids)).delete(synchronize_session=False)
+    for model in (FavoriteMessage, PinnedMessage, ChatReaction, ChatPollVote):
+        model.query.filter(model.message_id.in_(ids)).delete(synchronize_session=False)
+    ChatMessage.query.filter(ChatMessage.id.in_(ids)).delete(synchronize_session=False)
 
 
 def register_delivery(bp):
@@ -299,22 +321,59 @@ def register_delivery(bp):
     @bp.delete("/api/messages/<int:mid>")
     def delete_message(mid):
         user = get_current_user()
-        msg = db.session.get(ChatMessage, mid)
-        if (
-            not msg
-            or msg.sender_id != user.id
-            or not user_can_access_room(user, db.session.get(ChatRoom, msg.room_id))
-        ):
+        msg = ChatMessage.query.filter_by(id=mid).with_for_update().first()
+        if (not msg or msg.sender_id != user.id
+                or not user_can_access_room(user, db.session.get(ChatRoom, msg.room_id))):
             abort(403)
-        ids = [p["user_id"] for p in roster(db.session.get(ChatRoom, msg.room_id))]
-        FavoriteMessage.query.filter_by(message_id=mid).delete()
-        PinnedMessage.query.filter_by(message_id=mid).delete()
-        ChatReaction.query.filter_by(message_id=mid).delete()
-        ChatPollVote.query.filter_by(message_id=mid).delete()
-        db.session.delete(msg)
+        room_id, sender_id = msg.room_id, user.id
+        recipients = [p["user_id"] for p in roster(db.session.get(ChatRoom, room_id))]
+        delete_message_rows([mid])
         db.session.commit()
-        notify_users(ids)
+        notify_users(recipients, room_id=room_id, sender_id=sender_id)
         return jsonify(ok=True)
+
+    @bp.post("/api/rooms/<int:rid>/messages/bulk-delete")
+    def delete_selected(rid):
+        user = get_current_user()
+        room = db.session.get(ChatRoom, rid)
+        if not user_can_access_room(user, room):
+            abort(403)
+        _, ids = selected_message_ids()
+        messages = ChatMessage.query.filter(ChatMessage.id.in_(ids), ChatMessage.room_id == rid).order_by(
+            ChatMessage.id).with_for_update().all()
+        # Validate the entire selection before any deletion.
+        if len(messages) != len(ids) or any(msg.sender_id != user.id for msg in messages):
+            abort(403)
+        recipients = [p["user_id"] for p in roster(room)]
+        sender_id = user.id
+        delete_message_rows(ids)
+        db.session.commit()
+        notify_users(recipients, room_id=rid, sender_id=sender_id)
+        return jsonify(deleted=ids)
+
+    @bp.post("/api/rooms/<int:rid>/favorites/bulk")
+    def favorite_selected(rid):
+        from .chat_routes import chat_state_insert
+        user = get_current_user()
+        if not user_can_access_room(user, db.session.get(ChatRoom, rid)):
+            abort(403)
+        data, ids = selected_message_ids()
+        if type(data.get("favorite")) is not bool:
+            abort(400)
+        messages = ChatMessage.query.filter(ChatMessage.id.in_(ids), ChatMessage.room_id == rid).order_by(
+            ChatMessage.id).with_for_update().all()
+        if len(messages) != len(ids):
+            abort(403)
+        if data["favorite"]:
+            stmt = chat_state_insert(FavoriteMessage).values([
+                {"user_id": user.id, "message_id": mid} for mid in ids
+            ])
+            db.session.execute(stmt.on_conflict_do_nothing(index_elements=["user_id", "message_id"]))
+        else:
+            FavoriteMessage.query.filter(FavoriteMessage.user_id == user.id, FavoriteMessage.message_id.in_(ids)).delete(
+                synchronize_session=False)
+        db.session.commit()
+        return jsonify(message_ids=ids, favorite=data["favorite"])
 
     @bp.route("/api/messages/<int:mid>", methods=["PATCH"])
     def edit_message(mid):

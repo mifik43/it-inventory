@@ -215,3 +215,18 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
     assert client.get('/chat/api/rooms').json[0]['push_muted']
     assert client.get('/chat/api/rooms').json[0]['preference_state'] == 'archived'
     assert client.delete('/chat/api/push').json == {'enabled':False}
+    # Multi-select operations are atomic and idempotent on PostgreSQL.
+    db.session.add_all([ChatMessage(id=mid, room_id=1, sender_id=1, counter=mid, ciphertext='test')
+                        for mid in (3, 4)])
+    db.session.commit()
+    favorite = '/chat/api/rooms/1/favorites/bulk'
+    delete = '/chat/api/rooms/1/messages/bulk-delete'
+    for _ in range(2):
+        assert client.post(favorite, json={'message_ids':[3, 4], 'favorite':True}).status_code == 200
+    assert set(client.get('/chat/api/favorites').json) == {3, 4}
+    assert client.post(delete, json={'message_ids':[1, 3]}).status_code == 403
+    assert db.session.get(ChatMessage, 3) is not None
+    db.session.remove()
+    assert client.post(delete, json={'message_ids':[3, 4]}).json == {'deleted':[3, 4]}
+    assert not client.get('/chat/api/favorites').json
+    assert db.session.get(ChatMessage, 1) is not None

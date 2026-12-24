@@ -8,7 +8,7 @@
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=39) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=40) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
@@ -56,6 +56,7 @@
           <button id="room-menu-search" type="button" role="menuitem">🔎 Поиск по чату</button>
           <button id="room-menu-pinned" type="button" role="menuitem">📌 Закреплённые</button>
           <button id="room-menu-media" type="button" role="menuitem">🖼 Медиа и файлы</button>
+          <button id="room-menu-select" type="button" role="menuitem">☑ Выбрать сообщения</button>
           <button id="transfer-room" type="button" role="menuitem" hidden>Передать права</button>
           <label id="room-cover-control" role="menuitem" hidden>Установить обложку<input id="room-cover-input" type="file" accept="image/jpeg,image/png,image/webp"></label>
           <button id="remove-room-cover" type="button" role="menuitem" hidden>Убрать обложку</button>
@@ -74,6 +75,15 @@
       <span id="history-status" role="status"></span><div id="history-results" data-ui="max-height-20dvh-overflow-auto"></div></details>
     <div id="messages"><div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div></div>
     <div class="history-bottom-action"><button hidden id="latest" type="button" aria-label="К последним сообщениям" title="К последним сообщениям">↓</button></div>
+    <div id="message-selection" hidden aria-label="Действия с выбранными сообщениями">
+      <div class="selection-top"><button id="selection-cancel" type="button" aria-label="Отменить выделение">✕</button><strong id="selection-count" aria-live="polite">Выбрано: 0</strong><button id="selection-all" type="button">Выбрать все</button></div>
+      <div class="selection-actions">
+        <button id="selection-forward" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c0-6 4-9 10-9h2V4l6 6-6 6v-4h-2c-4 0-7 2-10 5Z"/></svg> Переслать</button>
+        <button id="selection-copy" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg> Копировать</button>
+        <button id="selection-favorite" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg> <span class="selection-label">В избранное</span></button>
+        <button id="selection-delete" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6"/></svg> Удалить</button>
+      </div>
+    </div>
     <div id="reply-bar" hidden><div><strong>Ответ</strong><span id="reply-preview"></span></div><button id="reply-cancel" type="button" aria-label="Отменить ответ" title="Отменить ответ">×</button></div>
     <div id="edit-bar" hidden><div><strong>Редактирование сообщения</strong><span id="edit-preview"></span></div><button type="button" id="edit-cancel" aria-label="Отменить редактирование" title="Отменить редактирование">×</button></div>
     <div id="chat-action-toast" role="status" aria-live="polite" hidden></div>
@@ -138,9 +148,14 @@
     <div id="add-member-list"></div><button id="add-member-close" type="button">Закрыть</button>
   </div></div>
   <dialog id="forward-dialog" aria-labelledby="forward-title">
-    <h3 id="forward-title">Переслать сообщение</h3>
-    <div id="forward-room-list" class="forward-room-list"></div>
-    <button type="button" onclick="document.getElementById('forward-dialog').close()">Отмена</button>
+    <h3 id="forward-title">Переслать сообщения</h3>
+    <p id="forward-summary" class="muted"></p>
+    <label class="forward-search-label" for="forward-room-search">Кому переслать</label>
+    <input type="search" id="forward-room-search" placeholder="Найти чат…" autocomplete="off">
+    <div id="forward-room-list" class="forward-room-list" role="group" aria-label="Выбор чата"></div>
+    <label class="forward-hide-author"><input id="forward-hide-author" type="checkbox"> Скрыть имя отправителя</label>
+    <p class="muted" id="forward-progress" role="status" aria-live="polite"></p>
+    <div class="forward-actions"><button type="button" id="forward-cancel">Отмена</button><button type="button" id="forward-send" disabled>Переслать</button></div>
   </dialog>
   {% if can_broadcast %}<dialog id="broadcast-dialog" aria-labelledby="broadcast-title">
     <h3 id="broadcast-title">Рассылка в личные диалоги</h3>
@@ -158,6 +173,6 @@
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
   <script src="/static/chat/push.js?v=1"></script>
-  <script src="/static/chat/chat.js?v=44"></script>
+  <script src="/static/chat/chat.js?v=45"></script>
 </body>
 </html>
