@@ -73,23 +73,29 @@
                 </div>
             </div>
 
+            {% if can_manage_scripts %}
             <div class="mt-4 d-flex justify-content-between">
-                <a href="{{ url_for('script.script_run', script_id=script.id) }}" 
-                   class="btn btn-success">
-                    <i class="fas fa-play"></i> Выполнить скрипт
-                </a>
+                <form method="POST" action="{{ url_for('script.script_run', script_id=script.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ script_csrf }}">
+                    <button type="submit" class="btn btn-success">
+                        <i class="fas fa-play"></i> Выполнить скрипт
+                    </button>
+                </form>
                 <div class="btn-group">
-                    <a href="{{ url_for('script.script_edit', script_id=script.id) }}" 
+                    <a href="{{ url_for('script.script_edit', script_id=script.id) }}"
                        class="btn btn-warning">
                         <i class="fas fa-edit"></i> Редактировать
                     </a>
-                    <a href="{{ url_for('script.script_delete', script_id=script.id) }}" 
-                       class="btn btn-danger" 
-                       onclick="return confirm('Удалить скрипт?')">
-                        <i class="fas fa-trash"></i> Удалить
-                    </a>
+                    <form method="POST" action="{{ url_for('script.script_delete', script_id=script.id) }}" class="d-inline"
+                          onsubmit="return confirm('Удалить скрипт?')">
+                        <input type="hidden" name="csrf_token" value="{{ script_csrf }}">
+                        <button type="submit" class="btn btn-danger">
+                            <i class="fas fa-trash"></i> Удалить
+                        </button>
+                    </form>
                 </div>
             </div>
+            {% endif %}
         </div>
     </div>
 </div>

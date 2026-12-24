@@ -12,6 +12,7 @@
                 </div>
                 <div class="card-body">
                     <form method="POST" action="{{ url_for('script.script_edit', script_id=script.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ script_csrf }}">
                         <div class="row">
                             <div class="col-md-6">
                                 <div class="mb-3">
@@ -73,7 +74,7 @@
                                 <li>Все скрипты выполняются на сервере с ограниченными правами</li>
                                 <li>Время выполнения ограничено 5 минутами</li>
                                 <li>Все действия логируются</li>
-                                <li>Доступ к выполнению скриптов имеют только администраторы</li>
+                                <li>Доступ к выполнению скриптов имеют только пользователи с правом управления скриптами</li>
                             </ul>
                         </div>
 

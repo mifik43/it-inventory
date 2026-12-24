@@ -90,9 +90,14 @@
             <div class="text-center py-4">
                 <i class="fas fa-history fa-3x text-muted mb-3"></i>
                 <p class="text-muted">Нет данных о выполнении этого скрипта</p>
-                <a href="{{ url_for('script.script_run', script_id=script.id) }}" class="btn btn-primary">
-                    <i class="fas fa-play"></i> Запустить скрипт
-                </a>
+                {% if can_manage_scripts %}
+                <form method="POST" action="{{ url_for('script.script_run', script_id=script.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ script_csrf }}">
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-play"></i> Запустить скрипт
+                    </button>
+                </form>
+                {% endif %}
             </div>
             {% endif %}
         </div>
