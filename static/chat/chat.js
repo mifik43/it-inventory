@@ -255,19 +255,6 @@
     }
     return {ciphertext, envelopes, keys};
   }
-  window.editOwn = async function(id) {
-    const message = currentMessages.find(item => item.id === id);
-    const plain = message && (message.plaintext || tryDecrypt(message, legacy));
-    if (!plain || plain.type !== 'text') { alert('Редактировать можно только текстовые сообщения.'); return; }
-    const text = prompt('Изменить сообщение:', plain.text || '');
-    if (text === null || !text.trim()) return;
-    try {
-      await api(`/api/messages/${id}`, {method:'PATCH', body:JSON.stringify(await encryptForRoom(message.room_id, {...plain, text}))});
-      const current = currentMessages.find(item=>item.id===id);
-      if (current) { current.plaintext={...plain, text}; current.edited_at=new Date().toISOString(); }
-      await refresh();
-    } catch (error) { alert('Не удалось изменить сообщение: '+error.message); }
-  };
   window.deleteOwn = async function(id) {
     if (!confirm('Удалить сообщение у всех участников? Это действие необратимо.')) return;
     try { await api(`/api/messages/${id}`, {method:'DELETE'}); currentMessages=currentMessages.filter(item=>item.id!==id); await refresh(); }
@@ -817,7 +804,7 @@
   let reply=null;
   let forwardMessageId=null;
   function setReply(value){reply=value;document.getElementById('reply-bar').hidden=!value;
-    document.getElementById('reply-preview').textContent=value?`Ответ ${value.author}: ${value.quote}`:'';}
+    document.getElementById('reply-preview').textContent=value?`${value.author}: ${value.quote}`:'';}
   async function jumpToMessage(messageId){
     messageId=Number(messageId);if(!Number.isSafeInteger(messageId)||messageId<1)return;
     if(currentMessages.some(message=>message.id===messageId)){
@@ -1010,14 +997,42 @@
     } catch(error){alert('Не удалось создать опрос: '+error.message);}
   };
   search.oninput=starredOnly.onchange=()=>{stopScan();renderMessages();};
+  function replyToMessage(id){
+    if(!currentRoom||!identity)return;
+    if(activeEdit()){showActionToast('Сначала завершите редактирование.');return;}
+    const msg=currentMessages.find(message=>message.id===id);
+    const plain=msg&&(msg.plaintext||tryDecrypt(msg));
+    if(!plain||msg.pending)return;
+    setReply({id:msg.id,author:msg.sender_display_name || msg.sender_username,
+      quote:String(plain.type==='file'?fileLabel(plain):plain.text || plain.name || '').slice(0,160)});
+    document.getElementById('msg-input').focus();
+  }
   document.getElementById('messages').addEventListener('click',e=>{
     const jump=e.target.closest('[data-jump-message]');
     if(jump){if(Number(jump.dataset.jumpMessage)>0)jumpToMessage(jump.dataset.jumpMessage);return;}
-    const btn=e.target.closest('[data-reply]');if(!btn)return;
-    const msg=currentMessages.find(m=>m.id===Number(btn.dataset.reply)), plain=msg && tryDecrypt(msg);
-    if(!plain)return;setReply({id:msg.id,author:msg.sender_display_name || msg.sender_username,quote:String(plain.type==='file'?fileLabel(plain):plain.text || plain.name || '').slice(0,160)});
-    document.getElementById('msg-input').focus();
+    const copy=e.target.closest('[data-copy-message]');
+    if(copy){copyMessage(Number(copy.dataset.copyMessage));return;}
+    const btn=e.target.closest('[data-reply]');if(btn)replyToMessage(Number(btn.dataset.reply));
   });
+  // A deliberate horizontal swipe on the message itself replies without
+  // intercepting vertical scrolling, playback, links or other controls.
+  let replyGesture=null;
+  messagesBox.addEventListener('touchstart',event=>{
+    if(event.touches.length!==1||event.target.closest('button,a,audio,video,input,textarea,.message-menu')){replyGesture=null;return;}
+    const row=event.target.closest('.msg[id]');
+    if(!row){replyGesture=null;return;}
+    const touch=event.changedTouches[0];
+    replyGesture={id:Number(row.id.replace('message-','')),touch:touch.identifier,x:touch.clientX,y:touch.clientY};
+  },{passive:true});
+  messagesBox.addEventListener('touchcancel',()=>{replyGesture=null;},{passive:true});
+  messagesBox.addEventListener('touchend',event=>{
+    const gesture=replyGesture;replyGesture=null;
+    if(!gesture)return;
+    const touch=[...event.changedTouches].find(item=>item.identifier===gesture.touch);
+    if(!touch)return;
+    const dx=Math.abs(touch.clientX-gesture.x),dy=Math.abs(touch.clientY-gesture.y);
+    if(dx>=62&&dy<dx*.4)replyToMessage(gesture.id);
+  },{passive:true});
   const mediaCache = new Map();
   function mediaKey(message){return `${message.room_id}:${message.id}`;}
   function voiceDuration(plain){
@@ -1380,7 +1395,8 @@
             </div>
             ${plain?.reply ? `<button type="button" class="reply-quote" data-jump-message="${Number(plain.reply.id)||0}" ${Number(plain.reply.id)>0?'':'disabled'} aria-label="Перейти к исходному сообщению">${esc(plain.reply.author)}: ${esc(plain.reply.quote)}</button>` : ''}
             ${forwarded ? `<div class="forward-label">↗ Переслано от ${esc(forwarded.author)} · ${esc(forwarded.room)}</div>` : ''}
-            ${!m.pending ? `<details class="message-menu"><summary title="Действия с сообщением" aria-label="Действия с сообщением">⋯</summary><div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${plain?.type==='text' && currentRoom!==0 ? `<button type="button" class="msg-btn" onclick="forwardOwn(${m.id})">Переслать</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из избранного" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div></details>` : ''}
+            ${!m.pending && plain && currentRoom ? `<button type="button" class="quick-reply" data-reply="${m.id}" title="Ответить" aria-label="Быстрый ответ">↩︎</button>` : ''}
+            ${!m.pending ? `<details class="message-menu"><summary title="Действия с сообщением" aria-label="Действия с сообщением">⋯</summary><div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${plain?.type==='text' && currentRoom!==0 ? `<button type="button" class="msg-btn" onclick="forwardOwn(${m.id})">Переслать</button>` : ''}${plain?.type==='text' ? `<button type="button" class="msg-btn" data-copy-message="${m.id}">Копировать текст</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из избранного" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div></details>` : ''}
             ${currentRoom===0 && m.source_room_name ? `<button type="button" class="favorite-source" onclick="openRoom(${m.source_room_id})">↗ ${esc(m.source_room_name)}</button>` : ''}
             <div class="msg-text">${body}</div>
             ${(m.reactions || []).length ? `<div class="msg-reactions">${m.reactions.map(reaction=>`<button type="button" class="msg-reaction ${reaction.mine?'mine':''}" aria-label="${esc(reaction.emoji)} ${reaction.count}" onclick="toggleReaction(${m.id},${JSON.stringify(reaction.emoji)},${reaction.mine})">${esc(reaction.emoji)} ${reaction.count}</button>`).join('')}</div>` : ''}
@@ -1604,8 +1620,154 @@
   window.addEventListener('error', event => console.error('[chat] client error', event.error || event.message));
 
   // Drafts stay in this tab's memory; no plaintext is written to storage.
-  const drafts=new Map();
+  const drafts=new Map(), editSessions=new Map();
   const composerInput=document.getElementById('msg-input');
+  const editBar=document.getElementById('edit-bar');
+  const editPreview=document.getElementById('edit-preview');
+  const editCancel=document.getElementById('edit-cancel');
+  const sendMessageButton=document.getElementById('send-message');
+  const emojiPicker=document.getElementById('emoji-picker');
+  let toastTimer=0;
+  function showActionToast(text){
+    const toast=document.getElementById('chat-action-toast');
+    toast.textContent=text;toast.hidden=false;clearTimeout(toastTimer);
+    toastTimer=setTimeout(()=>{toast.hidden=true;},2200);
+  }
+  function activeEdit(){return editSessions.get(currentRoom)||null;}
+  function saveNormalDraft(roomId){
+    if(!roomId)return;
+    if(composerInput.value||reply)drafts.set(roomId,{text:composerInput.value,reply});
+    else drafts.delete(roomId);
+  }
+  function restoreNormalDraft(roomId){
+    const draft=drafts.get(roomId);
+    composerInput.value=draft?.text||'';
+    setReply(draft?.reply||null);
+    updateComposer();
+    composerInput.focus();
+  }
+  function renderComposerMode(){
+    const edit=activeEdit();
+    const available=Boolean(currentRoom&&identity);
+    const hasText=Boolean(composerInput.value.trim());
+    editBar.hidden=!edit;
+    editPreview.textContent=edit?.original||'';
+    editCancel.disabled=Boolean(edit?.saving);
+    composerInput.readOnly=Boolean(edit?.saving);
+    sendMessageButton.hidden=!hasText&&!edit;
+    sendMessageButton.textContent=edit?'✓':'➤';
+    sendMessageButton.title=edit?'Сохранить изменения':'Отправить';
+    sendMessageButton.setAttribute('aria-label',sendMessageButton.title);
+    document.getElementById('composer-shortcuts').textContent=edit?'Enter — сохранить · Esc — отменить':'Enter — отправить · Shift+Enter — перенос';
+    sendMessageButton.disabled=!available||!hasText||Boolean(edit?.saving);
+    document.getElementById('voice-record').hidden=hasText||Boolean(edit);
+    document.getElementById('attach-button').disabled=!available||Boolean(edit);
+    document.getElementById('file-input').disabled=!available||Boolean(edit);
+    emojiPicker.setAttribute('aria-disabled',String(!available||Boolean(edit?.saving)));
+    if(!available||edit?.saving)emojiPicker.open=false;
+  }
+  window.editOwn=function(id){
+    const message=currentMessages.find(item=>item.id===id);
+    const plain=message&&(message.plaintext||tryDecrypt(message,legacy));
+    if(!identity||!currentRoom||message?.sender_id!==ME||message.room_id!==currentRoom||plain?.type!=='text'){
+      showActionToast('Редактировать можно только свои текстовые сообщения.');return;
+    }
+    const previous=activeEdit();
+    if(previous?.saving)return;
+    if(previous?.id===id){composerInput.focus();return;}
+    if(previous && composerInput.value!==previous.original &&
+      !confirm('Отменить текущее редактирование и изменить другое сообщение?'))return;
+    if(!previous)saveNormalDraft(currentRoom);
+    if(voiceSession?.roomId===currentRoom)stopVoiceForSwitch();
+    setReply(null);
+    const original=String(plain.text||'');
+    editSessions.set(currentRoom,{id,roomId:currentRoom,plain,original,text:original,saving:false});
+    composerInput.value=original;
+    updateComposer();
+    composerInput.focus();
+    composerInput.setSelectionRange(original.length,original.length);
+  };
+  function cancelEdit(){
+    const edit=activeEdit();
+    if(!edit||edit.saving)return;
+    editSessions.delete(edit.roomId);
+    restoreNormalDraft(edit.roomId);
+  }
+  editCancel.onclick=cancelEdit;
+  async function saveEdit(){
+    const edit=activeEdit(),text=composerInput.value.trim();
+    if(!edit||edit.saving||!text||!identity)return;
+    if(text===edit.original.trim()){cancelEdit();return;}
+    edit.saving=true;edit.text=composerInput.value;
+    updateComposer();
+    try{
+      await api(`/api/messages/${edit.id}`,{method:'PATCH',body:JSON.stringify(await encryptForRoom(edit.roomId,{...edit.plain,text}))});
+      if(editSessions.get(edit.roomId)===edit)editSessions.delete(edit.roomId);
+      if(currentRoom===edit.roomId){restoreNormalDraft(edit.roomId);await refresh();}
+      else await loadRooms();
+      showActionToast('Сообщение изменено');
+    }catch(error){showActionToast('Не удалось изменить сообщение: '+error.message);}
+    finally{edit.saving=false;if(currentRoom===edit.roomId)updateComposer();}
+  }
+  async function copyMessage(id){
+    const message=currentMessages.find(item=>item.id===id);
+    const plain=message&&(message.plaintext||tryDecrypt(message,legacy));
+    if(plain?.type!=='text')return;
+    const text=String(plain.text||'');
+    try{
+      if(!navigator.clipboard?.writeText)throw Error('clipboard unavailable');
+      await navigator.clipboard.writeText(text);
+      showActionToast('Сообщение скопировано');
+    }catch(_){
+      const temp=document.createElement('textarea'),active=document.activeElement;
+      temp.value=text;temp.style.position='fixed';temp.style.left='-9999px';document.body.append(temp);
+      temp.select();let copied=false;
+      try{copied=document.execCommand('copy');}catch(_){}
+      temp.remove();if(active?.isConnected)active.focus({preventScroll:true});
+      showActionToast(copied?'Сообщение скопировано':'Не удалось скопировать сообщение');
+    }
+  }
+  const emojiCategories={
+    'Недавние':[],
+    'Лица':['😀','😃','😄','😁','😆','😅','😂','🤣','🙂','🙃','😉','😊','🥰','😍','🤩','😘','😋','😎','🤔','🤭','🤫','😴','😮','😢','😭','😡','🥺','🙄'],
+    'Жесты':['👍','👎','👏','🙌','🙏','🤝','💪','👋','👌','✌️','🤞','🤟','☝️','✋','🫶'],
+    'Сердца':['❤️','🧡','💛','💚','💙','💜','🖤','🤍','💔','💕','💖','💯','✨','🔥'],
+    'Работа':['✅','❌','⚠️','❗','❓','📌','📝','📎','💻','📱','🔧','🛠️','🗓️','⏰','📊','🔒','🔔','🚀'],
+    'Праздник':['🎉','🎊','🎂','🎁','🏆','🎈','⭐','🌟','☀️','🌈','☕','🍕','🍰','🥳']
+  };
+  let emojiCategory='Лица';
+  function renderEmojis(){
+    const categories=document.getElementById('emoji-categories'),grid=document.getElementById('emoji-grid');
+    categories.replaceChildren();grid.replaceChildren();
+    for(const category of Object.keys(emojiCategories)){
+      if(category==='Недавние'&&!emojiCategories[category].length)continue;
+      const button=document.createElement('button');button.type='button';button.textContent=category;
+      button.setAttribute('aria-pressed',String(category===emojiCategory));
+      button.onclick=()=>{emojiCategory=category;renderEmojis();};categories.append(button);
+    }
+    for(const value of emojiCategories[emojiCategory]){
+      const button=document.createElement('button');button.type='button';button.textContent=value;
+      button.setAttribute('aria-label','Вставить '+value);
+      button.onclick=()=>{
+        if(!currentRoom||!identity||activeEdit()?.saving)return;
+        const start=composerInput.selectionStart??composerInput.value.length,end=composerInput.selectionEnd??start;
+        if(composerInput.value.length-(end-start)+value.length>composerInput.maxLength)return;
+        composerInput.setRangeText(value,start,end,'end');
+        const recent=emojiCategories['Недавние'];
+        emojiCategories['Недавние']=[value,...recent.filter(item=>item!==value)].slice(0,16);
+        composerInput.dispatchEvent(new Event('input',{bubbles:true}));
+        renderEmojis();composerInput.focus();
+      };grid.append(button);
+    }
+  }
+  renderEmojis();
+  emojiPicker.addEventListener('toggle',()=>{if(emojiPicker.open&&emojiPicker.getAttribute('aria-disabled')==='true')emojiPicker.open=false;});
+  document.addEventListener('click',event=>{if(!event.target.closest('.emoji-picker')&&!event.target.closest('#msg-input'))emojiPicker.open=false;});
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape')return;
+    if(emojiPicker.open){emojiPicker.open=false;event.preventDefault();}
+    else if(activeEdit() && !document.querySelector('dialog[open]')){cancelEdit();event.preventDefault();}
+  });
   const messageCounter=document.getElementById('message-counter');
   function updateComposerTextState(){
     const length=[...composerInput.value].length;
@@ -1615,8 +1777,17 @@
     composerInput.style.height='auto';
     composerInput.style.height=`${Math.min(composerInput.scrollHeight, 180)}px`;
     composerInput.classList.toggle('has-text', Boolean(composerInput.value.trim()));
+    if(activeEdit())activeEdit().text=composerInput.value;
+    renderComposerMode();
   }
   composerInput.addEventListener('input', updateComposerTextState);
+  composerInput.addEventListener('keydown', event=>{
+    if(event.key!=='ArrowUp'||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||
+       event.isComposing||composerInput.value||reply||activeEdit()||!currentRoom||!identity)return;
+    const message=[...currentMessages].reverse().find(item=>item.sender_id===ME && !item.pending &&
+      item.room_id===currentRoom && (item.plaintext||tryDecrypt(item,legacy))?.type==='text');
+    if(message){event.preventDefault();window.editOwn(message.id);}
+  });
   updateComposerTextState();
   function updateComposer(){
     const hint=document.getElementById('composer-hint');
@@ -1626,13 +1797,22 @@
     document.querySelectorAll('#input-bar button').forEach(b=>b.disabled=!currentRoom || !identity);
     renderVoiceComposer();
     renderAttachmentQueue();
+    updateComposerTextState();
   }
   function switchComposer(nextRoom){
     if(nextRoom!==currentRoom){stopVoiceForSwitch();clearMediaCache();switchAttachmentQueue(nextRoom);}
     const input=document.getElementById('msg-input');
-    if(currentRoom && (input.value || reply))drafts.set(currentRoom,{text:input.value,reply});
-    else drafts.delete(currentRoom);
-    resetTools();const draft=drafts.get(nextRoom);input.value=draft?.text || '';setReply(draft?.reply || null);updateComposerTextState();
+    const previousEdit=activeEdit();
+    if(previousEdit)previousEdit.text=input.value;
+    else saveNormalDraft(currentRoom);
+    emojiPicker.open=false;
+    resetTools();
+    const draft=drafts.get(nextRoom),edit=editSessions.get(nextRoom);
+    input.value=edit?.text ?? draft?.text ?? '';
+    setReply(edit?null:(draft?.reply||null));
+    // currentRoom is assigned by openRoom/showRoom after this call.
+    composerInput.style.height='auto';
+    composerInput.style.height=`${Math.min(composerInput.scrollHeight,180)}px`;
   }
   async function openRoom(roomId) {
     const room = rooms.find(r => r.id === roomId);
@@ -1814,18 +1994,6 @@
     }
   }
 
-  async function editOwn(id) {
-    const message = currentMessages.find(item => item.id === id);
-    const plain = message && (message.plaintext || tryDecrypt(message, legacy));
-    if (!plain || plain.type !== 'text') { alert('Редактировать можно только текстовые сообщения.'); return; }
-    const text = prompt('Изменить сообщение:', plain.text || '');
-    if (text === null || !text.trim()) return;
-    try {
-      await api(`/api/messages/${id}`, {method:'PATCH', body:JSON.stringify(await encryptForRoom(message.room_id, {...plain, text}))});
-      await refresh();
-    } catch (error) { alert('Не удалось изменить сообщение: '+error.message); }
-  }
-  window.editOwn = editOwn;
   // ---------- DM ----------
   async function openDM(userId) {
     try {
@@ -1965,13 +2133,20 @@
   window.addContactPrompt = addContactPrompt;
   let busy = false;
   window.sendFromInput = async () => {
+    if(activeEdit()){await saveEdit();return;}
     const input = document.getElementById('msg-input'), text = input.value.trim(), rid = currentRoom;
     if (!text || busy || !rid || !identity) return;
     busy = true;
     const quoted=reply;
     keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
-    try {beforeId=null;await send(rid,{type:'text',text,...(quoted?{reply:quoted}:{})});stickToBottomSoon(); if(currentRoom===rid && reply===quoted)setReply(null); if(currentRoom===rid && input.value.trim()===text) { input.value=''; updateComposerTextState(); }
-      if(currentRoom!==rid && drafts.get(rid)?.text.trim()===text && drafts.get(rid)?.reply===quoted) drafts.delete(rid);}
+    try {
+      beforeId=null;await send(rid,{type:'text',text,...(quoted?{reply:quoted}:{})});
+      if(currentRoom===rid)stickToBottomSoon();
+      if(currentRoom===rid&&!activeEdit()){
+        if(reply===quoted)setReply(null);
+        if(input.value.trim()===text){input.value='';updateComposerTextState();}
+      }else if(drafts.get(rid)?.text.trim()===text&&drafts.get(rid)?.reply===quoted)drafts.delete(rid);
+    }
     catch(e){alert(e.message);} finally {busy=false;}
   };
   async function sendFile(file,options={}){
@@ -2025,9 +2200,9 @@
     const active=voiceSession?.roomId===currentRoom ? voiceSession : null;
     const draft=voiceDrafts.get(currentRoom),sending=voiceSending.has(currentRoom);
     const supported=canRecordVoice();
-    voiceRecordButton.disabled=!currentRoom||!identity||!supported||Boolean(voiceSession)||Boolean(draft)||sending;
+    voiceRecordButton.disabled=!currentRoom||!identity||!supported||Boolean(voiceSession)||Boolean(draft)||sending||Boolean(activeEdit());
     voiceRecordButton.title=supported?'Записать голосовое сообщение':'Запись требует HTTPS и поддержку микрофона в браузере';
-    voicePanel.hidden=!(active||draft||sending);
+    voicePanel.hidden=Boolean(activeEdit())||!(active||draft||sending);
     voicePanel.classList.toggle('recording',active?.state==='recording');
     voiceStopButton.hidden=active?.state!=='recording';
     voiceStopButton.disabled=active?.state!=='recording';
@@ -2036,7 +2211,8 @@
     voiceSendButton.hidden=!draft;
     voiceSendButton.disabled=sending||!draft||!identity;
     voiceSendButton.textContent=sending?'Отправка…':'Отправить голосовое';
-    voicePreview.hidden=!draft;
+    voicePreview.hidden=!draft||Boolean(activeEdit());
+    if(activeEdit())voicePreview.pause();
     if(draft && voicePreview.getAttribute('src')!==draft.url){
       voicePreview.src=draft.url;
     }else if(!draft && voicePreview.hasAttribute('src')){
@@ -2090,7 +2266,7 @@
     stopVoiceSession(voiceSession.state==='requesting');
   }
   voiceRecordButton.onclick=async()=>{
-    if(!canRecordVoice()||!currentRoom||!identity||voiceSession||voiceDrafts.has(currentRoom))return;
+    if(!canRecordVoice()||!currentRoom||!identity||voiceSession||voiceDrafts.has(currentRoom)||activeEdit())return;
     const session={roomId:currentRoom,state:'requesting',parts:[],bytes:0,cancelled:false};
     voiceSession=session;renderVoiceComposer();
     try {
@@ -2126,7 +2302,7 @@
   };
   voiceSendButton.onclick=async()=>{
     const rid=currentRoom,draft=voiceDrafts.get(rid);
-    if(!draft||voiceSending.has(rid)||!identity)return;
+    if(!draft||voiceSending.has(rid)||!identity||activeEdit())return;
     voiceSending.add(rid);renderVoiceComposer();
     try {
       await sendFile(draft.file,{roomId:rid,quoted:reply,voiceNote:{duration_ms:draft.duration}});
@@ -2158,7 +2334,7 @@
     return `${(bytes/1024/1024).toFixed(1)} МБ`;
   }
   function renderAttachmentQueue(){
-    attachmentQueueEl.hidden=attachmentQueue.length===0;
+    attachmentQueueEl.hidden=attachmentQueue.length===0||Boolean(activeEdit());
     attachmentList.replaceChildren();
     const queuedFiles=[...attachmentQueue];
     queuedFiles.forEach((file,index)=>{
@@ -2171,18 +2347,19 @@
       remove.disabled=attachmentsSending;remove.onclick=()=>{const currentIndex=attachmentQueue.indexOf(file);if(currentIndex>=0)attachmentQueue.splice(currentIndex,1);renderAttachmentQueue();};
       item.append(name,size,remove);attachmentList.append(item);
     });
-    sendAttachmentsButton.disabled=attachmentsSending||attachmentQueue.length===0||!currentRoom||!identity;
+    sendAttachmentsButton.disabled=attachmentsSending||attachmentQueue.length===0||!currentRoom||!identity||Boolean(activeEdit());
     sendAttachmentsButton.textContent=attachmentsSending?'Отправка…':`Отправить файлы (${attachmentQueue.length})`;
   }
   let attachmentsSending=false;
   document.getElementById('file-input').onchange=e=>{
+    if(activeEdit()){e.target.value='';return;}
     for(const file of e.target.files){
       if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);
     }
     e.target.value='';renderAttachmentQueue();
   };
   sendAttachmentsButton.onclick=async()=>{
-    if(attachmentsSending||!currentRoom||!identity)return;
+    if(attachmentsSending||!currentRoom||!identity||activeEdit())return;
     const rid=currentRoom,queue=attachmentQueue;
     let quoted=reply;
     attachmentsSending=true;renderAttachmentQueue();
@@ -2198,7 +2375,7 @@
   dropTarget.addEventListener('dragenter',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();dragDepth++;dropTarget.classList.add('chat-drop-active');});
   dropTarget.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault();});
   dropTarget.addEventListener('dragleave',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();if(--dragDepth<=0){dragDepth=0;dropTarget.classList.remove('chat-drop-active');}});
-  dropTarget.addEventListener('drop',e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;dropTarget.classList.remove('chat-drop-active');for(const file of e.dataTransfer.files)if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);renderAttachmentQueue();});
+  dropTarget.addEventListener('drop',e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;dropTarget.classList.remove('chat-drop-active');if(activeEdit()){showActionToast('Сначала завершите редактирование.');return;}for(const file of e.dataTransfer.files)if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);renderAttachmentQueue();});
   window.setupBroadcast({api,send,refresh,ready:()=>Boolean(identity)});
   try {await initIdentity();} catch(e) {offerNewDeviceKey('Не удалось загрузить ключ: '+e.message+' Нажмите «Сгенерировать ключ», чтобы создать ключ на этом устройстве.');}
   updateComposer();

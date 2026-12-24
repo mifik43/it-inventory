@@ -273,6 +273,16 @@ try:
     )
     run(a, f"document.querySelector('.reply-quote[data-jump-message=\"{reply_id}\"]').click()")
     wait(a, f"return !!document.getElementById('message-{reply_id}')")
+    # Quick edit preserves the normal draft, and emoji enter the current composer.
+    run(a, "const input=document.getElementById('msg-input');input.value='Обычный черновик';input.dispatchEvent(new Event('input',{bubbles:true}));window.editOwn(Number(document.querySelector('.msg.mine [data-copy-message]').dataset.copyMessage))")
+    wait(a, "return !document.getElementById('edit-bar').hidden")
+    run(a, "document.getElementById('edit-cancel').click()")
+    assert run(a, "return document.getElementById('msg-input').value==='Обычный черновик'")
+    run(a, "document.getElementById('emoji-picker').open=true;document.querySelector('#emoji-grid button').click()")
+    assert run(a, "return document.getElementById('msg-input').value.length>'Обычный черновик'.length")
+    run(a, "const input=document.getElementById('msg-input');input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('emoji-picker').open=false;input.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}))")
+    wait(a, "return !document.getElementById('edit-bar').hidden")
+    run(a, "document.getElementById('edit-cancel').click()")
     # Record from the repository's existing test audio, never a real microphone.
     run(a, "document.getElementById('voice-record').click()")
     wait(a, "return document.getElementById('voice-status').textContent.includes('Запись голосового')")
@@ -327,7 +337,7 @@ try:
         b,
         "return document.querySelector('#messages').textContent.includes('Проверка связи') && document.querySelector('#messages').textContent.includes('Ответ с телефона')",
     )
-    print("PASS: broadcast access, room actions/colors, private drafts, current-chat and cross-chat history search, encrypted reply, encrypted voice, media gallery, desktop/mobile exchange and automatic key recovery", flush=True)
+    print("PASS: broadcast access, room actions/colors, private drafts, current-chat and cross-chat history search, encrypted reply, encrypted voice, emoji, inline edit, media gallery, desktop/mobile exchange and automatic key recovery", flush=True)
 
 finally:
     for i in ids:
