@@ -63,7 +63,9 @@ def wait(i, js):
 try:
     time.sleep(1)
     for uid in (1, 2):
-        opts = {"args": ["--headless", "--disable-dev-shm-usage", "--no-sandbox"]}
+        opts = {"args": ["--headless", "--disable-dev-shm-usage", "--no-sandbox",
+                         "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+                         "--use-file-for-fake-audio-capture=" + str(root / "static/chat/message-notification.wav")]}
         if uid == 2:
             opts["mobileEmulation"] = {
                 "deviceMetrics": {
@@ -271,6 +273,21 @@ try:
     )
     run(a, f"document.querySelector('.reply-quote[data-jump-message=\"{reply_id}\"]').click()")
     wait(a, f"return !!document.getElementById('message-{reply_id}')")
+    # Record from the repository's existing test audio, never a real microphone.
+    run(a, "document.getElementById('voice-record').click()")
+    wait(a, "return document.getElementById('voice-status').textContent.includes('Запись голосового')")
+    time.sleep(1)
+    run(a, "document.getElementById('voice-stop').click()")
+    wait(a, "return !document.getElementById('voice-preview').hidden && document.getElementById('voice-preview').src.startsWith('blob:')")
+    assert run(a, "return !document.querySelector('.voice-message.is-voice-note')")
+    run(a, "document.getElementById('voice-send').click()")
+    wait(a, "return !!document.querySelector('.voice-message.is-voice-note audio') && document.getElementById('voice-panel').hidden")
+    wait(b, "return !!document.querySelector('.voice-message.is-voice-note audio')")
+    run(b, "document.getElementById('room-menu-media').click()")
+    wait(b, "return document.getElementById('media-gallery').open && document.getElementById('media-gallery-list').textContent.includes('Голосовое сообщение')")
+    run(b, "document.querySelector('#media-gallery-filters [data-media-filter=audio]').click()")
+    assert run(b, "return document.querySelectorAll('#media-gallery-list .gallery-file').length>=1")
+    run(b, "document.getElementById('media-gallery-close').click()")
     cmd("/session/" + a + "/refresh", {})
     wait(a, "return !!window.openRoom && document.querySelector('.room-name')!==null")
     run(a, "openRoom(1)")
@@ -310,7 +327,7 @@ try:
         b,
         "return document.querySelector('#messages').textContent.includes('Проверка связи') && document.querySelector('#messages').textContent.includes('Ответ с телефона')",
     )
-    print("PASS: broadcast access, room actions/colors, private drafts, current-chat and cross-chat history search, encrypted reply, desktop/mobile exchange and automatic key recovery", flush=True)
+    print("PASS: broadcast access, room actions/colors, private drafts, current-chat and cross-chat history search, encrypted reply, encrypted voice, media gallery, desktop/mobile exchange and automatic key recovery", flush=True)
 
 finally:
     for i in ids:

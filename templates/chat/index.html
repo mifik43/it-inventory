@@ -8,7 +8,7 @@
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=36) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=37) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
@@ -51,6 +51,7 @@
           <button id="room-menu-members" type="button" role="menuitem">👥 Участники</button>
           <button id="room-menu-search" type="button" role="menuitem">🔎 Поиск по чату</button>
           <button id="room-menu-pinned" type="button" role="menuitem">📌 Закреплённые</button>
+          <button id="room-menu-media" type="button" role="menuitem">🖼 Медиа и файлы</button>
           <button id="transfer-room" type="button" role="menuitem" hidden>Передать права</button>
           <label id="room-cover-control" role="menuitem" hidden>Установить обложку<input id="room-cover-input" type="file" accept="image/jpeg,image/png,image/webp"></label>
           <button id="remove-room-cover" type="button" role="menuitem" hidden>Убрать обложку</button>
@@ -82,9 +83,38 @@
       <textarea rows="1" id="msg-input" maxlength="8000" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
              onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendFromInput()}"></textarea>
       <div id="composer-meta"><span id="message-counter" aria-live="polite">0 / 8000</span><span>Enter — отправить · Shift+Enter — перенос</span></div>
+      <button disabled id="voice-record" type="button" title="Записать голосовое сообщение" aria-label="Записать голосовое сообщение">🎙</button>
       <button disabled class="send" onclick="sendFromInput()" title="отправить">➤</button>
+      <div id="voice-panel" hidden>
+        <div class="voice-panel-top"><span id="voice-indicator" aria-hidden="true">●</span><strong id="voice-status" role="status" aria-live="polite"></strong><span id="voice-timer"></span></div>
+        <audio id="voice-preview" controls preload="metadata" hidden aria-label="Предпрослушивание голосового сообщения"></audio>
+        <div class="voice-panel-actions">
+          <button id="voice-discard" type="button">Отмена</button>
+          <button id="voice-stop" type="button" hidden>■ Остановить</button>
+          <button id="voice-send" type="button" hidden>Отправить голосовое</button>
+        </div>
+      </div>
     </div>
   </div>
+
+  <dialog id="media-gallery" aria-labelledby="media-gallery-title">
+    <div class="media-dialog-header"><h3 id="media-gallery-title">Медиа и файлы</h3><button type="button" id="media-gallery-close" aria-label="Закрыть">×</button></div>
+    <div id="media-gallery-filters" role="group" aria-label="Тип вложений">
+      <button type="button" data-media-filter="all" aria-pressed="true">Все</button>
+      <button type="button" data-media-filter="image" aria-pressed="false">Фото</button>
+      <button type="button" data-media-filter="video" aria-pressed="false">Видео</button>
+      <button type="button" data-media-filter="audio" aria-pressed="false">Аудио</button>
+      <button type="button" data-media-filter="file" aria-pressed="false">Файлы</button>
+    </div>
+    <div id="media-gallery-list" aria-live="polite"></div>
+    <p id="media-gallery-status" role="status"></p>
+    <button id="media-gallery-more" type="button">Показать более ранние</button>
+  </dialog>
+  <dialog id="media-viewer" aria-label="Просмотр медиа">
+    <div class="media-dialog-header"><strong id="media-viewer-title"></strong><button type="button" id="media-viewer-close" aria-label="Закрыть">×</button></div>
+    <div id="media-viewer-content"></div>
+    <div class="media-viewer-actions"><button type="button" id="media-prev" aria-label="Предыдущее фото">←</button><a id="media-download" download>Скачать</a><button type="button" id="media-next" aria-label="Следующее фото">→</button></div>
+  </dialog>
 
   <div id="create-overlay" role="dialog" aria-label="Участники нового чата"><div>
     <b>Выберите участников</b><div id="create-users-list"></div>
@@ -114,6 +144,6 @@
   <script src="/static/js/socket.io.js"></script>
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
-  <script src="/static/chat/chat.js?v=41"></script>
+  <script src="/static/chat/chat.js?v=42"></script>
 </body>
 </html>

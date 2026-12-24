@@ -279,11 +279,11 @@
   function decodeMessage(m,key){
     const raw=b64decode(m.ciphertext);return JSON.parse(utf8dec(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key)));
   }
-  async function sendLargeAttachment(rid,file,quoted,displayMode='link'){
+  async function sendLargeAttachment(rid,file,quoted,displayMode='link',extra={}){
     const members=await api(`/api/rooms/${rid}/members`),keys={};
     for(const member of members)if(member.public_key)keys[member.user_id]=member.public_key;
     if(!keys[ME]||Object.keys(keys).length!==members.length)throw Error('Сначала все участники должны открыть чат и создать ключи.');
-    const chunkSize=256*1024,count=Math.ceil(file.size/chunkSize),metadata={type:'file',room_id:rid,sender_id:ME,name:file.name,mime:file.type||'application/octet-stream',size:file.size,chunk_count:count,display_mode:displayMode,...(quoted?{reply:quoted}:{})};
+    const chunkSize=256*1024,count=Math.ceil(file.size/chunkSize),metadata={type:'file',room_id:rid,sender_id:ME,name:file.name,mime:file.type||'application/octet-stream',size:file.size,chunk_count:count,display_mode:displayMode,...extra,...(quoted?{reply:quoted}:{})};
     const fileKey=S.randombytes_buf(32),messageKey=S.randombytes_buf(32),fileEnvelopes={},envelopes={};
     for(const [uid,pub] of Object.entries(keys)){let n=S.randombytes_buf(24);fileEnvelopes[uid]=b64encode(concat(n,S.crypto_box_easy(fileKey,n,b64decode(pub),myPriv)));n=S.randombytes_buf(24);envelopes[uid]=b64encode(concat(n,S.crypto_box_easy(messageKey,n,b64decode(pub),myPriv)));}
     const packet={keys,envelopes,ciphertext:'',message_type:'file',file_envelopes:fileEnvelopes,chunk_count:count,size:file.size};
@@ -297,18 +297,6 @@
       if(!response.ok)throw Error(`Ошибка загрузки части ${i+1}: HTTP ${response.status}`);status(`Загрузка файла: ${Math.round((i+1)/count*100)}%`);
     }
     await api(`/api/attachments/${created.id}/complete`,{method:'POST',body:JSON.stringify({})});await refresh();status('Файл отправлен.');
-  }
-  async function decryptLargeAttachment(message){
-    const plain=decodeMessage(message,unbox(message.envelope,message.sender_key));
-    const key=unbox(message.file_envelope,message.sender_key),parts=[];
-    for(let i=0;i<plain.chunk_count;i++){
-      const response=await fetch(`/chat/api/attachments/${message.attachment_id}/chunks/${i}`,{credentials:'same-origin',headers:{'X-Chat-User':String(ME)}});
-      if(!response.ok)throw Error('Не удалось получить файл.');
-      const raw=new Uint8Array(await response.arrayBuffer());
-      parts.push(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key));
-    }
-    const blob=new Blob(parts,{type:plain.mime||'application/octet-stream'}),url=URL.createObjectURL(blob);blobUrls.push(url);
-    return {...plain,download_url:url};
   }
   function tryDecrypt(m,oldKeys=legacy){
     if(!identity)return null;
@@ -348,7 +336,8 @@
   async function syncVisibleReadCursor() {
     const rid=currentRoom;
     if(!rid || document.hidden || beforeId || !identity || readInFlight.has(rid) ||
-       search.value.trim() || starredOnly.checked || !messagesBox.getClientRects().length) return;
+       search.value.trim() || starredOnly.checked || !messagesBox.getClientRects().length ||
+       document.getElementById('media-gallery').open || document.getElementById('media-viewer').open) return;
     const message=[...currentMessages].reverse().find(item=>Number(item.id)>0 && !item.pending);
     if(!message || !(message.plaintext || tryDecrypt(message,legacy))) return;
     const row=document.getElementById('message-'+message.id);
@@ -481,11 +470,6 @@
           ? previous.plaintext
           : tryDecrypt(message,old || []);
         if (previous && !previousVotesChanged) message.poll_votes = previousPollVotes;
-        if (previous?.download_url && previous.ciphertext === message.ciphertext) {
-          message.plaintext = previous.plaintext;
-          message.attachmentLoading = previous.attachmentLoading;
-          message.attachmentError = previous.attachmentError;
-        }
         if (previous) message._previousPosition = previous._previousPosition;
         else message._previousPosition = messagesBox.scrollHeight;
       }
@@ -777,7 +761,8 @@
     const plain = message.ciphertext ? tryDecrypt(message, []) : null;
     let text;
     if (plain?.type === 'text') text = plain.text || 'Сообщение';
-    else if (plain?.type === 'file') text = '📎 ' + (plain.name || 'Вложение');
+    else if (plain?.type === 'file') text = voiceDuration(plain) && mediaKind(plain)==='audio' ?
+      '🎙 Голосовое '+durationLabel(voiceDuration(plain)) : '📎 ' + (plain.name || 'Вложение');
     else if (plain?.type === 'poll') text = '📊 ' + (plain.poll?.question || 'Опрос');
     else if (plain?.type === 'contact') text = '👤 ' + (plain.contact?.name || 'Контакт');
     else if (message.message_type === 'file') text = '📎 Вложение';
@@ -1030,23 +1015,301 @@
     if(jump){if(Number(jump.dataset.jumpMessage)>0)jumpToMessage(jump.dataset.jumpMessage);return;}
     const btn=e.target.closest('[data-reply]');if(!btn)return;
     const msg=currentMessages.find(m=>m.id===Number(btn.dataset.reply)), plain=msg && tryDecrypt(msg);
-    if(!plain)return;setReply({id:msg.id,author:msg.sender_display_name || msg.sender_username,quote:String(plain.text || plain.name || '').slice(0,160)});
+    if(!plain)return;setReply({id:msg.id,author:msg.sender_display_name || msg.sender_username,quote:String(plain.type==='file'?fileLabel(plain):plain.text || plain.name || '').slice(0,160)});
     document.getElementById('msg-input').focus();
   });
-  let blobUrls = [];
-  async function decryptLargeAttachment(message){
-    const raw=b64decode(message.ciphertext),key=unbox(message.envelope,message.sender_key);
-    const plain=JSON.parse(utf8dec(S.crypto_secretbox_open_easy(raw.slice(24),raw.slice(0,24),key)));
+  const mediaCache = new Map();
+  function mediaKey(message){return `${message.room_id}:${message.id}`;}
+  function voiceDuration(plain){
+    const ms=Number(plain?.voice_note?.duration_ms);
+    return Number.isFinite(ms)&&ms>0&&ms<=10*60*1000 ? ms : 0;
+  }
+  function durationLabel(ms){
+    const seconds=Math.max(0,Math.round(Number(ms||0)/1000));
+    return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+  }
+  function mediaKind(plain){
+    const mime=String(plain?.mime||'').toLowerCase();
+    return mime.startsWith('image/')?'image':mime.startsWith('video/')?'video':mime.startsWith('audio/')?'audio':'file';
+  }
+  function clearMediaEntry(entry){
+    entry?.controller?.abort();
+    if(entry?.url)URL.revokeObjectURL(entry.url);
+  }
+  function clearMediaCache(){
+    closeMediaViewer();
+    closeMediaGallery();
+    for(const entry of mediaCache.values())clearMediaEntry(entry);
+    mediaCache.clear();
+  }
+  function pruneMediaCache(){
+    const keys=new Set(currentMessages.map(mediaKey));
+    for(const [key,entry] of mediaCache)if(!keys.has(key)){
+      if(viewerKey===key)closeMediaViewer();
+      clearMediaEntry(entry);mediaCache.delete(key);
+    }
+  }
+  function getMediaEntry(message, plain){
+    const key=mediaKey(message);
+    let entry=mediaCache.get(key);
+    if(entry)return entry;
+    entry={state:'idle',url:null,error:null,controller:null,bytes:0};
+    mediaCache.set(key,entry);
+    if(plain.data_b64){
+      try{
+        const blob=new Blob([b64decode(plain.data_b64)],{type:plain.mime||'application/octet-stream'});
+        entry.url=URL.createObjectURL(blob);entry.bytes=blob.size;entry.state='ready';
+      }catch(_){entry.state='error';entry.error='Не удалось прочитать вложение.';}
+    }
+    return entry;
+  }
+  async function decryptLargeAttachment(message, plain, signal){
+    const count=Number(plain.chunk_count), size=Number(plain.size);
+    const maxSize=200*1024*1024;
+    if(!Number.isInteger(count)||count<1||count>800||!Number.isInteger(size)||size<1||size>maxSize||
+       !/^[a-f0-9]{32}$/i.test(String(message.attachment_id||''))||!message.file_envelope)
+      throw Error('Некорректное зашифрованное вложение.');
     const fileKey=unbox(message.file_envelope,message.sender_key),parts=[];
-    for(let i=0;i<plain.chunk_count;i++){
-      const response=await fetch(`/chat/api/attachments/${message.attachment_id}/chunks/${i}`,{credentials:'same-origin',headers:{'X-Chat-User':String(ME)}});
+    let total=0;
+    for(let i=0;i<count;i++){
+      const response=await fetch(`/chat/api/attachments/${message.attachment_id}/chunks/${i}`,{
+        signal,credentials:'same-origin',headers:{'X-Chat-User':String(ME)}
+      });
       if(!response.ok)throw Error('Не удалось получить файл.');
       const encrypted=new Uint8Array(await response.arrayBuffer());
-      parts.push(S.crypto_secretbox_open_easy(encrypted.slice(24),encrypted.slice(0,24),fileKey));
+      if(encrypted.length<40||encrypted.length>256*1024+40)throw Error('Некорректная часть файла.');
+      const part=S.crypto_secretbox_open_easy(encrypted.slice(24),encrypted.slice(0,24),fileKey);
+      total+=part.length;
+      if(total>size)throw Error('Некорректный размер вложения.');
+      parts.push(part);
     }
-    const url=URL.createObjectURL(new Blob(parts,{type:plain.mime||'application/octet-stream'}));blobUrls.push(url);
-    return {...plain,download_url:url};
+    if(total!==size)throw Error('Размер вложения не совпадает.');
+    return new Blob(parts,{type:plain.mime||'application/octet-stream'});
   }
+  async function loadEncryptedMedia(messageId){
+    const message=currentMessages.find(item=>item.id===messageId);
+    const plain=message && (message.plaintext||tryDecrypt(message));
+    if(!plain || plain.type!=='file' || message.key_version!==-2)return;
+    const key=mediaKey(message),entry=getMediaEntry(message,plain);
+    if(entry.state==='ready'||entry.state==='loading')return;
+    if([...mediaCache.values()].some(item=>item.state==='loading')){
+      entry.state='error';entry.error='Сначала завершите текущую загрузку.';renderMessages();return;
+    }
+    entry.state='loading';entry.error=null;entry.controller=new AbortController();
+    renderMessages();
+    try{
+      const blob=await decryptLargeAttachment(message,plain,entry.controller.signal);
+      if(mediaCache.get(key)!==entry)return;
+      entry.url=URL.createObjectURL(blob);entry.bytes=blob.size;entry.state='ready';
+      // Keep at most a bounded set of loaded large files in memory. An active
+      // player or open viewer is left untouched until the user finishes with it.
+      let total=[...mediaCache.values()].reduce((sum,item)=>sum+item.bytes,0);
+      for(const [oldKey,old] of mediaCache){
+        if(total<=256*1024*1024)break;
+        const playing=[...document.querySelectorAll('.chat-media-player')].some(player=>player.dataset.mediaKey===oldKey&&!player.paused);
+        if(oldKey===key||oldKey===viewerKey||playing||!old.url)continue;
+        total-=old.bytes;clearMediaEntry(old);mediaCache.delete(oldKey);
+      }
+    }catch(error){
+      if(mediaCache.get(key)!==entry)return;
+      entry.state=error.name==='AbortError'?'idle':'error';
+      entry.error=error.name==='AbortError'?'Загрузка отменена.':error.message||'Не удалось получить вложение.';
+    }finally{
+      if(mediaCache.get(key)===entry){entry.controller=null;renderMessages();}
+    }
+  }
+  function fileLabel(plain){
+    const duration=voiceDuration(plain);
+    return duration && mediaKind(plain)==='audio' ? 'Голосовое сообщение · '+durationLabel(duration) : String(plain.name||'Вложение');
+  }
+  function fileMarkup(message,plain){
+    const entry=getMediaEntry(message,plain),id=Number(message.id);
+    const kind=mediaKind(plain),name=fileLabel(plain),duration=voiceDuration(plain);
+    const isVoice=kind==='audio'&&duration>0;
+    const size=formatFileSize(Number(plain.size)||0);
+    if(entry.state!=='ready'){
+      const canLoad=message.key_version===-2;
+      return `<div class="chat-file-card"><span class="chat-file-icon">${isVoice?'🎙':kind==='image'?'🖼':kind==='video'?'▶':'📎'}</span><div class="chat-file-info"><strong>${esc(name)}</strong><small>${esc(size)} · ${entry.state==='loading'?'Загрузка…':'Зашифрованный файл'}</small>${entry.error?`<small class="media-error">${esc(entry.error)}</small>`:''}</div>${canLoad?(entry.state==='loading'?`<button type="button" class="media-open-btn" data-cancel-media="${id}">Отмена</button>`:`<button type="button" class="media-open-btn" data-load-media="${id}">${entry.state==='error'?'Повторить':'Открыть'}</button>`):''}</div>`;
+    }
+    const url=entry.url,key=esc(mediaKey(message));
+    const download=`<a class="file-link" href="${url}" download="${esc(plain.name||'attachment')}">⇩ ${esc(isVoice?'Скачать':plain.name||'Скачать файл')} <span class="muted">(${esc(size)})</span></a>`;
+    if(kind==='audio')return `<div class="voice-message ${isVoice?'is-voice-note':''}"><div class="voice-message-heading"><span aria-hidden="true">${isVoice?'🎙':'♫'}</span><strong>${esc(name)}</strong></div><audio class="chat-media-player" data-media-key="${key}" controls preload="metadata" src="${url}" aria-label="${esc(name)}"></audio>${download}</div>`;
+    if(kind==='image' && plain.display_mode==='inline')return `<button class="chat-image-open" type="button" data-open-media="${id}" aria-label="Открыть изображение ${esc(plain.name)}"><img class="chat-image" src="${url}" alt="${esc(plain.name||'Изображение')}" loading="lazy" onerror="this.hidden=true;this.parentElement.classList.add('image-unavailable')"></button>${download}`;
+    if(kind==='video')return `<video class="chat-media-player chat-video" data-media-key="${key}" controls preload="metadata" playsinline src="${url}"></video><div class="media-file-actions"><button type="button" class="media-open-btn" data-open-media="${id}">Открыть видео</button>${download}</div>`;
+    if(kind==='image')return `<div class="media-file-actions"><button type="button" class="media-open-btn" data-open-media="${id}">Открыть фото</button>${download}</div>`;
+    return download;
+  }
+  const viewerDialog=document.getElementById('media-viewer');
+  const viewerContent=document.getElementById('media-viewer-content');
+  const galleryDialog=document.getElementById('media-gallery');
+  let viewerKey=null, galleryRoom=null, galleryVersion=0, galleryBefore=null, galleryDone=false, galleryBusy=false, galleryFilter='all', galleryItems=[], galleryError='';
+  const galleryUrls=[];
+  const galleryList=document.getElementById('media-gallery-list');
+  const galleryStatus=document.getElementById('media-gallery-status');
+  const galleryMore=document.getElementById('media-gallery-more');
+
+  function loadedImages(){
+    return currentMessages.filter(message=>{
+      const plain=message.plaintext||tryDecrypt(message);
+      return plain?.type==='file'&&mediaKind(plain)==='image'&&mediaCache.get(mediaKey(message))?.state==='ready';
+    });
+  }
+  function showMediaViewer(messageId){
+    const message=currentMessages.find(item=>item.id===messageId);
+    const plain=message && (message.plaintext||tryDecrypt(message));
+    const entry=message&&mediaCache.get(mediaKey(message));
+    if(!plain||entry?.state!=='ready'||!['image','video'].includes(mediaKind(plain)))return;
+    viewerKey=mediaKey(message);
+    const kind=mediaKind(plain);
+    const element=document.createElement(kind==='image'?'img':'video');
+    element.src=entry.url;
+    if(kind==='image')element.alt=String(plain.name||'Изображение');
+    else{element.controls=true;element.playsInline=true;element.preload='metadata';}
+    viewerContent.querySelector('video')?.pause();
+    viewerContent.replaceChildren(element);
+    document.getElementById('media-viewer-title').textContent=String(plain.name||'Медиа');
+    const download=document.getElementById('media-download');
+    download.href=entry.url;download.download=String(plain.name||'attachment');
+    const images=loadedImages(),index=images.findIndex(item=>mediaKey(item)===viewerKey);
+    document.getElementById('media-prev').disabled=kind!=='image'||index<=0;
+    document.getElementById('media-next').disabled=kind!=='image'||index<0||index>=images.length-1;
+    if(!viewerDialog.open)viewerDialog.showModal();
+  }
+  function closeMediaViewer(){
+    if(viewerDialog.open)viewerDialog.close();
+    viewerContent.querySelector('video')?.pause();
+    viewerContent.replaceChildren();viewerKey=null;
+    document.getElementById('media-download').removeAttribute('href');
+  }
+  function galleryImages(){return galleryItems.filter(item=>item.kind==='image'&&item.thumbnailUrl);}
+  function showGalleryImage(messageId){
+    const images=galleryImages(),index=images.findIndex(item=>item.id===messageId),item=images[index];
+    if(!item)return;
+    viewerKey='gallery:'+item.id;
+    const image=document.createElement('img');image.src=item.thumbnailUrl;image.alt=item.name;
+    viewerContent.querySelector('video')?.pause();viewerContent.replaceChildren(image);
+    document.getElementById('media-viewer-title').textContent=item.name;
+    const download=document.getElementById('media-download');
+    download.href=item.thumbnailUrl;download.download=item.name;
+    document.getElementById('media-prev').disabled=index<=0;
+    document.getElementById('media-next').disabled=index>=images.length-1;
+    if(!viewerDialog.open)viewerDialog.showModal();
+  }
+  function stepMediaViewer(delta){
+    if(viewerKey?.startsWith('gallery:')){
+      const images=galleryImages(),index=images.findIndex(item=>'gallery:'+item.id===viewerKey);
+      if(index>=0&&images[index+delta])showGalleryImage(images[index+delta].id);
+      return;
+    }
+    const images=loadedImages(),index=images.findIndex(item=>mediaKey(item)===viewerKey);
+    if(index>=0&&images[index+delta])showMediaViewer(images[index+delta].id);
+  }
+  document.getElementById('media-viewer-close').onclick=closeMediaViewer;
+  document.getElementById('media-prev').onclick=()=>stepMediaViewer(-1);
+  document.getElementById('media-next').onclick=()=>stepMediaViewer(1);
+  viewerDialog.addEventListener('keydown',event=>{
+    if(event.key==='ArrowLeft'){event.preventDefault();stepMediaViewer(-1);}
+    if(event.key==='ArrowRight'){event.preventDefault();stepMediaViewer(1);}
+  });
+  viewerDialog.addEventListener('close',()=>{closeMediaViewer();scheduleReadCursor();});
+
+  function renderGallery(){
+    galleryList.replaceChildren();
+    const filtered=galleryItems.filter(item=>galleryFilter==='all'||item.kind===galleryFilter);
+    for(const item of filtered){
+      const button=document.createElement('button');button.type='button';button.className='gallery-file';
+      const icon=document.createElement('span');icon.className='gallery-icon';icon.textContent=item.kind==='image'?'🖼':item.kind==='video'?'▶':item.kind==='audio'?'🎙':'📎';
+      if(item.thumbnailUrl){
+        const thumb=document.createElement('img');thumb.src=item.thumbnailUrl;thumb.alt='';thumb.loading='lazy';
+        icon.replaceChildren(thumb);icon.classList.add('gallery-thumbnail');
+      }
+      const info=document.createElement('span');info.className='gallery-file-info';
+      const name=document.createElement('strong');name.textContent=item.name;
+      const detail=document.createElement('small');detail.textContent=[formatFileSize(item.size),dayLabel(chatDate(item.created_at))].filter(Boolean).join(' · ');
+      info.append(name,detail);button.append(icon,info);
+      button.onclick=async()=>{
+        if(item.thumbnailUrl){showGalleryImage(item.id);return;}
+        const roomId=galleryRoom;
+        closeMediaGallery();
+        if(currentRoom!==roomId)return;
+        try{await jumpToMessage(item.id);}
+        catch(error){status('Не удалось открыть вложение: '+error.message);}
+      };
+      galleryList.append(button);
+    }
+    galleryStatus.textContent=galleryBusy?'Загрузка и расшифровка…':galleryError||(!filtered.length?
+      (galleryDone?'В этой категории нет вложений.':'Пока нет вложений в загруженной части истории.'):
+      `Найдено: ${filtered.length}${galleryDone?' · Вся история загружена':''}`);
+    galleryMore.hidden=galleryDone;galleryMore.disabled=galleryBusy;
+  }
+  async function loadGalleryPage(){
+    if(galleryBusy||galleryDone||!galleryRoom)return;
+    const rid=galleryRoom,version=galleryVersion;
+    galleryBusy=true;galleryError='';renderGallery();
+    try{
+      const list=await api(`/api/rooms/${rid}/messages?limit=40${galleryBefore?'&before_id='+galleryBefore:''}`);
+      const old=list.some(message=>message.key_version>=0)?await api(`/api/rooms/${rid}/legacy-keys`):[];
+      if(version!==galleryVersion||rid!==galleryRoom||rid!==currentRoom)return;
+      for(const message of [...list].reverse()){
+        const plain=tryDecrypt(message,old||[]);
+        if(plain?.type!=='file'||galleryItems.some(item=>item.id===message.id))continue;
+        // Only decrypted metadata is retained here; files are loaded in history on demand.
+        const item={id:message.id,name:fileLabel(plain),kind:mediaKind(plain),
+          size:Math.max(0,Number(plain.size)||0),created_at:message.created_at};
+        // Inline photos already arrived encrypted with the page; build a local
+        // thumbnail without fetching large file chunks. Bound memory by 60 images.
+        if(item.kind==='image'&&plain.data_b64&&item.size<=512*1024&&galleryUrls.length<60){
+          try{
+            item.thumbnailUrl=URL.createObjectURL(new Blob([b64decode(plain.data_b64)],{type:plain.mime||'application/octet-stream'}));
+            galleryUrls.push(item.thumbnailUrl);
+          }catch(_){}
+        }
+        galleryItems.push(item);
+      }
+      galleryBefore=list[0]?.id||null;
+      galleryDone=list.length<40||!galleryBefore;
+    }catch(error){
+      if(version!==galleryVersion)return;
+      galleryError='Не удалось загрузить медиа. Попробуйте ещё раз.';
+      galleryBusy=false;return;
+    }finally{
+      if(version===galleryVersion){galleryBusy=false;renderGallery();}
+    }
+  }
+  function openMediaGallery(){
+    if(!currentRoom||!identity)return;
+    document.getElementById('room-header-menu').open=false;
+    ++galleryVersion;galleryRoom=currentRoom;galleryBefore=null;galleryDone=false;galleryBusy=false;galleryFilter='all';galleryItems=[];galleryError='';
+    document.querySelectorAll('#media-gallery-filters [data-media-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.mediaFilter==='all')));
+    galleryDialog.showModal();loadGalleryPage();
+  }
+  function closeMediaGallery(){
+    if(viewerKey?.startsWith('gallery:'))closeMediaViewer();
+    ++galleryVersion;galleryRoom=null;galleryItems=[];galleryBusy=false;
+    for(const url of galleryUrls.splice(0))URL.revokeObjectURL(url);
+    if(galleryDialog.open)galleryDialog.close();
+  }
+  document.getElementById('room-menu-media').onclick=openMediaGallery;
+  document.getElementById('media-gallery-close').onclick=closeMediaGallery;
+  galleryDialog.addEventListener('close',()=>{if(galleryRoom!==null)closeMediaGallery();scheduleReadCursor();});
+  galleryMore.onclick=loadGalleryPage;
+  document.getElementById('media-gallery-filters').addEventListener('click',event=>{
+    const button=event.target.closest('[data-media-filter]');
+    if(!button)return;
+    galleryFilter=button.dataset.mediaFilter;
+    document.querySelectorAll('#media-gallery-filters [data-media-filter]').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
+    renderGallery();
+  });
+  document.getElementById('messages').addEventListener('click',event=>{
+    const cancel=event.target.closest('[data-cancel-media]');
+    if(cancel){const message=currentMessages.find(item=>item.id===Number(cancel.dataset.cancelMedia));
+      if(message)mediaCache.get(mediaKey(message))?.controller?.abort();return;}
+    const load=event.target.closest('[data-load-media]');
+    if(load){loadEncryptedMedia(Number(load.dataset.loadMedia));return;}
+    const open=event.target.closest('[data-open-media]');
+    if(open)showMediaViewer(Number(open.dataset.openMedia));
+  });
+
   function readStatusMarkup(message) {
     const count=Number(message.read_receipts?.read_count||0);
     const total=Number(message.read_receipts?.recipient_count||0);
@@ -1061,9 +1324,13 @@
     const anchor = oldRows.find(row => row.getBoundingClientRect().bottom > box.getBoundingClientRect().top);
     const anchorId = anchor?.id;
     const anchorOffset = anchor ? anchor.getBoundingClientRect().top - box.getBoundingClientRect().top : 0;
-    blobUrls.forEach(url => URL.revokeObjectURL(url)); blobUrls = [];
-    if (currentRoom===null){box.innerHTML='<div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div>';updateLatestButton();return;}
+    // Reuse the media element itself on live history/receipt refreshes. Its
+    // object URL remains valid, so playback does not restart with each message.
+    const players=new Map([...box.querySelectorAll('.chat-media-player')].map(player=>[player.dataset.mediaKey,player]));
+    pruneMediaCache();
+    if (currentRoom===null){for(const player of players.values())player.pause();box.innerHTML='<div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div>';updateLatestButton();return;}
     if (!currentMessages.length) {
+      for(const player of players.values())player.pause();
       box.innerHTML = '<div class="empty-chat">Сообщений пока нет</div>';
       updateLatestButton();
       return;
@@ -1078,18 +1345,7 @@
       if(needle && !String(plain?.text||plain?.name||'').toLocaleLowerCase().includes(needle))return '';
       let body;
       if (plain && plain.type === 'file') {
-        if(m.key_version===-2 && !m.plaintext && !m.attachmentLoading){
-          m.attachmentLoading=true;
-          decryptLargeAttachment(m).then(value=>{m.plaintext=value;renderMessages();}).catch(error=>{m.attachmentError=error.message;renderMessages();});
-        }
-        const blob = plain.download_url || (plain.data_b64 ? new Blob([b64decode(plain.data_b64)], { type: plain.mime || 'application/octet-stream' }) : null);
-        if(!blob){body=esc(m.attachmentError||'Загрузка файла…');} else {
-        const url = typeof blob==='string'?blob:URL.createObjectURL(blob); if(typeof blob!=='string')blobUrls.push(url);
-        const preview=String(plain.mime||'').startsWith('video/')?`<video controls preload="none" playsinline src="${url}" data-ui="max-width-100%-max-height-320px"></video><br>`:'';
-        const imagePreview=plain.display_mode==='inline' && String(plain.mime||'').startsWith('image/')
-          ? `<img class="chat-image" src="${url}" alt="${esc(plain.name)}" loading="lazy">` : '';
-        body = `${imagePreview}${imagePreview?'<br>':''}${preview}<a class="file-link" href="${url}" download="${esc(plain.name)}">📎 ${esc(plain.name)} <span class="muted">(${(plain.size/1024/1024).toFixed(1)} МБ)</span></a>`;
-        }
+        body = fileMarkup(m,plain);
       } else if (plain?.type === 'contact' && plain.contact) {
         body = esc(`👤 ${plain.contact.name || 'Контакт'} · пользователь #${plain.contact.user_id}`);
       } else if (plain?.type === 'poll' && plain.poll && Array.isArray(plain.poll.options)) {
@@ -1131,6 +1387,13 @@
           </div>
         </div>`;
     }).join('') || '<div class="empty-chat">На этой странице совпадений нет</div>';
+    for(const player of box.querySelectorAll('.chat-media-player')){
+      const old=players.get(player.dataset.mediaKey);
+      if(old && old.getAttribute('src')===player.getAttribute('src')){
+        player.replaceWith(old);players.delete(player.dataset.mediaKey);
+      }
+    }
+    for(const player of players.values())player.pause();
     if (keepMessagesAtBottom && !beforeId) {
       scrollMessagesToBottom();
     } else if (anchorId) {
@@ -1361,8 +1624,11 @@
       !identity?'Для отправки сообщений сгенерируйте ключ кнопкой «Сгенерировать ключ».':'';
     hint.hidden=!hint.textContent;
     document.querySelectorAll('#input-bar button').forEach(b=>b.disabled=!currentRoom || !identity);
+    renderVoiceComposer();
+    renderAttachmentQueue();
   }
   function switchComposer(nextRoom){
+    if(nextRoom!==currentRoom){stopVoiceForSwitch();clearMediaCache();switchAttachmentQueue(nextRoom);}
     const input=document.getElementById('msg-input');
     if(currentRoom && (input.value || reply))drafts.set(currentRoom,{text:input.value,reply});
     else drafts.delete(currentRoom);
@@ -1708,23 +1974,181 @@
       if(currentRoom!==rid && drafts.get(rid)?.text.trim()===text && drafts.get(rid)?.reply===quoted) drafts.delete(rid);}
     catch(e){alert(e.message);} finally {busy=false;}
   };
-  async function sendFile(file){
-    const rid=currentRoom, quoted=reply;
+  async function sendFile(file,options={}){
+    const rid=options.roomId || currentRoom;
+    const quoted=Object.prototype.hasOwnProperty.call(options,'quoted') ? options.quoted : reply;
+    const extra=options.voiceNote ? {voice_note:options.voiceNote} : {};
     if(!rid)throw Error('Сначала откройте чат.');
     if(file.size>200*1024*1024)throw Error('Максимальный размер файла — 200 МБ');
     // Older/cached templates may not contain the display preference yet.
     // Prefer inline images in that case instead of aborting the upload.
     const inlineImages=document.getElementById('show-images-inline')?.checked ?? true;
-    const displayMode=inlineImages?'inline':'link';
-      keepMessagesAtBottom=messagesBox.scrollHeight-messagesBox.scrollTop-messagesBox.clientHeight<80;
+    const displayMode=options.voiceNote?'inline':inlineImages?'inline':'link';
+    if(currentRoom===rid){beforeId=null;keepMessagesAtBottom=true;}
     // Inline JSON/base64 encryption expands files several times and exceeds the
     // API packet limit well before 1 MiB. Use chunked encrypted uploads earlier.
-    if(file.size>512*1024 || file.type==='image/gif' || file.name.toLocaleLowerCase().endsWith('.gif'))await sendLargeAttachment(rid,file,quoted,displayMode);
-    else await send(rid,{type:'file',name:file.name,mime:file.type||'application/octet-stream',display_mode:displayMode,size:file.size,data_b64:b64encode(new Uint8Array(await file.arrayBuffer())),...(quoted?{reply:quoted}:{})});
-    if (keepMessagesAtBottom) stickToBottomSoon();
+    if(file.size>512*1024 || file.type==='image/gif' || file.name.toLocaleLowerCase().endsWith('.gif'))await sendLargeAttachment(rid,file,quoted,displayMode,extra);
+    else await send(rid,{type:'file',name:file.name,mime:file.type||'application/octet-stream',display_mode:displayMode,size:file.size,data_b64:b64encode(new Uint8Array(await file.arrayBuffer())),...extra,...(quoted?{reply:quoted}:{})});
+    if (currentRoom===rid && keepMessagesAtBottom) stickToBottomSoon();
     if(currentRoom===rid && reply===quoted)setReply(null);
   }
-  const attachmentQueue=[];
+  // Microphone permission is requested only by the explicit Record button.
+  // Draft audio is kept in this tab, and no bytes are uploaded before Send.
+  const voiceDrafts=new Map(), voiceSending=new Set();
+  const voiceRecordButton=document.getElementById('voice-record');
+  const voicePanel=document.getElementById('voice-panel');
+  const voicePreview=document.getElementById('voice-preview');
+  const voiceStatus=document.getElementById('voice-status');
+  const voiceTimer=document.getElementById('voice-timer');
+  const voiceIndicator=document.getElementById('voice-indicator');
+  const voiceStopButton=document.getElementById('voice-stop');
+  const voiceDiscardButton=document.getElementById('voice-discard');
+  const voiceSendButton=document.getElementById('voice-send');
+  const voiceMaxMs=5*60*1000, voiceMaxBytes=20*1024*1024;
+  let voiceSession=null;
+  function canRecordVoice(){
+    return Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+  }
+  function stopMic(session){
+    session.stream?.getTracks().forEach(track=>track.stop());
+    clearInterval(session.timer);
+    clearTimeout(session.deadline);
+  }
+  function removeVoiceDraft(roomId){
+    const draft=voiceDrafts.get(roomId);
+    if(!draft)return;
+    if(voicePreview.getAttribute('src')===draft.url){voicePreview.pause();voicePreview.removeAttribute('src');voicePreview.load();}
+    URL.revokeObjectURL(draft.url);
+    voiceDrafts.delete(roomId);
+  }
+  function renderVoiceComposer(){
+    const active=voiceSession?.roomId===currentRoom ? voiceSession : null;
+    const draft=voiceDrafts.get(currentRoom),sending=voiceSending.has(currentRoom);
+    const supported=canRecordVoice();
+    voiceRecordButton.disabled=!currentRoom||!identity||!supported||Boolean(voiceSession)||Boolean(draft)||sending;
+    voiceRecordButton.title=supported?'Записать голосовое сообщение':'Запись требует HTTPS и поддержку микрофона в браузере';
+    voicePanel.hidden=!(active||draft||sending);
+    voicePanel.classList.toggle('recording',active?.state==='recording');
+    voiceStopButton.hidden=active?.state!=='recording';
+    voiceStopButton.disabled=active?.state!=='recording';
+    voiceDiscardButton.hidden=sending||!(active||draft);
+    voiceDiscardButton.disabled=sending;
+    voiceSendButton.hidden=!draft;
+    voiceSendButton.disabled=sending||!draft||!identity;
+    voiceSendButton.textContent=sending?'Отправка…':'Отправить голосовое';
+    voicePreview.hidden=!draft;
+    if(draft && voicePreview.getAttribute('src')!==draft.url){
+      voicePreview.src=draft.url;
+    }else if(!draft && voicePreview.hasAttribute('src')){
+      voicePreview.pause();voicePreview.removeAttribute('src');voicePreview.load();
+    }
+    voiceIndicator.hidden=active?.state!=='recording';
+    if(active){
+      voiceStatus.textContent=active.state==='requesting'?'Разрешите доступ к микрофону…':
+        active.state==='stopping'?'Подготавливаю запись…':'Запись голосового сообщения';
+      voiceTimer.textContent=active.startedAt?durationLabel(performance.now()-active.startedAt):'0:00';
+    }else if(draft){
+      voiceStatus.textContent=sending?'Отправка голосового…':'Прослушайте или отправьте запись';
+      voiceTimer.textContent=durationLabel(draft.duration);
+    }else{voiceStatus.textContent='';voiceTimer.textContent='';}
+  }
+  function finishVoiceSession(session){
+    stopMic(session);
+    if(voiceSession===session)voiceSession=null;
+    if(!session.cancelled && session.parts.length){
+      const mime=session.recorder?.mimeType || session.parts[0].type || 'audio/webm';
+      const duration=Math.min(voiceMaxMs,Math.max(1,Math.round((session.stoppedAt||performance.now())-session.startedAt)));
+      const blob=new Blob(session.parts,{type:mime});
+      if(blob.size && blob.size<=voiceMaxBytes){
+        removeVoiceDraft(session.roomId);
+        const ext=mime.includes('mp4')?'m4a':mime.includes('ogg')?'ogg':mime.includes('wav')?'wav':'webm';
+        const file=new File([blob],'Голосовое сообщение.'+ext,{type:mime});
+        voiceDrafts.set(session.roomId,{file,duration,url:URL.createObjectURL(blob)});
+      }else status('Не удалось сохранить запись: превышен лимит или запись пуста.');
+    }
+    session.parts=[];
+    renderVoiceComposer();
+  }
+  function stopVoiceSession(cancelled=false){
+    const session=voiceSession;
+    if(!session)return;
+    if(cancelled)session.cancelled=true;
+    if(session.state==='requesting'){
+      voiceSession=null;stopMic(session);renderVoiceComposer();return;
+    }
+    if(session.state==='stopping'){return;}
+    session.state='stopping';session.stoppedAt=performance.now();
+    try{
+      if(session.recorder?.state!=='inactive')session.recorder.stop();
+      else finishVoiceSession(session);
+    }catch(error){session.cancelled=true;finishVoiceSession(session);}
+    finally{stopMic(session);renderVoiceComposer();}
+  }
+  function stopVoiceForSwitch(){
+    if(voiceSession?.roomId!==currentRoom)return;
+    // Keep an already recorded draft in memory for its original chat.
+    stopVoiceSession(voiceSession.state==='requesting');
+  }
+  voiceRecordButton.onclick=async()=>{
+    if(!canRecordVoice()||!currentRoom||!identity||voiceSession||voiceDrafts.has(currentRoom))return;
+    const session={roomId:currentRoom,state:'requesting',parts:[],bytes:0,cancelled:false};
+    voiceSession=session;renderVoiceComposer();
+    try {
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      session.stream=stream;
+      if(voiceSession!==session||session.cancelled||currentRoom!==session.roomId){stopMic(session);return;}
+      const supported=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4']
+        .find(mime=>MediaRecorder.isTypeSupported?.(mime));
+      const recorder=new MediaRecorder(stream,supported?{mimeType:supported}:{});
+      session.recorder=recorder;
+      recorder.ondataavailable=event=>{
+        if(!session.cancelled && event.data.size){
+          session.parts.push(event.data);session.bytes+=event.data.size;
+          if(session.bytes>voiceMaxBytes){session.cancelled=true;stopVoiceSession(true);status('Запись превышает допустимый размер.');}
+        }
+      };
+      recorder.onstop=()=>finishVoiceSession(session);
+      recorder.onerror=()=>{session.cancelled=true;if(voiceSession===session)stopVoiceSession(true);else finishVoiceSession(session);status('Не удалось записать голосовое сообщение.');};
+      recorder.start(250);session.startedAt=performance.now();session.state='recording';
+      session.timer=setInterval(()=>{if(voiceSession===session)renderVoiceComposer();},250);
+      session.deadline=setTimeout(()=>{if(voiceSession===session)stopVoiceSession();},voiceMaxMs);
+      renderVoiceComposer();
+    }catch(error){
+      if(voiceSession===session){session.cancelled=true;voiceSession=null;stopMic(session);renderVoiceComposer();
+        alert('Микрофон недоступен. Проверьте разрешение браузера и подключение микрофона.');}
+      else stopMic(session);
+    }
+  };
+  voiceStopButton.onclick=()=>stopVoiceSession();
+  voiceDiscardButton.onclick=()=>{
+    if(voiceSession?.roomId===currentRoom)stopVoiceSession(true);
+    removeVoiceDraft(currentRoom);renderVoiceComposer();
+  };
+  voiceSendButton.onclick=async()=>{
+    const rid=currentRoom,draft=voiceDrafts.get(rid);
+    if(!draft||voiceSending.has(rid)||!identity)return;
+    voiceSending.add(rid);renderVoiceComposer();
+    try {
+      await sendFile(draft.file,{roomId:rid,quoted:reply,voiceNote:{duration_ms:draft.duration}});
+      if(voiceDrafts.get(rid)===draft)removeVoiceDraft(rid);
+    }catch(error){alert('Не удалось отправить голосовое: '+error.message);}
+    finally{voiceSending.delete(rid);renderVoiceComposer();}
+  };
+  window.addEventListener('pagehide',()=>{
+    if(voiceSession)stopVoiceSession(true);
+    for(const id of voiceDrafts.keys())removeVoiceDraft(id);
+    clearMediaCache();
+  });
+
+  // Pending file selections also belong to a room, never the currently
+  // selected room at the time an earlier upload finishes.
+  const attachmentQueues=new Map();
+  let attachmentQueue=[];
+  function switchAttachmentQueue(nextRoom){
+    if(currentRoom && attachmentQueue.length)attachmentQueues.set(currentRoom,attachmentQueue);
+    attachmentQueue=attachmentQueues.get(nextRoom)||[];
+    if(nextRoom)attachmentQueues.set(nextRoom,attachmentQueue);
+  }
   const attachmentQueueEl=document.getElementById('attachment-queue');
   const attachmentList=document.getElementById('attachment-list');
   const sendAttachmentsButton=document.getElementById('send-attachments');
@@ -1759,11 +2183,13 @@
   };
   sendAttachmentsButton.onclick=async()=>{
     if(attachmentsSending||!currentRoom||!identity)return;
+    const rid=currentRoom,queue=attachmentQueue;
+    let quoted=reply;
     attachmentsSending=true;renderAttachmentQueue();
     try{
-      while(attachmentQueue.length){
-        const file=attachmentQueue[0];
-        try{await sendFile(file);attachmentQueue.shift();renderAttachmentQueue();}
+      while(queue.length){
+        const file=queue[0];
+        try{await sendFile(file,{roomId:rid,quoted});queue.shift();quoted=null;renderAttachmentQueue();}
         catch(error){alert(`${file.name}: ${error.message}`);break;}
       }
     }finally{attachmentsSending=false;renderAttachmentQueue();}

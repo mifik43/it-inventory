@@ -190,6 +190,42 @@ def test_encrypted_delivery(chat):
     assert a.post(url, json=packet).status_code == 409
 
 
+def test_voice_note_metadata_and_recording_remain_encrypted(chat):
+    app, _ = chat
+    sender, recipient = signed_in(app, 1), signed_in(app, 2)
+    keys = [PrivateKey.generate(), PrivateKey.generate()]
+    b64 = lambda value: base64.b64encode(bytes(value)).decode()
+    for uid, key, client in zip((1,2), keys, (sender,recipient)):
+        assert client.post('/chat/api/me/key', json={
+            'public_key':b64(key.public_key), 'private_key':b64(key),
+        }).status_code == 200
+    room = sender.post('/chat/api/dm/2').json['id']
+    # Use the repository's existing tiny audio fixture (not a real microphone).
+    audio = (Path(__file__).resolve().parents[1] / 'static/chat/message-notification.wav').read_bytes()
+    plain = {'type':'file', 'room_id':room, 'sender_id':1, 'name':'voice.wav',
+             'mime':'audio/wav', 'size':len(audio), 'data_b64':b64(audio),
+             'display_mode':'inline', 'voice_note':{'duration_ms':280}}
+    secret = random(32)
+    url = f'/chat/api/rooms/{room}/messages'
+    sent = sender.post(url, json={
+        'keys':{str(uid):b64(key.public_key) for uid,key in enumerate(keys,1)},
+        'envelopes':{str(uid):b64(Box(keys[0],key.public_key).encrypt(secret))
+                     for uid,key in enumerate(keys,1)},
+        'ciphertext':b64(SecretBox(secret).encrypt(json.dumps(plain).encode())),
+        'message_type':'file',
+    })
+    assert sent.status_code == 201
+    message = recipient.get(url).json[0]
+    assert message['message_type'] == 'file'
+    assert 'voice_note' not in message and 'name' not in message
+    unwrapped = Box(keys[1], keys[0].public_key).decrypt(base64.b64decode(message['envelope']))
+    decoded = json.loads(SecretBox(unwrapped).decrypt(base64.b64decode(message['ciphertext'])))
+    assert decoded == plain
+    with app.app_context():
+        stored = db.session.get(ChatMessage, sent.json['id']).ciphertext
+        assert 'voice.wav' not in stored and 'voice_note' not in stored and b64(audio) not in stored
+
+
 def test_typing_socket_event_is_limited_to_authorized_room_members(chat):
     app, socket = chat
     owner, member, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
