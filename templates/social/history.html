@@ -126,10 +126,11 @@
                                 {% endif %}
                             </td>
                             <td>
-                                <button class="btn btn-sm btn-outline-danger" 
-                                        onclick="if(confirm('Удалить эту публикацию?')) window.location.href='{{ url_for('social.delete_post', post_id=post.id) }}'">
-                                    <i class="bi bi-trash"></i>
-                                </button>
+                                <form method="POST" action="{{ url_for('social.delete_post', post_id=post.id) }}" class="d-inline"
+                                      data-confirm="Удалить эту публикацию?" onsubmit="return confirm(this.dataset.confirm)">
+                                    {% include 'base/browser_csrf_input.html' %}
+                                    <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+                                </form>
                             </td>
                         </tr>
                         {% endfor %}

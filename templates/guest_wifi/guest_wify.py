@@ -221,7 +221,7 @@ def edit_guest_wifi(wifi_id):
     return render_template('guest_wifi/edit_guest_wifi.html', wifi=wifi, organizations=_wifi_organizations(),
                            is_global_wifi_admin=is_provider_superadmin())
 
-@bluprint_guest_wifi_routes.route('/delete_guest_wifi/<int:wifi_id>')
+@bluprint_guest_wifi_routes.post('/delete_guest_wifi/<int:wifi_id>')
 @permissions_required([Permissions.guest_wifi_manage])
 def delete_guest_wifi(wifi_id):
     wifi = _get_visible_wifi_or_404(wifi_id)

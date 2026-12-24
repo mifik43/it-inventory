@@ -186,7 +186,7 @@ def edit_organization(org_id):
     all_orgs = _visible_organization_query(manage=True).filter(Organization.id != org_id).order_by(Organization.name).all()
     return render_template('organizations/edit_organization.html', org=org, organizations=all_orgs)
 
-@bluprint_organizations_routes.route('/delete_organization/<int:org_id>')
+@bluprint_organizations_routes.post('/delete_organization/<int:org_id>')
 @permissions_required([Permissions.organizations_manage])
 def delete_organization(org_id):
     org = _visible_organization_query(manage=True).filter_by(id=org_id).first_or_404()

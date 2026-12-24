@@ -73,8 +73,9 @@ from models import (
 
 app = Flask(__name__)
 app.config.from_object(config)
-from templates.auth.session_security import enforce_browser_security
+from templates.auth.session_security import browser_csrf_token, enforce_browser_security
 app.before_request(enforce_browser_security)
+app.jinja_env.globals["browser_action_csrf"] = browser_csrf_token
 if not app.secret_key:
     raise RuntimeError('Задайте постоянный случайный SECRET_KEY перед запуском приложения.')
 

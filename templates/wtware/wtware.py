@@ -232,7 +232,7 @@ def edit_wtware(config_id):
         return redirect(url_for('wtware.wtware_list'))
 
 
-@bluprint_wtware_routes.route('/delete_wtware/<int:config_id>')
+@bluprint_wtware_routes.post('/delete_wtware/<int:config_id>')
 @permissions_required(Permissions.wtware_manage)
 def delete_wtware(config_id):
     config = db.session.get(WtwareConfig, config_id)

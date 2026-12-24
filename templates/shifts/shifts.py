@@ -696,7 +696,7 @@ def edit_shift(shift_id):
 # УДАЛЕНИЕ
 # ============================================================
 
-@bluprint_shifts_routes.route('/delete_shift/<int:shift_id>')
+@bluprint_shifts_routes.post('/delete_shift/<int:shift_id>')
 @permissions_required([Permissions.shifts_manage])
 def delete_shift(shift_id):
     shift = scoped_shift_query_for_id(shift_id)

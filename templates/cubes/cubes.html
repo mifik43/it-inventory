@@ -95,8 +95,11 @@
                 </td>
                     <td>
                         <a href="{{ url_for('cubes.edit_cube', cube_id=cube.id) }}" class="btn btn-sm btn-outline-primary">Редактировать</a>
-                        <a href="{{ url_for('cubes.delete_cube', cube_id=cube.id) }}" class="btn btn-sm btn-outline-danger" 
-                           onclick="return confirm('Удалить программу?')">Удалить</a>
+                        <form method="POST" action="{{ url_for('cubes.delete_cube', cube_id=cube.id) }}" class="d-inline"
+                              data-confirm="Удалить программу?" onsubmit="return confirm(this.dataset.confirm)">
+                            {% include 'base/browser_csrf_input.html' %}
+                            <button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button>
+                        </form>
                     </td>
             </tr>
             {% else %}

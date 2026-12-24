@@ -366,7 +366,7 @@ def edit_article(article_id):
                            screenshots=article.screenshots)
 
 
-@bluprint_articles_routes.route('/delete_article/<int:article_id>')
+@bluprint_articles_routes.post('/delete_article/<int:article_id>')
 @permissions_required(Permissions.articles_manage)
 def delete_article(article_id):
     article = Article.query.get_or_404(article_id)
@@ -419,7 +419,7 @@ def update_screenshot_description(screenshot_id):
         return jsonify({'success': False, 'error': str(e)})
 
 
-@bluprint_articles_routes.route('/delete_screenshot/<int:screenshot_id>')
+@bluprint_articles_routes.post('/delete_screenshot/<int:screenshot_id>')
 @permissions_required(Permissions.articles_manage)
 def delete_screenshot(screenshot_id):
     screenshot = ArticleScreenshot.query.get(screenshot_id)

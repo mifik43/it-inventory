@@ -78,7 +78,7 @@ def edit_platform(platform_id):
         return redirect(url_for('social.social_platforms'))
     return render_template('social/edit_platform.html', platform=platform)
 
-@bluprint_social_routes.route('/platforms/<int:platform_id>/delete')
+@bluprint_social_routes.post('/platforms/<int:platform_id>/delete')
 @login_required
 def delete_platform(platform_id):
     user = get_current_user()
@@ -91,7 +91,7 @@ def delete_platform(platform_id):
     flash('Платформа удалена', 'success')
     return redirect(url_for('social.social_platforms'))
 
-@bluprint_social_routes.route('/delete_post/<int:post_id>')
+@bluprint_social_routes.post('/delete_post/<int:post_id>')
 @login_required
 def delete_post(post_id):
     user = get_current_user()
@@ -104,7 +104,7 @@ def delete_post(post_id):
     flash('Публикация удалена', 'success')
     return redirect(url_for('social.social_history'))
 
-@bluprint_social_routes.route('/cancel_scheduled/<int:post_id>')
+@bluprint_social_routes.post('/cancel_scheduled/<int:post_id>')
 @login_required
 def cancel_scheduled(post_id):
     user = get_current_user()

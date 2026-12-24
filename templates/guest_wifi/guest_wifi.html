@@ -155,11 +155,11 @@
                                 <a href="{{ url_for('guest_wifi.edit_guest_wifi', wifi_id=wifi.id) }}" class="btn btn-outline-primary">
                                     <i class="bi bi-pencil"></i>
                                 </a>
-                                <a href="{{ url_for('guest_wifi.delete_guest_wifi', wifi_id=wifi.id) }}" 
-                                   class="btn btn-outline-danger delete-confirm" 
-                                   data-confirm="Вы уверены, что хотите удалить гостевой WiFi для {{ wifi.city }}?">
-                                    <i class="bi bi-trash"></i>
-                                </a>
+                                <form method="POST" action="{{ url_for('guest_wifi.delete_guest_wifi', wifi_id=wifi.id) }}" class="d-inline"
+                                      data-confirm="Удалить гостевой WiFi для {{ wifi.city }}?" onsubmit="return confirm(this.dataset.confirm)">
+                                    {% include 'base/browser_csrf_input.html' %}
+                                    <button type="submit" class="btn btn-outline-danger"><i class="bi bi-trash"></i></button>
+                                </form>
                             </div>
 
                             <!-- Modal -->

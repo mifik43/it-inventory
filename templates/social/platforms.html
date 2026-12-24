@@ -60,10 +60,11 @@
                                    class="btn btn-sm btn-outline-primary">
                                     <i class="bi bi-pencil"></i>
                                 </a>
-                                <button class="btn btn-sm btn-outline-danger" 
-                                        onclick="if(confirm('Удалить эту платформу?')) window.location.href='{{ url_for('social.delete_platform', platform_id=platform.id) }}'">
-                                    <i class="bi bi-trash"></i>
-                                </button>
+                                <form method="POST" action="{{ url_for('social.delete_platform', platform_id=platform.id) }}" class="d-inline"
+                                      data-confirm="Удалить эту платформу?" onsubmit="return confirm(this.dataset.confirm)">
+                                    {% include 'base/browser_csrf_input.html' %}
+                                    <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+                                </form>
                             </td>
                         </tr>
                         {% endfor %}

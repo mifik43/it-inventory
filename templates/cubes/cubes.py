@@ -215,7 +215,7 @@ def edit_cube(cube_id):
     return render_template('cubes/edit_cube.html', cube=cube, organizations=cube_organizations(),
                            is_global_cube_admin=is_global_cube_admin())
 
-@bluprint_cubes_routes.route('/delete_cube/<int:cube_id>')
+@bluprint_cubes_routes.post('/delete_cube/<int:cube_id>')
 @permissions_required([Permissions.cubes_manage])
 def delete_cube(cube_id):
     try:
