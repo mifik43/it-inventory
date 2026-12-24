@@ -1558,6 +1558,7 @@
     const box = document.getElementById('messages');
     if (!box) return;
     const oldRows = [...box.querySelectorAll('.msg[id]')];
+    const openMenuId=box.querySelector('.message-menu[open]')?.closest('.msg[id]')?.id;
     const anchor = oldRows.find(row => row.getBoundingClientRect().bottom > box.getBoundingClientRect().top);
     const anchorId = anchor?.id;
     const anchorOffset = anchor ? anchor.getBoundingClientRect().top - box.getBoundingClientRect().top : 0;
@@ -1632,6 +1633,7 @@
       }
     }
     for(const player of players.values())player.pause();
+    if(openMenuId&&!selecting){const menu=document.getElementById(openMenuId)?.querySelector('.message-menu');if(menu)menu.open=true;}
     if (keepMessagesAtBottom && !beforeId) {
       scrollMessagesToBottom();
     } else if (anchorId) {
@@ -2629,7 +2631,7 @@
     socket.on('chat_refresh',async(data={})=>{
       if (data.room_id) pendingRoomNotifications.set(Number(data.room_id), data.sender_id == null ? null : Number(data.sender_id));
       await loadRooms();
-      if(Number(data.room_id)===currentRoom)await refresh();
+      if(data.sender_id!==ME&&Number(data.room_id)===currentRoom)await refresh();
       const newUnread=rooms.some(r=>r.id!==currentRoom&&Number(r.unread_count||0)>0);
       if(newUnread)document.title='🟢 Новое сообщение · Чаты';
     });
