@@ -43,6 +43,9 @@ def login():
                 from templates.activity.audit import account_event
                 account_event(user, 'login')
                 inventory_device = session.get('inventory_device')
+                if session.get('chat_push_session'):
+                    from templates.chat.push import revoke_session
+                    revoke_session()
                 session.clear()
                 session['user_id'] = user.id
                 session['credential_stamp'] = credential_stamp(user)
@@ -70,6 +73,9 @@ def logout():
     user = get_current_user()
     if user:
         account_event(user, 'logout')
+    if session.get('chat_push_session'):
+        from templates.chat.push import revoke_session
+        revoke_session()
     session.clear()
     flash('Выход выполнен успешно!', 'success')
     logger.info("Пользователь вышел из системы")

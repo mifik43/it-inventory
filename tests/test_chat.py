@@ -47,6 +47,7 @@ def chat_app():
     app.config.update(TESTING=True, SECRET_KEY="test-only", CHAT_KEY_ENCRYPTION_KEY="cZsPpJ4lb0Y15W_xzCMx8kCDg_99lGv66UGYb8M9zGQ=", SQLALCHEMY_DATABASE_URI=uri)
     db.init_app(app)
     app.register_blueprint(bluprint_chat_routes)
+    app.add_url_rule('/', 'index', lambda: 'test home')
     from templates.auth.users import bluprint_user_routes
     app.register_blueprint(bluprint_user_routes)
     socket = SocketIO(app, async_mode="threading")
@@ -1122,3 +1123,204 @@ def test_avatar_upload_is_validated_private_and_keeps_account_active(chat, tmp_p
     }, content_type='multipart/form-data')
     assert invalid.status_code == 302
     assert client.get('/users/avatar/1').status_code == 200
+
+
+def _push_config(app):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from templates.chat.push import b64url
+    key = ec.generate_private_key(ec.SECP256R1())
+    app.config.update(
+        CHAT_VAPID_PRIVATE_KEY=b64url(key.private_numbers().private_value.to_bytes(32, 'big')),
+        CHAT_VAPID_SUBJECT='mailto:test@example.invalid',
+    )
+
+
+def _push_subscription(number):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from templates.chat.push import b64url
+    point = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        Encoding.X962, PublicFormat.UncompressedPoint)
+    return {'endpoint': f'https://fcm.googleapis.com/fcm/send/test-{number}',
+            'keys': {'p256dh': b64url(point), 'auth': b64url(random(16))}}
+
+
+def test_push_opt_in_session_and_endpoint_validation(chat):
+    from templates.chat.chat_models import ChatPushSubscription
+    app, _ = chat
+    a, b = [signed_in(app, i) for i in (1, 2)]
+    url = '/chat/api/push'
+    assert a.get(url).json == {'enabled': False, 'public_key': None}
+    assert a.post(url, json=_push_subscription(1)).status_code == 503
+    _push_config(app)
+    assert a.get(url).json['public_key']
+    assert app.test_client().post(url, json=_push_subscription(1)).status_code == 401
+    assert a.post(url, json=_push_subscription(1), headers={'X-Chat-User': '2'}).status_code == 403
+    sub = _push_subscription(1)
+    for endpoint in ['http://fcm.googleapis.com/fcm/send/a',
+                     'https://127.0.0.1/x', 'https://fcm.googleapis.com.evil.invalid/fcm/send/x',
+                     'https://fcm.googleapis.com:443/fcm/send/x',
+                     'https://fcm.googleapis.com@evil.invalid/fcm/send/x',
+                     'https://fcm.googleapis.com/fcm/send/../x',
+                     'https://fcm.googleapis.com/fcm/send/a?x=1',
+                     'https://fcm.googleapis.com/fcm/send/a\n']:
+        assert a.post(url, json={**sub, 'endpoint': endpoint}).status_code == 400
+    assert a.post(url, json={**sub, 'keys': {'p256dh': 'bad', 'auth': 'a'}}).status_code == 400
+    assert a.post(url, json=sub).status_code == 200
+    assert a.get(url).json['enabled']
+    assert a.get(url).cache_control.no_store
+    assert b.post(url, json=sub).status_code == 409
+    assert b.get(url).json['enabled'] is False
+    second = signed_in(app, 1)
+    assert not second.get(url).json['enabled']
+    assert second.post(url, json=_push_subscription(2)).status_code == 200
+    assert a.post(url, json=sub).status_code == 200
+    assert a.delete(url).json == {'enabled': False}
+    assert second.get(url).json['enabled']
+    # Logging out revokes only the active browser's subscription.
+    assert second.post('/users/logout').status_code == 302
+    with app.app_context():
+        assert ChatPushSubscription.query.count() == 0
+
+
+def test_push_only_unread_current_members_and_no_plaintext(chat, monkeypatch):
+    from templates.chat import push
+    from templates.chat.chat_models import ChatPushSubscription
+    app, _ = chat
+    _push_config(app)
+    a, b, outsider = [signed_in(app, i) for i in (1, 2, 3)]
+    for uid, client in enumerate((a, b, outsider), 1):
+        assert client.post('/chat/api/push', json=_push_subscription(uid)).status_code == 200
+    jobs, calls = [], []
+    monkeypatch.setattr(push, 'enqueue_push', jobs.append)
+    monkeypatch.setattr(push, 'webpush', lambda sub, **kwargs: calls.append((sub, kwargs)))
+    keys = [PrivateKey.generate(), PrivateKey.generate()]
+    b64 = lambda value: base64.b64encode(bytes(value)).decode()
+    for i, client in enumerate((a, b)):
+        assert client.post('/chat/api/me/key', json={
+            'public_key': b64(keys[i].public_key), 'private_key': b64(keys[i])}).status_code == 200
+    rid = a.post('/chat/api/dm/2').json['id']
+    secret = random(32)
+    packet = dict(keys={str(i): b64(key.public_key) for i, key in enumerate(keys, 1)},
+                  envelopes={str(i): b64(Box(keys[0], key.public_key).encrypt(secret)) for i, key in enumerate(keys, 1)},
+                  ciphertext=b64(SecretBox(secret).encrypt(b'private message')), message_type='text')
+    mid = a.post(f'/chat/api/rooms/{rid}/messages', json=packet).json['id']
+    assert jobs == [mid]
+    push.deliver(app, mid)
+    assert len(calls) == 1
+    assert calls[0][0]['endpoint'].endswith('test-2')
+    assert json.loads(calls[0][1]['data']) == {'message_id': mid}
+    assert calls[0][1]['ttl'] == 120
+    notice = f'/chat/api/push/notice/{mid}'
+    assert b.get(notice).json == {'show': True, 'room_id': rid, 'account_id': 2}
+    assert b.get(notice).cache_control.no_store
+    assert a.get(notice).json == outsider.get(notice).json == {'show': False}
+    assert signed_in(app, 2).get(notice).json == {'show': False}
+    assert outsider.put(f'/chat/api/rooms/{rid}/push-muted', json={'muted': True}).status_code == 403
+    assert b.put(f'/chat/api/rooms/{rid}/push-muted', json={'muted': True}).status_code == 200
+    assert b.get('/chat/api/rooms').json[0]['push_muted']
+    assert b.put(f'/chat/api/rooms/{rid}/preference', json={'state': 'pinned'}).status_code == 200
+    assert b.get('/chat/api/rooms').json[0]['push_muted']
+    assert b.get(notice).json == {'show': False}
+    calls.clear()
+    push.deliver(app, mid)
+    assert not calls
+    assert b.put(f'/chat/api/rooms/{rid}/push-muted', json={'muted': False}).status_code == 200
+    assert b.get('/chat/api/rooms').json[0]['preference_state'] == 'pinned'
+    assert b.put(f'/chat/api/rooms/{rid}/read-cursor', json={'message_id': mid}).status_code == 200
+    assert b.get(notice).json == {'show': False}
+    push.deliver(app, mid)
+    assert not calls
+    second = a.post(f'/chat/api/rooms/{rid}/messages', json=packet).json['id']
+    assert b.get(f'/chat/api/push/notice/{second}').json['show']
+    assert a.delete(f'/chat/api/rooms/{rid}/members/2').status_code == 200
+    assert b.get(f'/chat/api/push/notice/{second}').json == {'show': False}
+    push.deliver(app, second)
+    assert not calls
+    with app.app_context():
+        assert ChatPushSubscription.query.count() == 3
+
+
+def test_push_attachment_only_after_completion_and_expired_subscription(chat, monkeypatch):
+    from templates.chat import push
+    from templates.chat.chat_models import ChatPushSubscription
+    from datetime import datetime, timedelta
+    app, _ = chat
+    _push_config(app)
+    a, b = [signed_in(app, i) for i in (1, 2)]
+    sub = _push_subscription(2)
+    assert b.post('/chat/api/push', json=sub).status_code == 200
+    jobs = []
+    monkeypatch.setattr(push, 'enqueue_push', jobs.append)
+    keys = [PrivateKey.generate(), PrivateKey.generate()]
+    b64 = lambda value: base64.b64encode(bytes(value)).decode()
+    pubs = {str(i): b64(key.public_key) for i, key in enumerate(keys, 1)}
+    for uid, client in enumerate((a, b), 1):
+        assert client.post('/chat/api/me/key', json={
+            'public_key': pubs[str(uid)], 'private_key': b64(keys[uid-1])}).status_code == 200
+    rid = a.post('/chat/api/dm/2').json['id']
+    file_key, message_key = random(32), random(32)
+    packet = dict(keys=pubs, ciphertext=b64(bytes(41)), size=1, chunk_count=1,
+                  envelopes={str(i): b64(Box(keys[0], k.public_key).encrypt(message_key)) for i, k in enumerate(keys, 1)},
+                  file_envelopes={str(i): b64(Box(keys[0], k.public_key).encrypt(file_key)) for i, k in enumerate(keys, 1)})
+    aid = a.post(f'/chat/api/rooms/{rid}/attachments', json=packet).json['id']
+    mid = b.get(f'/chat/api/rooms/{rid}/messages').json[0]['id']
+    assert not jobs
+    notice = f'/chat/api/push/notice/{mid}'
+    assert b.get(notice).json == {'show': False}
+    assert a.put(f'/chat/api/attachments/{aid}/chunks/0', data=random(41),
+                 headers={'Content-Type': 'application/octet-stream'}).status_code == 204
+    for _ in range(2):
+        assert a.post(f'/chat/api/attachments/{aid}/complete', json={}).status_code == 200
+    assert jobs == [mid]
+    assert b.get(notice).json['show']
+    class Expired:
+        status_code = 410
+    def gone(*args, **kwargs):
+        raise push.WebPushException('gone', response=Expired())
+    monkeypatch.setattr(push, 'webpush', gone)
+    push.deliver(app, mid)
+    with app.app_context():
+        assert ChatPushSubscription.query.count() == 0
+    assert b.get(notice).json == {'show': False}
+    assert b.post('/chat/api/push', json=sub).status_code == 200
+    with app.app_context():
+        ChatPushSubscription.query.one().expires_at = datetime.utcnow() - timedelta(seconds=1)
+        db.session.commit()
+    assert not b.get('/chat/api/push').json['enabled']
+    assert b.get(notice).json == {'show': False}
+
+
+def test_push_transport_encrypts_and_does_not_follow_redirects(chat, monkeypatch):
+    from templates.chat import push
+    import requests
+    app, _ = chat
+    _push_config(app)
+    a, b = [signed_in(app, i) for i in (1, 2)]
+    sub = _push_subscription(2)
+    assert b.post('/chat/api/push', json=sub).status_code == 200
+    rid = a.post('/chat/api/dm/2').json['id']
+    with app.app_context():
+        message = ChatMessage(room_id=rid, sender_id=1, key_version=-1, counter=1,
+                              ciphertext=json.dumps({'envelopes': {'1':'opaque', '2':'opaque'}}))
+        db.session.add(message)
+        db.session.commit()
+        mid = message.id
+    calls = []
+    def post(transport, url, **kwargs):
+        calls.append((url, kwargs, transport.trust_env))
+        response = requests.Response()
+        response.status_code = 201
+        response._content = b''
+        return response
+    monkeypatch.setattr(requests.Session, 'post', post)
+    push.deliver(app, mid)
+    assert len(calls) == 1
+    url, options, trust_env = calls[0]
+    assert url == sub['endpoint']
+    assert options['allow_redirects'] is False
+    assert trust_env is False
+    assert options['timeout'] == 5
+    assert options['headers']['content-encoding'] == 'aes128gcm'
+    assert options['headers']['authorization'].startswith('vapid ')
+    assert b'message_id' not in options['data']

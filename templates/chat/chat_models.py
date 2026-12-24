@@ -86,10 +86,24 @@ class ChatRoomPreference(db.Model):
     room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'),
                         primary_key=True, index=True)
     state = db.Column(db.String(10), nullable=False, default='normal')
+    push_muted = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     __table_args__ = (
         db.CheckConstraint("state IN ('normal', 'pinned', 'archived')", name='ck_chat_room_preference_state'),
     )
+
+
+class ChatPushSubscription(db.Model):
+    """One explicit, expiring opt-in per signed-in browser session."""
+    __tablename__ = 'chat_push_subscription'
+    endpoint_hash = db.Column(db.String(64), primary_key=True)
+    session_hash = db.Column(db.String(64), nullable=False, unique=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    credential_stamp = db.Column(db.String(64), nullable=False)
+    endpoint = db.Column(db.Text, nullable=False)
+    p256dh = db.Column(db.String(100), nullable=False)
+    auth = db.Column(db.String(32), nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
 
 
 class ChatReadCursor(db.Model):

@@ -40,3 +40,4 @@ eventlet
 pydantic
 ratchetkit
 simple-websocket
+pywebpush>=2.5,<3

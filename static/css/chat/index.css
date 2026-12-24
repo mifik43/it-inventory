@@ -770,3 +770,10 @@ body.chat-direct .msg .msg-head {justify-content:flex-end;}
 #reply-bar strong {font-size:12px;color:var(--accent);}
 #reply-preview {font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 #reply-cancel {border:0;border-radius:50%;background:var(--panel-2);color:var(--muted);width:32px;height:32px;font-size:21px;cursor:pointer;flex:none;}
+
+.chat-push-settings{display:grid;gap:5px;margin:6px 12px 2px;padding:10px;border:1px solid var(--border);border-radius:11px;background:var(--panel-2);}
+.chat-push-settings button{width:100%;text-align:left;padding:7px 9px;border:1px solid var(--border);border-radius:8px;background:var(--panel);color:var(--accent);font:inherit;font-weight:600;cursor:pointer;}
+.chat-push-settings button[aria-pressed="true"]{color:var(--text);}
+.chat-push-settings button:disabled{opacity:.6;cursor:not-allowed;}
+.chat-push-settings small{font-size:11px;color:var(--muted);line-height:1.35;}
+.room-push-muted{font-size:11px;}
