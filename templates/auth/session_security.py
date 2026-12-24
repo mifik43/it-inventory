@@ -38,7 +38,7 @@ def browser_csrf_token():
 
 def enforce_browser_security():
     configured = (current_app.config.get('PUBLIC_ORIGIN') or '').rstrip('/')
-    if configured and request.method == 'GET' and request.endpoint == 'users.login':
+    if _origin_key(configured) is not None and request.method == 'GET' and request.endpoint == 'users.login':
         # Normalize loopback aliases before the browser accepts a password. Do not
         # redirect a remote employee to loopback on their own workstation.
         canonical = urlsplit(configured)
@@ -71,7 +71,11 @@ def enforce_browser_security():
             if ip != '127.0.0.1' and request.host_url.rstrip('/') in (
                     f'http://{ip}:{port}', f'http://{server_name}:{port}'):
                 expected = request.host_url
-        origin_matches = _origin_key(origin) == _origin_key(expected)
+        expected_key = _origin_key(expected)
+        if expected_key is None:
+            current_app.logger.error('Invalid PUBLIC_ORIGIN or request host; rejecting unsafe request')
+            abort(403, description='Некорректный адрес сайта. Проверьте настройку PUBLIC_ORIGIN.')
+        origin_matches = _origin_key(origin) == expected_key
         # A few browser/form configurations omit Origin and Referer entirely.
         # Permit that case only for a form carrying this session's CSRF token.
         # An explicit Origin (including "null") still has to match the site.

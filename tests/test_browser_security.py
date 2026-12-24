@@ -24,6 +24,31 @@ def test_browser_origin():
     assert client.post('/form', headers={'Referer': 'https://inventory.example/page'}).status_code == 200
 
 
+@pytest.mark.parametrize('configured', [
+    'inventory.example',
+    'https://inventory.example/path',
+    'https://inventory.example:invalid',
+    'https://[invalid',
+])
+def test_browser_origin_rejects_invalid_public_origin(configured):
+    app = Flask('invalid-origin-test')
+    app.config.update(SECRET_KEY='test', PUBLIC_ORIGIN=configured)
+    bp = Blueprint('users', __name__)
+    bp.add_url_rule('/form', 'form', lambda: 'ok', methods=['POST'])
+    bp.add_url_rule('/login', 'login', lambda: 'login', methods=['GET'])
+    app.register_blueprint(bp)
+    app.before_request(enforce_browser_security)
+    client = app.test_client()
+    with client.session_transaction() as browser_session:
+        browser_session['browser_csrf_token'] = 'test-csrf-token'
+
+    assert client.get('/login').status_code == 200
+    assert client.post('/form').status_code == 403
+    assert client.post('/form', headers={'Origin': 'null'}).status_code == 403
+    assert client.post('/form', headers={'Origin': 'not-an-origin'}).status_code == 403
+    assert client.post('/form', data={'csrf_token': 'test-csrf-token'}).status_code == 403
+
+
 def test_browser_origin_accepts_equivalent_standard_port_and_trailing_slash():
     app = Flask('origin-normalization-test')
     app.config.update(SECRET_KEY='test', PUBLIC_ORIGIN='https://192.168.23.153:8000/')
