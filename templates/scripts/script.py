@@ -2,7 +2,9 @@ from flask import render_template, request, redirect, url_for, flash, Blueprint,
 from sqlalchemy import func
 
 from templates.base.database_helper import db
-from templates.base.requirements import permissions_required, permissions_required_all, permissions_required
+from templates.auth.session_security import browser_csrf_token
+from templates.base.requirements import get_current_user_permissions, permissions_required
+from templates.roles.permissions import Permissions
 from script_utils import execute_script
 from models import Script, ScriptResult
 from logger import logger
@@ -10,9 +12,19 @@ from logger import logger
 bluprint_script_routes = Blueprint("script", __name__)
 
 
+@bluprint_script_routes.context_processor
+def script_permissions_context():
+    can_manage = Permissions.scripts_manage in get_current_user_permissions()
+    return {
+        'can_manage_scripts': can_manage,
+        'script_csrf': browser_csrf_token() if can_manage else '',
+    }
+
+
 # ========== МАРШРУТЫ ДЛЯ СКРИПТОВ ==========
 
 @bluprint_script_routes.route('/scripts')
+@permissions_required([Permissions.scripts_read, Permissions.scripts_manage])
 def script_list():  # Изменили имя с scripts_list на script_list
     """Список всех скриптов"""
     logger.info('Открыт список скриптов')
@@ -34,6 +46,7 @@ def script_list():  # Изменили имя с scripts_list на script_list
     return render_template('scripts/scripts_list.html', scripts=scripts)
 
 @bluprint_script_routes.route('/add_script', methods=['GET', 'POST'])
+@permissions_required(Permissions.scripts_manage)
 def add_script():  # Изменили имя с add_script на script_add
     """Добавление нового скрипта"""
     logger.info('Открыта страница добавления скрипта')
@@ -79,6 +92,7 @@ def add_script():  # Изменили имя с add_script на script_add
     return render_template('scripts/add_script.html')
 
 @bluprint_script_routes.route('/edit_script/<int:script_id>', methods=['GET', 'POST'])
+@permissions_required(Permissions.scripts_manage)
 def script_edit(script_id):  # Изменили имя с edit_script на script_edit
     """Редактирование скрипта"""
     logger.info(f'Открыта страница редактирования скрипта: id={script_id}')
@@ -127,7 +141,8 @@ def script_edit(script_id):  # Изменили имя с edit_script на scrip
     
     return render_template('scripts/edit_script.html', script=script)
 
-@bluprint_script_routes.route('/delete_script/<int:script_id>')
+@bluprint_script_routes.post('/delete_script/<int:script_id>')
+@permissions_required(Permissions.scripts_manage)
 def script_delete(script_id):  # Изменили имя с delete_script на script_delete
     """Удаление скрипта"""
     logger.info(f'Запрос на удаление скрипта: id={script_id}')
@@ -152,7 +167,8 @@ def script_delete(script_id):  # Изменили имя с delete_script на s
 
     return redirect(url_for('script.script_list'))  # Обновили ссылку
 
-@bluprint_script_routes.route('/run_script/<int:script_id>')
+@bluprint_script_routes.post('/run_script/<int:script_id>')
+@permissions_required(Permissions.scripts_manage)
 def script_run(script_id):  # Изменили имя с run_script на script_run
     """Выполнение скрипта"""
     logger.info(f'Запрос на выполнение скрипта: id={script_id}')
@@ -217,6 +233,7 @@ def script_run(script_id):  # Изменили имя с run_script на script_
         )
 
 @bluprint_script_routes.route('/view_script_results/<int:script_id>')
+@permissions_required([Permissions.scripts_read, Permissions.scripts_manage])
 def script_results(script_id):  # Обратите внимание на имя функции
     """Просмотр истории выполнения скрипта"""
     logger.info(f'Открыта история выполнения скрипта: id={script_id}')
@@ -238,6 +255,7 @@ def script_results(script_id):  # Обратите внимание на имя 
                          results=results)
 
 @bluprint_script_routes.route('/view_script/<int:script_id>')
+@permissions_required([Permissions.scripts_read, Permissions.scripts_manage])
 def script_view(script_id):  # Изменили имя с view_script на script_view
     """Просмотр содержимого скрипта"""
     logger.info(f'Открыт просмотр скрипта: id={script_id}')
@@ -251,6 +269,7 @@ def script_view(script_id):  # Изменили имя с view_script на scrip
     return render_template('scripts/view_script.html', script=script)
 
 @bluprint_script_routes.route('/download_script/<int:script_id>')
+@permissions_required([Permissions.scripts_read, Permissions.scripts_manage])
 def script_download(script_id):  # Изменили имя с download_script на script_download
     """Скачивание скрипта"""
     logger.info(f'Запрос на скачивание скрипта: id={script_id}')

@@ -248,7 +248,7 @@ def create_scripts_link():
         icon="bi-terminal", name="Скрипты",
         url="script.script_list",
         urls_to_be_active=['script.script_list'],
-        permissions=[],
+        permissions=[Permissions.scripts_read, Permissions.scripts_manage],
         module_key="scripts",
     )
 
