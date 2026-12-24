@@ -184,7 +184,8 @@ def api_rooms():
     member_rooms = db.session.query(ChatRoomMember.room_id).filter_by(user_id=user.id)
     visible = (
         ChatRoom.query.filter(
-            ((~ChatRoom.is_private) & ChatRoom.community_id.is_(None)) | ChatRoom.id.in_(member_rooms),
+            (((~ChatRoom.is_private) & ChatRoom.community_id.is_(None)) | ChatRoom.id.in_(member_rooms) | (ChatRoom.saved_owner_id == user.id)),
+            (ChatRoom.saved_owner_id.is_(None)) | (ChatRoom.saved_owner_id == user.id),
         )
         .all()
     )
@@ -195,7 +196,7 @@ def api_rooms():
     visible = list({room.id: room for room in [*visible, *community_rooms]}.values())
     from models import User
 
-    dm_ids = [r.id for r in visible if r.is_private and not r.is_group]
+    dm_ids = [r.id for r in visible if r.is_private and not r.is_group and r.saved_owner_id is None]
     names = {}
     avatars = {}
     avatar_ids = {}
@@ -261,19 +262,20 @@ def api_rooms():
     result = [
             {
                 "id": r.id,
-                "name": names.get(r.id, r.name),
+                "name": "Избранное" if r.saved_owner_id is not None else names.get(r.id, r.name),
+                "is_saved": r.saved_owner_id == user.id,
                 "is_group": r.is_group,
                 "is_private": r.is_private,
                 "is_broadcast": r.is_broadcast,
-                "member_count": ChatRoomMember.query.filter_by(room_id=r.id).count(),
+                "member_count": 1 if r.saved_owner_id is not None else ChatRoomMember.query.filter_by(room_id=r.id).count(),
                 "cover_url": f"/chat/api/rooms/{r.id}/cover?v={r.id}" if r.cover_image else None,
                 "avatar_url": avatars.get(r.id),
                 "avatar_id": avatar_ids.get(r.id, r.id),
-                "can_manage_room": r.creator_id == user.id,
+                "can_manage_room": r.saved_owner_id is None and r.creator_id == user.id,
                 "community_id": r.community_id,
                 "community_name": r.community.name if r.community_id and r.community else None,
                 "pinned_count": PinnedMessage.query.filter_by(room_id=r.id).count(),
-                "joined": ChatRoomMember.query.filter_by(room_id=r.id,user_id=user.id).first() is not None,
+                "joined": r.saved_owner_id == user.id or ChatRoomMember.query.filter_by(room_id=r.id,user_id=user.id).first() is not None,
                 "organization_id": r.organization_id,
                 "creator_id": r.creator_id,
                 "last_message_at": (db.session.query(db.func.max(ChatMessage.created_at)).filter_by(room_id=r.id).scalar() or r.created_at).isoformat(),
@@ -285,7 +287,7 @@ def api_rooms():
                 "preference_state": preferences[r.id].state if r.id in preferences else "normal",
                 "push_muted": bool(preferences.get(r.id) and preferences[r.id].push_muted),
                 "preference_updated_at": preferences[r.id].updated_at.isoformat() if r.id in preferences else None,
-                "can_manage_members": (r.is_group or not r.is_private) and r.creator_id == user.id,
+                "can_manage_members": r.saved_owner_id is None and (r.is_group or not r.is_private) and r.creator_id == user.id,
             }
             for r in visible
         ]
@@ -310,7 +312,7 @@ def api_room_preference(room_id):
     room = db.session.get(ChatRoom, room_id)
     if not room:
         return jsonify(error="Чат не найден"), 404
-    if not user_can_access_room(user, room) or not ChatRoomMember.query.filter_by(
+    if not user_can_access_room(user, room) or room.saved_owner_id is not None or not ChatRoomMember.query.filter_by(
             room_id=room_id, user_id=user.id).first():
         return jsonify(error="Нет доступа к комнате"), 403
     data = request.get_json(silent=True)
@@ -335,6 +337,8 @@ def api_room_preference(room_id):
 
 
 def active_room_member_ids(room):
+    if room.saved_owner_id is not None:
+        return {room.saved_owner_id}
     from models import User
     members = db.session.query(ChatRoomMember.user_id).join(
         User, User.id == ChatRoomMember.user_id
@@ -740,7 +744,7 @@ def api_delete_room(room_id):
 def api_transfer_room(room_id):
     user = get_current_user()
     room = ChatRoom.query.filter_by(id=room_id).with_for_update().first()
-    if not room or room.creator_id != user.id:
+    if not room or room.saved_owner_id is not None or room.creator_id != user.id:
         abort(403)
     if room.community_id:
         return jsonify(error='Владение чатом сообщества управляется владельцем сообщества.'), 409
@@ -777,7 +781,7 @@ def api_room_cover(room_id):
 def api_set_room_cover(room_id):
     user = get_current_user()
     room = db.session.get(ChatRoom, room_id)
-    if not room or room.creator_id != user.id:
+    if not room or room.saved_owner_id is not None or room.creator_id != user.id:
         abort(403)
     packet = request.get_json() or {}
     data = packet.get('data')
@@ -1266,7 +1270,7 @@ def api_transfer_room_owner(room_id):
     room = ChatRoom.query.filter_by(id=room_id).with_for_update().first()
     if not room:
         return jsonify(error="Чат не найден"), 404
-    if room.creator_id != user.id:
+    if room.saved_owner_id is not None or room.creator_id != user.id:
         return jsonify(error="Передать права может только владелец комнаты"), 403
     try:
         new_owner_id = int((request.get_json() or {}).get("user_id"))
@@ -1470,6 +1474,8 @@ def api_leave_room(room_id):
     if not room:
         return jsonify({"error": "Чат не найден"}), 404
 
+    if room.saved_owner_id is not None:
+        abort(403)
     if room.creator_id == user.id:
         return jsonify({"error": "Создатель не может выйти: сначала удалите чат"}), 400
 
@@ -1521,6 +1527,7 @@ def api_open_dm(peer_id):
         .filter(
             ChatRoom.is_private.is_(True),
             ChatRoom.is_group.is_(False),
+            ChatRoom.saved_owner_id.is_(None),
             ChatRoomMember.user_id.in_([user.id, peer_id]),
         )
         .group_by(ChatRoomMember.room_id)
@@ -1595,3 +1602,11 @@ register_push(bluprint_chat_routes)
 from .folders import register_folders
 
 register_folders(bluprint_chat_routes)
+
+from .saved import register_saved
+
+register_saved(bluprint_chat_routes)
+
+from .drafts import register_drafts
+
+register_drafts(bluprint_chat_routes)

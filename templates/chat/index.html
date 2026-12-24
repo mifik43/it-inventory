@@ -8,7 +8,7 @@
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=41) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=43) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
@@ -27,6 +27,10 @@
     <div class="folder-strip" aria-label="Личные папки"><div id="folder-tabs" role="group" aria-label="Папки чатов"></div><button id="manage-folders" type="button" class="folder-manage-button" title="Настроить папки" aria-label="Настроить папки">＋ Папки</button></div>
     <button id="global-search-open" class="global-search-button" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg> Поиск сообщений</button>
     </div>
+    <button id="saved-room-entry" class="saved-room-entry" type="button" aria-label="Открыть Избранное">
+      <span class="saved-room-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4V4z"/></svg></span>
+      <span class="saved-room-lines"><strong>Избранное</strong><small id="saved-room-preview">Личные заметки и файлы</small></span><span class="saved-room-arrow" aria-hidden="true">›</span>
+    </button>
     <div id="rooms-list"></div>
     <p id="room-list-empty" class="muted" hidden>Подходящих чатов нет</p>
     <section>Сообщества <button type="button" onclick="createCommunity()" title="создать сообщество">＋</button></section>
@@ -69,7 +73,7 @@
     <div id="pinned-banner" hidden aria-live="polite"></div>
     <div id="members-panel" data-ui="display-none"></div>
     <div><button hidden id="older">← Более ранние</button></div>
-    <details id="chat-tools"><summary>Поиск и избранное</summary>
+    <details id="chat-tools"><summary>Поиск и отметки</summary>
       <div class="history-search-head"><strong>Поиск сообщений</strong><button id="search-close" type="button" aria-label="Закрыть поиск">✕</button></div>
       <div class="history-search-grid">
         <label class="search-text-label">Текст или название<input type="search" id="message-search" placeholder="Найти сообщение…" autocomplete="off"></label>
@@ -78,14 +82,14 @@
         <label>Тип сообщения<select id="message-kind"><option value="">Все типы</option><option value="text">Текст</option><option value="image">Фото</option><option value="video">Видео</option><option value="voice">Голосовые</option><option value="audio">Аудиофайлы</option><option value="file">Другие файлы</option><option value="poll">Опросы</option><option value="contact">Контакты</option></select></label>
         <label>С даты<input type="date" id="message-date-from"></label>
         <label>По дату<input type="date" id="message-date-to"></label>
-        <label class="search-favorite-label"><input type="checkbox" id="only-favorites"> Только избранное</label>
+        <label class="search-favorite-label"><input type="checkbox" id="only-favorites"> Только отмеченные</label>
       </div>
       <div class="history-search-actions">
         <button id="room-history-search" type="button">В этом чате</button><button id="history-search" type="button">Во всех чатах</button><button id="folder-history-search" type="button" hidden>В папке</button>
         <button id="search-reset" type="button">Сбросить</button><button hidden id="stop-search" type="button">Остановить</button>
       </div>
       <span id="history-status" role="status"></span><div id="history-results"></div>
-      <div class="history-tools-actions"><button id="show-favorites" type="button">★ Избранное</button><button id="show-pinned" type="button">📌 Закреплённые</button><button id="create-poll" type="button">📊 Опрос</button></div>
+      <div class="history-tools-actions"><button id="show-favorites" type="button">★ Отмеченные</button><button id="show-pinned" type="button">📌 Закреплённые</button><button id="create-poll" type="button">📊 Опрос</button></div>
     </details>
     <div id="messages"><div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div></div>
     <div class="history-bottom-action"><button hidden id="latest" type="button" aria-label="К последним сообщениям" title="К последним сообщениям">↓</button></div>
@@ -94,7 +98,7 @@
       <div class="selection-actions">
         <button id="selection-forward" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c0-6 4-9 10-9h2V4l6 6-6 6v-4h-2c-4 0-7 2-10 5Z"/></svg> Переслать</button>
         <button id="selection-copy" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg> Копировать</button>
-        <button id="selection-favorite" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg> <span class="selection-label">В избранное</span></button>
+        <button id="selection-favorite" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg> <span class="selection-label">Отметить</span></button>
         <button id="selection-delete" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6"/></svg> Удалить</button>
       </div>
     </div>
@@ -102,6 +106,7 @@
     <div id="edit-bar" hidden><div><strong>Редактирование сообщения</strong><span id="edit-preview"></span></div><button type="button" id="edit-cancel" aria-label="Отменить редактирование" title="Отменить редактирование">×</button></div>
     <div id="chat-action-toast" role="status" aria-live="polite" hidden></div>
     <div id="composer-hint" role="status">Откройте чат, чтобы написать сообщение.</div>
+    <div id="draft-sync-state" hidden><span id="draft-sync-text" role="status" aria-live="polite"></span><span id="draft-conflict-actions" hidden><button type="button" id="draft-keep-local">Оставить этот</button><button type="button" id="draft-use-remote">С другого устройства</button></span></div>
     <div id="input-bar">
       <input type="file" id="file-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip,*/*" multiple data-ui="display-none">
       <button id="attach-button" disabled onclick="document.getElementById('file-input').click()" title="Прикрепить файл" aria-label="Прикрепить файл">📎</button>
@@ -196,6 +201,7 @@
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
   <script src="/static/chat/push.js?v=1"></script>
-  <script src="/static/chat/chat.js?v=47"></script>
+  <script src="/static/chat/drafts.js?v=1"></script>
+  <script src="/static/chat/chat.js?v=49"></script>
 </body>
 </html>
