@@ -1,5 +1,3 @@
-from flask import render_template, request, redirect, url_for, flash, Blueprint, session, abort, current_app
-from urllib.parse import urlencode
 import base64
 import hashlib
 import hmac
@@ -7,24 +5,60 @@ import json
 import re
 import secrets
 import time
-from sqlalchemy import func, or_
-from sqlalchemy.orm import contains_eager
+from urllib.parse import urlencode
+
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from flask import (
+    Blueprint,
+    abort,
+    current_app,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from sqlalchemy import func, or_
+from sqlalchemy.orm import contains_eager
 
+from logger import logger
+from models import (
+    Device,
+    DeviceEquipment,
+    DeviceMonitor,
+    Organization,
+    PasswordEntry,
+    PasswordFolder,
+    PrinterEvent,
+    VaultReadEvent,
+)
 from templates.base.database_helper import db
 from templates.base.module_registry import is_module_enabled
-from templates.devices.remote import (PORTS, connection_parameters, connection_summary,
-                                      gateway_settings, identity_options, target)
-from templates.base.requirements import permissions_required, get_current_user, get_current_user_permissions
+from templates.base.organization_utils import (
+    ALL_ORGANIZATIONS,
+    filter_by_organization,
+    get_user_visible_organizations,
+)
+from templates.base.requirements import (
+    get_current_user,
+    get_current_user_permissions,
+    permissions_required,
+)
+from templates.devices.remote import (
+    PORTS,
+    connection_parameters,
+    connection_summary,
+    gateway_settings,
+    identity_options,
+    target,
+)
+from templates.password_manager.access import visible_entries
+from templates.password_manager.crypto import decrypt_password
 from templates.roles.permissions import Permissions
 from templates.sites.scope import sites_for_records
 from templates.warehouse.scope import is_tracked, tracked_ids
-from templates.base.organization_utils import ALL_ORGANIZATIONS, get_user_visible_organizations, filter_by_organization
-from templates.password_manager.access import visible_entries
-from models import PrinterEvent, Device, DeviceEquipment, DeviceMonitor, Organization, PasswordEntry, PasswordFolder, VaultReadEvent
-from templates.password_manager.crypto import decrypt_password
-from logger import logger
 
 bluprint_devices_routes = Blueprint("devices", __name__)
 
@@ -139,10 +173,10 @@ def add_device():
             flash('Устройство успешно добавлено!', 'success')
             logger.info(f"Устройство добавлено: {device.name}, организация_id={org_id}")
             return redirect(url_for('devices.devices'))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - Preserve rollback on any write failure.
             db.session.rollback()
-            flash(f'Ошибка при добавлении устройства: {str(e)}', 'error')
-            logger.error(f"Ошибка добавления устройства: {str(e)}")
+            flash(f'Ошибка при добавлении устройства: {e!s}', 'error')
+            logger.error(f"Ошибка добавления устройства: {e!s}")
 
     return render_template('devices/add_device.html', organizations=organizations, current_org_id=current_org_id)
 
@@ -187,10 +221,10 @@ def edit_device(device_id):
             flash('Устройство успешно обновлено!', 'success')
             logger.info(f"Устройство обновлено: id={device.id}, name={device.name}")
             return redirect(url_for('devices.devices'))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - Preserve rollback on any write failure.
             db.session.rollback()
-            flash(f'Ошибка при обновлении устройства: {str(e)}', 'error')
-            logger.error(f"Ошибка обновления устройства id={device.id}: {str(e)}")
+            flash(f'Ошибка при обновлении устройства: {e!s}', 'error')
+            logger.error(f"Ошибка обновления устройства id={device.id}: {e!s}")
 
     return render_template('devices/edit_device.html', device=device, organizations=organizations, tracked=tracked)
 
@@ -205,10 +239,10 @@ def delete_device(device_id):
         db.session.commit()
         flash('Устройство успешно удалено!', 'success')
         logger.info(f"Устройство удалено: id={device.id}, name={device.name}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - Preserve rollback on any write failure.
         db.session.rollback()
-        flash(f'Ошибка при удалении устройства: {str(e)}', 'error')
-        logger.error(f"Ошибка удаления устройства id={device.id}: {str(e)}")
+        flash(f'Ошибка при удалении устройства: {e!s}', 'error')
+        logger.error(f"Ошибка удаления устройства id={device.id}: {e!s}")
     return redirect(url_for('devices.devices'))
 
 @bluprint_devices_routes.route('/search')
@@ -257,11 +291,17 @@ def equipment_context(device, *, card=False):
             try:
                 endpoints[item.id] = connection_summary(item, device)
             except ValueError as exc:
-                endpoints[item.id] = dict(error=str(exc))
-    return dict(entries=entries, by_id={e.id: e for e in entries}, endpoints=endpoints,
-                gateway_error=gateway_error, ports=PORTS, vault_access=allowed,
-                manage_equipment=Permissions.devices_manage in perms,
-                can_connect=allowed and Permissions.devices_read in perms)
+                endpoints[item.id] = {"error": str(exc)}
+    return {
+        "entries": entries,
+        "by_id": {e.id: e for e in entries},
+        "endpoints": endpoints,
+        "gateway_error": gateway_error,
+        "ports": PORTS,
+        "vault_access": allowed,
+        "manage_equipment": Permissions.devices_manage in perms,
+        "can_connect": allowed and Permissions.devices_read in perms,
+    }
 
 
 @bluprint_devices_routes.get('/devices/<int:device_id>/equipment')
@@ -425,7 +465,7 @@ def connections():
         try:
             summary = connection_summary(item, device)
         except ValueError as exc:
-            summary = dict(error=str(exc))
+            summary = {"error": str(exc)}
         ready = bool(device.organization_id and (item.entry_id, device.organization_id) in available)
         rows.append((item, summary, ready))
     return render_template('devices/connections.html', rows=rows, page=page, term=term,
