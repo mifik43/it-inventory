@@ -162,6 +162,7 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
         db.session.commit()
         stamp = credential_stamp(db.session.get(User, 1))
     client = app.test_client()
+    client.environ_base['HTTP_X_CHAT_USER'] = '1'
     with client.session_transaction() as browser_session:
         browser_session.update(user_id=1, credential_stamp=stamp)
     assert client.put('/chat/api/rooms/1/preference', json={'state':'pinned'}).json['state'] == 'pinned'
@@ -176,6 +177,7 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
 
     def advance(message_id):
         other = app.test_client()
+        other.environ_base['HTTP_X_CHAT_USER'] = '1'
         other.set_cookie('session', cookie)
         barrier.wait(timeout=10)
         return other.put(endpoint, json={'message_id':message_id}).status_code
