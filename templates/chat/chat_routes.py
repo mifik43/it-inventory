@@ -25,6 +25,7 @@ from templates.chat.chat_models import (
     ChatCommunity,
     ChatCommunityMember,
     ChatReadCursor,
+    ChatRoomPreference,
     ChatReaction,
     ChatPollVote,
 )
@@ -218,6 +219,15 @@ def api_rooms():
     }
     last_message_edits = dict(db.session.query(ChatMessage.id, ChatMessage.edited_at)
                               .filter(ChatMessage.id.in_(list(last_message_ids.values()) or [-1])).all())
+    visible_ids = [room.id for room in visible]
+    preferences = {pref.room_id: pref for pref in ChatRoomPreference.query.join(
+        ChatRoomMember, (ChatRoomMember.room_id == ChatRoomPreference.room_id)
+        & (ChatRoomMember.user_id == ChatRoomPreference.user_id)
+    ).filter(ChatRoomPreference.user_id == user.id,
+             ChatRoomPreference.room_id.in_(visible_ids or [-1])).all()}
+    read_cursors = dict(db.session.query(ChatReadCursor.room_id, ChatReadCursor.message_id).filter(
+        ChatReadCursor.user_id == user.id, ChatReadCursor.room_id.in_(visible_ids or [-1])
+    ).all())
     unread_counts = {room.id: 0 for room in visible}
     if unread_counts:
         unread_rows = (
@@ -237,6 +247,9 @@ def api_rooms():
         )
         unread_counts.update(dict(unread_rows))
     visible.sort(key=lambda room: (
+        bool(preferences.get(room.id) and preferences[room.id].state == 'pinned'),
+        preferences[room.id].updated_at.isoformat()
+        if preferences.get(room.id) and preferences[room.id].state == 'pinned' else '',
         bool(room.is_broadcast),
         last_message_ids.get(room.id, 0),
         room.id,
@@ -264,11 +277,93 @@ def api_rooms():
                 "last_message_edited_at": (last_message_edits[last_message_ids[r.id]].isoformat()
                     if r.id in last_message_ids and last_message_edits.get(last_message_ids[r.id]) else None),
                 "unread_count": unread_counts.get(r.id, 0),
+                "read_cursor_id": read_cursors.get(r.id, 0),
+                "preference_state": preferences[r.id].state if r.id in preferences else "normal",
+                "preference_updated_at": preferences[r.id].updated_at.isoformat() if r.id in preferences else None,
                 "can_manage_members": (r.is_group or not r.is_private) and r.creator_id == user.id,
             }
             for r in visible
         ]
     return jsonify(result)
+
+
+def chat_state_insert(model):
+    # The application uses PostgreSQL; SQLite is supported by isolated tests.
+    if db.engine.dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    elif db.engine.dialect.name == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    else:
+        raise RuntimeError("Unsupported chat database")
+    return insert(model)
+
+
+@bluprint_chat_routes.put("/api/rooms/<int:room_id>/preference")
+@login_required
+def api_room_preference(room_id):
+    user = get_current_user()
+    room = db.session.get(ChatRoom, room_id)
+    if not room:
+        return jsonify(error="Чат не найден"), 404
+    if not user_can_access_room(user, room) or not ChatRoomMember.query.filter_by(
+            room_id=room_id, user_id=user.id).first():
+        return jsonify(error="Нет доступа к комнате"), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {"state"} or data["state"] not in (
+            "normal", "pinned", "archived"):
+        return jsonify(error="Некорректное состояние чата"), 400
+    stmt = chat_state_insert(ChatRoomPreference).values(
+        user_id=user.id, room_id=room_id, state=data["state"], updated_at=db.func.now()
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["user_id", "room_id"],
+        set_={"state": stmt.excluded.state, "updated_at": db.func.now()},
+        where=ChatRoomPreference.state != stmt.excluded.state
+    )
+    db.session.execute(stmt)
+    db.session.commit()
+    preference = db.session.get(ChatRoomPreference, (user.id, room_id))
+    # No other participants receive personal preference changes.
+    from templates.chat.chat_events import notify_users
+    notify_users([user.id])
+    return jsonify(state=preference.state, updated_at=preference.updated_at.isoformat())
+
+
+def active_room_member_ids(room):
+    from models import User
+    members = db.session.query(ChatRoomMember.user_id).join(
+        User, User.id == ChatRoomMember.user_id
+    ).filter(ChatRoomMember.room_id == room.id, User.is_active.is_(True))
+    if room.community_id:
+        members = members.join(ChatCommunityMember, (
+            ChatCommunityMember.user_id == ChatRoomMember.user_id
+        ) & (ChatCommunityMember.community_id == room.community_id))
+    return {uid for (uid,) in members.all()}
+
+
+def attach_read_receipts(result, messages, room, sender_id):
+    """Only the author receives counts; current recipients must have an envelope."""
+    recipient_ids = active_room_member_ids(room) - {sender_id}
+    if not recipient_ids:
+        return
+    cursors = dict(db.session.query(ChatReadCursor.user_id, ChatReadCursor.message_id).filter(
+        ChatReadCursor.room_id == room.id, ChatReadCursor.user_id.in_(recipient_ids)
+    ).all())
+    for item, message in zip(result, messages):
+        if message.sender_id != sender_id or message.key_version not in (-1, -2):
+            continue
+        try:
+            envelopes = json.loads(message.ciphertext).get("envelopes") or {}
+        except (ValueError, AttributeError):
+            continue
+        if not isinstance(envelopes, dict):
+            continue
+        recipients = {uid for uid in recipient_ids if envelopes.get(str(uid))}
+        if recipients:
+            item["read_receipts"] = {
+                "read_count": sum(cursors.get(uid, 0) >= message.id for uid in recipients),
+                "recipient_count": len(recipients),
+            }
 
 
 @bluprint_chat_routes.get("/api/rooms/previews")
@@ -339,8 +434,8 @@ def api_room_read_cursor(room_id):
         return jsonify(error="Чат не найден"), 404
     if not user_can_access_room(user, room):
         return jsonify(error="Нет доступа к комнате"), 403
-    cursor = ChatReadCursor.query.filter_by(user_id=user.id, room_id=room_id).first()
     if request.method == "GET":
+        cursor = ChatReadCursor.query.filter_by(user_id=user.id, room_id=room_id).first()
         return jsonify(message_id=cursor.message_id if cursor else 0)
     data = request.get_json(silent=True) or {}
     try:
@@ -353,15 +448,22 @@ def api_room_read_cursor(room_id):
         message = ChatMessage.query.filter_by(id=message_id, room_id=room_id).first()
         if not message:
             return jsonify(error="Сообщение не найдено в комнате"), 400
-    if cursor and message_id < cursor.message_id:
-        message_id = cursor.message_id
-    if cursor is None:
-        cursor = ChatReadCursor(user_id=user.id, room_id=room_id, message_id=message_id)
-        db.session.add(cursor)
-    else:
-        cursor.message_id = message_id
-        cursor.updated_at = db.func.now()
+    # An atomic, monotonic update prevents an older device from undoing a
+    # read cursor written concurrently by another device.
+    stmt = chat_state_insert(ChatReadCursor).values(
+        user_id=user.id, room_id=room_id, message_id=message_id, updated_at=db.func.now()
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["user_id", "room_id"],
+        set_={"message_id": stmt.excluded.message_id, "updated_at": db.func.now()},
+        where=ChatReadCursor.message_id < stmt.excluded.message_id
+    )
+    changed = db.session.execute(stmt).rowcount
     db.session.commit()
+    cursor = db.session.get(ChatReadCursor, (user.id, room_id))
+    if changed and message_id:
+        from templates.chat.chat_events import notify_read_cursor
+        notify_read_cursor(active_room_member_ids(room) | {user.id}, room_id)
     return jsonify(message_id=cursor.message_id)
 
 
@@ -564,6 +666,7 @@ def api_room_messages(room_id):
     from templates.chat.delivery import serialize
     pinned_ids = {row[0] for row in db.session.query(PinnedMessage.message_id).filter_by(room_id=room.id).all()}
     result = [serialize(message, user.id) for message in messages]
+    attach_read_receipts(result, messages, room, user.id)
     for item in result: item['pinned'] = item['id'] in pinned_ids
     reaction_rows = (
         db.session.query(ChatReaction.message_id, ChatReaction.emoji, db.func.count(ChatReaction.id),
