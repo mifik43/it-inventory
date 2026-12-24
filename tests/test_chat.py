@@ -1324,3 +1324,62 @@ def test_push_transport_encrypts_and_does_not_follow_redirects(chat, monkeypatch
     assert options['headers']['content-encoding'] == 'aes128gcm'
     assert options['headers']['authorization'].startswith('vapid ')
     assert b'message_id' not in options['data']
+
+
+def test_bulk_message_actions_are_atomic_and_account_scoped(chat):
+    from templates.chat.chat_models import ChatAttachment, ChatAttachmentChunk, FavoriteMessage
+    app, _ = chat
+    sender, recipient, outsider = [signed_in(app, i) for i in (1, 2, 3)]
+    rid = sender.post('/chat/api/dm/2').json['id']
+    other = sender.post('/chat/api/rooms', json={'name':'Other', 'is_private':True}).json['id']
+    with app.app_context():
+        messages = [
+            ChatMessage(room_id=rid, sender_id=1, ciphertext='opaque-1', counter=1),
+            ChatMessage(room_id=rid, sender_id=1, ciphertext='opaque-2', counter=2),
+            ChatMessage(room_id=rid, sender_id=2, ciphertext='opaque-3', counter=1),
+            ChatMessage(room_id=other, sender_id=1, ciphertext='opaque-4', counter=1),
+        ]
+        db.session.add_all(messages)
+        db.session.flush()
+        first, second, peer, foreign = [m.id for m in messages]
+        attachment = ChatAttachment(id='e' * 32, room_id=rid, sender_id=1, message_id=second,
+                                    size_bytes=1, chunk_count=1, uploaded_chunks=1, complete=True)
+        db.session.add(attachment)
+        db.session.flush()
+        db.session.add(ChatAttachmentChunk(attachment_id=attachment.id, chunk_index=0, ciphertext=b'x' * 41))
+        db.session.add_all([PinnedMessage(room_id=rid, message_id=first, pinned_by=1),
+                            ChatReaction(message_id=first, user_id=2, emoji='👍'),
+                            ChatPollVote(message_id=first, user_id=2, option_id='a' * 32)])
+        db.session.commit()
+    favorite = f'/chat/api/rooms/{rid}/favorites/bulk'
+    delete = f'/chat/api/rooms/{rid}/messages/bulk-delete'
+    for ids in ([], [first, first], [True], ['1'], [0], list(range(1, 52))):
+        assert sender.post(delete, json={'message_ids':ids}).status_code == 400
+        assert sender.post(favorite, json={'message_ids':ids, 'favorite':True}).status_code == 400
+    assert sender.post(favorite, json={'message_ids':[first], 'favorite':'true'}).status_code == 400
+    assert outsider.post(favorite, json={'message_ids':[first], 'favorite':True}).status_code == 403
+    assert outsider.post(delete, json={'message_ids':[first]}).status_code == 403
+    assert sender.post(favorite, json={'message_ids':[first, foreign], 'favorite':True}).status_code == 403
+    assert not sender.get('/chat/api/favorites').json
+    for _ in range(2):
+        assert recipient.post(favorite, json={'message_ids':[first, second], 'favorite':True}).status_code == 200
+    assert set(recipient.get('/chat/api/favorites').json) == {first, second}
+    assert not sender.get('/chat/api/favorites').json
+    assert sender.post(favorite, json={'message_ids':[first, peer], 'favorite':True}).status_code == 200
+    assert sender.post(favorite, json={'message_ids':[peer], 'favorite':False}).status_code == 200
+    assert sender.get('/chat/api/favorites').json == [first]
+    for ids in ([first, peer], [first, foreign], [first, 999999]):
+        assert sender.post(delete, json={'message_ids':ids}).status_code == 403
+    assert {m['id'] for m in sender.get(f'/chat/api/rooms/{rid}/messages').json} == {first, second, peer}
+    assert sender.post(delete, json={'message_ids':[first, second]}).json == {'deleted':[first, second]}
+    assert {m['id'] for m in recipient.get(f'/chat/api/rooms/{rid}/messages').json} == {peer}
+    assert not recipient.get('/chat/api/favorites').json
+    assert not sender.get('/chat/api/favorites').json
+    with app.app_context():
+        assert db.session.get(ChatMessage, foreign) is not None
+        assert FavoriteMessage.query.count() == 0
+        assert PinnedMessage.query.count() == 0
+        assert ChatReaction.query.count() == 0
+        assert ChatPollVote.query.count() == 0
+        assert ChatAttachment.query.count() == 0
+        assert ChatAttachmentChunk.query.count() == 0
