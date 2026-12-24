@@ -8,7 +8,8 @@ from jinja2 import ChoiceLoader, DictLoader
 from models import Organization, Todo, User, UserRole, db
 from templates.auth.session_security import credential_stamp
 from templates.roles.database_roles import save_role
-from templates.roles.permissions import Permissions as P, Role
+from templates.roles.permissions import Permissions as P
+from templates.roles.permissions import Role
 from templates.todo.todo import bluprint_todo_routes
 
 
@@ -83,8 +84,9 @@ def grant_task_role(app, *permissions):
 
 
 def test_tasks_scope_in_list_forms_actions_stats_and_excel(todo_app):
-    from excel_utils import scoped_export_query
     from flask import session
+
+    from excel_utils import scoped_export_query
 
     app, client = todo_app
     with app.app_context():
@@ -133,7 +135,7 @@ def test_task_lifecycle_and_overdue_dates(todo_app):
     app, client = todo_app
     grant_task_role(app, P.todo_manage)
     due = (date.today() - timedelta(days=1)).isoformat()
-    form = dict(title='Тестовая задача', due_date=due, status='новая', priority='высокий')
+    form = {'title': 'Тестовая задача', 'due_date': due, 'status': 'новая', 'priority': 'высокий'}
     assert client.get('/add_todo').status_code == 200
     assert client.post('/add_todo', data=form).status_code == 302
     with app.app_context():

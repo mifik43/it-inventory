@@ -1,14 +1,11 @@
-import pytest
 import os
 
-from templates.base.database_helper import db, init_db, get_connection_string
+import pytest
+
 from config import config
+from templates.base.database_helper import db, init_db
+from templates.roles.database_roles import create_roles_tables
 
-from flask import Flask
-
-from templates.roles.database_roles import (
-    create_roles_tables
-)
 
 @pytest.fixture(autouse=True)
 def test_env(monkeypatch, tmp_path):
@@ -73,7 +70,7 @@ def app_and_db():
 
 @pytest.fixture()
 def client(app_and_db):
-    app, session = app_and_db
+    app, _session = app_and_db
     client = app.test_client()
     client.environ_base['HTTP_ORIGIN'] = 'http://localhost'
     yield client

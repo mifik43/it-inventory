@@ -37,7 +37,7 @@ def migration_database():
 def test_migrations_apply_to_clean_and_populated_database(migration_database):
     app = migration_database
     with app.app_context():
-        import templates.chat.chat_models  # Register chat metadata as in app.py.
+        import templates.chat.chat_models  # noqa: F401 - Register chat metadata as in app.py.
         assert db.session.execute(text("SELECT to_regclass('public.users')")).scalar() is None
         apply_sql_migrations(app)
         # Simulate the original device_equipment table in this disposable database.
