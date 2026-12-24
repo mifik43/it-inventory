@@ -8,7 +8,7 @@
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=37) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=38) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
@@ -70,11 +70,13 @@
       <span id="history-status" role="status"></span><div id="history-results" data-ui="max-height-20dvh-overflow-auto"></div></details>
     <div id="messages"><div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div></div>
     <div class="history-bottom-action"><button hidden id="latest" type="button" aria-label="К последним сообщениям" title="К последним сообщениям">↓</button></div>
-    <div id="reply-bar" hidden><span id="reply-preview"></span> <button id="reply-cancel">Отменить ответ</button></div>
+    <div id="reply-bar" hidden><div><strong>Ответ</strong><span id="reply-preview"></span></div><button id="reply-cancel" type="button" aria-label="Отменить ответ" title="Отменить ответ">×</button></div>
+    <div id="edit-bar" hidden><div><strong>Редактирование сообщения</strong><span id="edit-preview"></span></div><button type="button" id="edit-cancel" aria-label="Отменить редактирование" title="Отменить редактирование">×</button></div>
+    <div id="chat-action-toast" role="status" aria-live="polite" hidden></div>
     <div id="composer-hint" role="status">Откройте чат, чтобы написать сообщение.</div>
     <div id="input-bar">
       <input type="file" id="file-input" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip,*/*" multiple data-ui="display-none">
-      <button disabled onclick="document.getElementById('file-input').click()" title="прикрепить">📎</button>
+      <button id="attach-button" disabled onclick="document.getElementById('file-input').click()" title="Прикрепить файл" aria-label="Прикрепить файл">📎</button>
       <div id="attachment-queue" hidden aria-label="Выбранные вложения">
         <div id="attachment-list"></div>
         <label id="image-display-choice" title="Как показывать выбранные изображения"><input type="checkbox" id="show-images-inline" checked> Показывать изображения в чате</label>
@@ -82,9 +84,16 @@
       </div>
       <textarea rows="1" id="msg-input" maxlength="8000" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
              onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendFromInput()}"></textarea>
-      <div id="composer-meta"><span id="message-counter" aria-live="polite">0 / 8000</span><span>Enter — отправить · Shift+Enter — перенос</span></div>
+      <div id="composer-meta"><span id="message-counter" aria-live="polite">0 / 8000</span><span id="composer-shortcuts">Enter — отправить · Shift+Enter — перенос</span></div>
+      <details id="emoji-picker" class="emoji-picker">
+        <summary aria-label="Эмодзи" title="Эмодзи">☺</summary>
+        <div class="emoji-panel">
+          <div class="emoji-categories" id="emoji-categories" role="group" aria-label="Категории эмодзи"></div>
+          <div id="emoji-grid" class="emoji-grid" aria-label="Эмодзи"></div>
+        </div>
+      </details>
       <button disabled id="voice-record" type="button" title="Записать голосовое сообщение" aria-label="Записать голосовое сообщение">🎙</button>
-      <button disabled class="send" onclick="sendFromInput()" title="отправить">➤</button>
+      <button disabled id="send-message" type="button" class="send" onclick="sendFromInput()" title="Отправить" aria-label="Отправить">➤</button>
       <div id="voice-panel" hidden>
         <div class="voice-panel-top"><span id="voice-indicator" aria-hidden="true">●</span><strong id="voice-status" role="status" aria-live="polite"></strong><span id="voice-timer"></span></div>
         <audio id="voice-preview" controls preload="metadata" hidden aria-label="Предпрослушивание голосового сообщения"></audio>
@@ -144,6 +153,6 @@
   <script src="/static/js/socket.io.js"></script>
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
-  <script src="/static/chat/chat.js?v=42"></script>
+  <script src="/static/chat/chat.js?v=43"></script>
 </body>
 </html>
