@@ -168,6 +168,9 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
     assert client.put('/chat/api/rooms/1/preference', json={'state':'pinned'}).json['state'] == 'pinned'
     assert client.put('/chat/api/rooms/1/preference', json={'state':'archived'}).json['state'] == 'archived'
     endpoint = '/chat/api/rooms/1/read-cursor'
+    # The migration fixture keeps an outer app context. Close the setup request
+    # session before opening independent connections in the concurrent test.
+    db.session.remove()
     # Two independent browsers can advance concurrently, but neither can undo the other.
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -186,6 +189,8 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
         assert list(pool.map(advance, (1, 2))) == [200, 200]
     assert client.get(endpoint).json['message_id'] == 2
     assert client.put(endpoint, json={'message_id':1}).json['message_id'] == 2
-    with app.app_context():
-        apply_sql_migrations(app)
-        assert db.session.get(ChatRoomPreference, (1, 1)).state == 'archived'
+    # Reapplying DDL with a prior request transaction still open can wait on
+    # our own PostgreSQL locks. Release it before the migration retry.
+    db.session.remove()
+    apply_sql_migrations(app)
+    assert db.session.get(ChatRoomPreference, (1, 1)).state == 'archived'
