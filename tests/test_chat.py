@@ -1383,3 +1383,66 @@ def test_bulk_message_actions_are_atomic_and_account_scoped(chat):
         assert ChatPollVote.query.count() == 0
         assert ChatAttachment.query.count() == 0
         assert ChatAttachmentChunk.query.count() == 0
+
+
+def test_personal_chat_folders_are_private_and_revisioned(chat):
+    from templates.chat.chat_models import ChatFolder, ChatFolderRoom
+    app, _ = chat
+    a, b, outsider = [signed_in(app, i) for i in (1, 2, 3)]
+    rid = a.post('/chat/api/dm/2').json['id']
+    private = a.post('/chat/api/rooms', json={'name':'Private', 'is_private':True}).json['id']
+    public = a.post('/chat/api/rooms', json={'name':'Public', 'is_private':False}).json['id']
+    url = '/chat/api/folders'
+    assert app.test_client().get(url).status_code == 401
+    assert a.get(url).json == b.get(url).json == []
+    assert a.get(url).cache_control.no_store
+    for name in ('', ' ', 'x'*41, 'a\x00b'):
+        assert a.post(url, json={'name':name, 'room_ids':[]}).status_code == 400
+    for ids in ([rid, rid], ['1'], [True], [0], [999999]):
+        expected = 403 if ids == [999999] else 400
+        assert a.post(url, json={'name':'Bad', 'room_ids':ids}).status_code == expected
+    assert outsider.post(url, json={'name':'No access', 'room_ids':[rid]}).status_code == 403
+    assert b.post(url, json={'name':'No membership', 'room_ids':[public]}).status_code == 403
+    result = a.post(url, json={'name':' Работа ', 'room_ids':[rid, private]})
+    assert result.status_code == 201
+    folder = result.json
+    assert folder['name'] == 'Работа' and folder['revision'] == 1
+    assert set(folder['room_ids']) == {rid, private}
+    fid = folder['id']
+    assert a.post(url, json={'name':'работа', 'room_ids':[]}).status_code == 409
+    other = b.post(url, json={'name':'Работа', 'room_ids':[rid]})
+    assert other.status_code == 201 and other.json['id'] != fid
+    assert len(b.get(url).json) == 1 and outsider.get(url).json == []
+    target = f'{url}/{fid}'
+    assert b.put(target, json={'name':'Steal', 'room_ids':[rid], 'revision':1}).status_code == 404
+    assert b.delete(target+'?revision=1').status_code == 404
+    assert a.put(target, json={'name':'New', 'room_ids':[999999], 'revision':1}).status_code == 403
+    assert a.get(url).json == [folder]
+    updated = a.put(target, json={'name':'Проекты', 'room_ids':[rid], 'revision':1})
+    assert updated.status_code == 200 and updated.json['revision'] == 2
+    assert a.put(target, json={'name':'Stale', 'room_ids':[], 'revision':1}).status_code == 409
+    assert a.delete(target+'?revision=1').status_code == 409
+    assert a.get(url).json[0]['name'] == 'Проекты'
+    # Removing a member makes that member's folder entry inaccessible without
+    # affecting the room, the other participant's folder or their messages.
+    assert a.delete(f'/chat/api/rooms/{rid}/members/2').status_code == 200
+    assert b.get(url).json[0]['room_ids'] == []
+    assert a.get(url).json[0]['room_ids'] == [rid]
+    assert a.delete(target+'?revision=2').json == {'ok':True}
+    assert a.get(url).json == []
+    assert a.get(f'/chat/api/rooms/{rid}/messages').status_code == 200
+    with app.app_context():
+        assert ChatFolder.query.filter_by(user_id=1).count() == 0
+        assert ChatFolderRoom.query.filter_by(folder_id=fid).count() == 0
+        assert db.session.get(ChatRoom, rid) is not None
+
+
+def test_chat_folder_count_limit_and_multiple_membership(chat):
+    app, _ = chat
+    a = signed_in(app, 1)
+    rid = a.post('/chat/api/rooms', json={'name':'Shared', 'is_private':True}).json['id']
+    for i in range(20):
+        assert a.post('/chat/api/folders', json={'name':f'Папка {i}', 'room_ids':[rid]}).status_code == 201
+    assert len(a.get('/chat/api/folders').json) == 20
+    assert all(f['room_ids'] == [rid] for f in a.get('/chat/api/folders').json)
+    assert a.post('/chat/api/folders', json={'name':'Extra', 'room_ids':[]}).status_code == 409

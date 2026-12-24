@@ -93,6 +93,26 @@ class ChatRoomPreference(db.Model):
     )
 
 
+class ChatFolder(db.Model):
+    """Private, user-owned chat organization; never changes room membership."""
+    __tablename__ = 'chat_folder'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    name = db.Column(db.String(40), nullable=False)
+    name_key = db.Column(db.String(120), nullable=False)
+    revision = db.Column(db.Integer, nullable=False, default=1, server_default='1')
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'name_key', name='uq_chat_folder_name'),
+        db.CheckConstraint('revision > 0', name='ck_chat_folder_revision'),
+    )
+
+
+class ChatFolderRoom(db.Model):
+    __tablename__ = 'chat_folder_room'
+    folder_id = db.Column(db.Integer, db.ForeignKey('chat_folder.id', ondelete='CASCADE'), primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'), primary_key=True, index=True)
+
+
 class ChatPushSubscription(db.Model):
     """One explicit, expiring opt-in per signed-in browser session."""
     __tablename__ = 'chat_push_subscription'

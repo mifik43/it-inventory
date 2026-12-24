@@ -47,6 +47,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE deadline_events, service_deadlines'))
         db.session.execute(text('DROP TABLE printer_events'))
         db.session.execute(text('DROP TABLE audit_events'))
+        db.session.execute(text('DROP TABLE chat_folder_room, chat_folder'))
         db.session.execute(text('DROP TABLE chat_room_preference'))
         db.session.execute(text('DROP TABLE chat_push_subscription'))
         db.session.execute(text('ALTER TABLE helpdesk_events DROP COLUMN source'))
@@ -71,7 +72,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
             SELECT table_name FROM information_schema.tables
             WHERE table_schema = 'public'
         """)).scalars())
-        assert {'chat_attachment', 'chat_community', 'chat_pinned_message', 'chat_room_preference', 'chat_push_subscription'} <= tables
+        assert {'chat_attachment', 'chat_community', 'chat_pinned_message', 'chat_room_preference', 'chat_push_subscription', 'chat_folder', 'chat_folder_room'} <= tables
         assert {'inventory_checks', 'inventory_lines'} <= tables
         assert {'device_outages', 'device_monitors', 'device_profiles'} <= tables
         assert {'ip_subnets', 'ip_reservations'} <= tables
@@ -230,3 +231,13 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
     assert client.post(delete, json={'message_ids':[3, 4]}).json == {'deleted':[3, 4]}
     assert not client.get('/chat/api/favorites').json
     assert db.session.get(ChatMessage, 1) is not None
+    folder = client.post('/chat/api/folders', json={'name':'Работа', 'room_ids':[1]})
+    assert folder.status_code == 201
+    data = folder.json
+    assert client.get('/chat/api/folders').json == [data]
+    target = '/chat/api/folders/' + str(data['id'])
+    assert client.put(target, json={'name':'Проекты', 'room_ids':[1], 'revision':1}).json['revision'] == 2
+    assert client.put(target, json={'name':'Stale', 'room_ids':[], 'revision':1}).status_code == 409
+    assert client.delete(target+'?revision=2').json['ok']
+    assert client.get('/chat/api/folders').json == []
+    assert db.session.get(ChatRoom, 1) is not None
