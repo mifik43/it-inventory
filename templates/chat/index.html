@@ -8,7 +8,7 @@
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=40) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=41) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
@@ -23,7 +23,10 @@
       <button type="button" data-filter="direct" aria-pressed="false">Личные</button>
       <button type="button" data-filter="group" aria-pressed="false">Группы</button>
       <button type="button" data-filter="archive" aria-pressed="false">Архив <span id="archive-unread" hidden></span></button>
-    </div></div>
+    </div>
+    <div class="folder-strip" aria-label="Личные папки"><div id="folder-tabs" role="group" aria-label="Папки чатов"></div><button id="manage-folders" type="button" class="folder-manage-button" title="Настроить папки" aria-label="Настроить папки">＋ Папки</button></div>
+    <button id="global-search-open" class="global-search-button" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg> Поиск сообщений</button>
+    </div>
     <div id="rooms-list"></div>
     <p id="room-list-empty" class="muted" hidden>Подходящих чатов нет</p>
     <section>Сообщества <button type="button" onclick="createCommunity()" title="создать сообщество">＋</button></section>
@@ -66,13 +69,24 @@
     <div id="pinned-banner" hidden aria-live="polite"></div>
     <div id="members-panel" data-ui="display-none"></div>
     <div><button hidden id="older">← Более ранние</button></div>
-    <details id="chat-tools"><summary>Поиск и избранное</summary><label>Поиск по текущему чату: <input type="search" id="message-search" placeholder="Текст или название файла"></label>
-      <label><input type="checkbox" id="only-favorites"> Только избранное</label>
-      <button id="show-favorites" type="button">Быстро найти избранное</button>
-      <button id="show-pinned" type="button">📌 Закреплённые сообщения</button>
-      <button id="create-poll" type="button">📊 Создать опрос</button>
-      <button id="room-history-search" type="button">Искать по всему чату</button><button id="history-search">Искать по всей истории</button><button hidden id="stop-search">Остановить</button>
-      <span id="history-status" role="status"></span><div id="history-results" data-ui="max-height-20dvh-overflow-auto"></div></details>
+    <details id="chat-tools"><summary>Поиск и избранное</summary>
+      <div class="history-search-head"><strong>Поиск сообщений</strong><button id="search-close" type="button" aria-label="Закрыть поиск">✕</button></div>
+      <div class="history-search-grid">
+        <label class="search-text-label">Текст или название<input type="search" id="message-search" placeholder="Найти сообщение…" autocomplete="off"></label>
+        <label>Отправитель<input type="search" id="message-sender" placeholder="Имя, логин или #ID" autocomplete="off" list="search-senders"></label>
+        <datalist id="search-senders"></datalist>
+        <label>Тип сообщения<select id="message-kind"><option value="">Все типы</option><option value="text">Текст</option><option value="image">Фото</option><option value="video">Видео</option><option value="voice">Голосовые</option><option value="audio">Аудиофайлы</option><option value="file">Другие файлы</option><option value="poll">Опросы</option><option value="contact">Контакты</option></select></label>
+        <label>С даты<input type="date" id="message-date-from"></label>
+        <label>По дату<input type="date" id="message-date-to"></label>
+        <label class="search-favorite-label"><input type="checkbox" id="only-favorites"> Только избранное</label>
+      </div>
+      <div class="history-search-actions">
+        <button id="room-history-search" type="button">В этом чате</button><button id="history-search" type="button">Во всех чатах</button><button id="folder-history-search" type="button" hidden>В папке</button>
+        <button id="search-reset" type="button">Сбросить</button><button hidden id="stop-search" type="button">Остановить</button>
+      </div>
+      <span id="history-status" role="status"></span><div id="history-results"></div>
+      <div class="history-tools-actions"><button id="show-favorites" type="button">★ Избранное</button><button id="show-pinned" type="button">📌 Закреплённые</button><button id="create-poll" type="button">📊 Опрос</button></div>
+    </details>
     <div id="messages"><div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div></div>
     <div class="history-bottom-action"><button hidden id="latest" type="button" aria-label="К последним сообщениям" title="К последним сообщениям">↓</button></div>
     <div id="message-selection" hidden aria-label="Действия с выбранными сообщениями">
@@ -147,6 +161,15 @@
     <h3>Добавить участников</h3><input id="add-member-search" type="search" placeholder="Поиск по имени">
     <div id="add-member-list"></div><button id="add-member-close" type="button">Закрыть</button>
   </div></div>
+  <dialog id="folder-dialog" aria-labelledby="folder-title">
+    <div class="folder-dialog-heading"><h3 id="folder-title">Папки чатов</h3><button id="folder-close" type="button" aria-label="Закрыть папки">✕</button></div>
+    <div id="folder-dialog-tabs" role="group" aria-label="Выбрать папку"></div>
+    <label class="folder-label">Название папки<input id="folder-name" type="text" maxlength="40" placeholder="Например, Работа"></label>
+    <label class="folder-label">Чаты в папке<input id="folder-room-search" type="search" placeholder="Найти чат…" autocomplete="off"></label>
+    <div id="folder-room-list" aria-label="Чаты в папке"></div>
+    <p id="folder-status" role="status" aria-live="polite"></p>
+    <div class="folder-dialog-actions"><button id="folder-delete" type="button" hidden>Удалить папку</button><button id="folder-save" type="button">Сохранить</button></div>
+  </dialog>
   <dialog id="forward-dialog" aria-labelledby="forward-title">
     <h3 id="forward-title">Переслать сообщения</h3>
     <p id="forward-summary" class="muted"></p>
@@ -173,6 +196,6 @@
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
   <script src="/static/chat/push.js?v=1"></script>
-  <script src="/static/chat/chat.js?v=46"></script>
+  <script src="/static/chat/chat.js?v=47"></script>
 </body>
 </html>

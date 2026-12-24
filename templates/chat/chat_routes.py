@@ -1591,3 +1591,7 @@ register_broadcast(bluprint_chat_routes)
 from .push import register_push
 
 register_push(bluprint_chat_routes)
+
+from .folders import register_folders
+
+register_folders(bluprint_chat_routes)
