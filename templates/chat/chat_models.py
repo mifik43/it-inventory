@@ -79,6 +79,19 @@ class ChatRoomMember(db.Model):
     )
 
 
+class ChatRoomPreference(db.Model):
+    """Private, per-account organization of the chat list."""
+    __tablename__ = 'chat_room_preference'
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'),
+                        primary_key=True, index=True)
+    state = db.Column(db.String(10), nullable=False, default='normal')
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (
+        db.CheckConstraint("state IN ('normal', 'pinned', 'archived')", name='ck_chat_room_preference_state'),
+    )
+
+
 class ChatReadCursor(db.Model):
     __tablename__ = 'chat_read_cursor'
     user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)

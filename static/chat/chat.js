@@ -339,6 +339,42 @@
   let suppressScrollUpdates = false;
   let suppressScrollTimer = 0;
   const messagesBox = document.getElementById('messages');
+  const readConfirmed = new Map(), readInFlight = new Set();
+  let readTimer = 0;
+  function scheduleReadCursor() {
+    clearTimeout(readTimer);
+    readTimer=setTimeout(syncVisibleReadCursor,100);
+  }
+  async function syncVisibleReadCursor() {
+    const rid=currentRoom;
+    if(!rid || document.hidden || beforeId || !identity || readInFlight.has(rid) ||
+       search.value.trim() || starredOnly.checked || !messagesBox.getClientRects().length) return;
+    const message=[...currentMessages].reverse().find(item=>Number(item.id)>0 && !item.pending);
+    if(!message || !(message.plaintext || tryDecrypt(message,legacy))) return;
+    const row=document.getElementById('message-'+message.id);
+    if(!row) return;
+    const bounds=messagesBox.getBoundingClientRect(), rect=row.getBoundingClientRect();
+    // Only advance at the newest actually visible message. Opening an older
+    // history page, a background tab or a filtered view must not mark new text read.
+    if(rect.top>=bounds.bottom || rect.bottom<=bounds.top || rect.bottom>bounds.bottom+3) return;
+    const room=rooms.find(item=>item.id===rid);
+    if(!room || !room.joined || Number(message.id)<=Math.max(Number(room.read_cursor_id||0),readConfirmed.get(rid)||0))return;
+    readInFlight.add(rid);
+    let ok=false;
+    try {
+      const result=await api(`/api/rooms/${rid}/read-cursor`,{method:'PUT',body:JSON.stringify({message_id:message.id})});
+      const cursor=Number(result.message_id)||0;
+      readConfirmed.set(rid,Math.max(cursor,readConfirmed.get(rid)||0));
+      const current=rooms.find(item=>item.id===rid);
+      if(current){
+        current.read_cursor_id=cursor;
+        if(cursor>=Number(current.last_message_id||0))current.unread_count=0;
+      }
+      ok=true;
+      await loadRooms();
+    } catch(error) {console.warn('[chat] read cursor sync failed',error.status || '');}
+    finally {readInFlight.delete(rid);if(ok && currentRoom===rid)scheduleReadCursor();}
+  }
   function updateLatestButton() {
     const awayFromBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight > 120;
     document.getElementById('latest').hidden = currentRoom === null || (!beforeId && !awayFromBottom);
@@ -347,6 +383,7 @@
     if (suppressScrollUpdates) return;
     keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
     updateLatestButton();
+    scheduleReadCursor();
   }, {passive: true});
   function appendLiveMessage(message) {
     if (!message || message.room_id !== currentRoom || currentMessages.some(item => item.id === message.id)) return;
@@ -404,6 +441,7 @@
         box.scrollTop = box.scrollHeight;
         suppressScrollTimer = setTimeout(() => {
           suppressScrollUpdates = false;
+          scheduleReadCursor();
         }, 100);
       });
     });
@@ -452,7 +490,7 @@
         else message._previousPosition = messagesBox.scrollHeight;
       }
       if(currentRoom!==rid||sequence!==seq)return;
-      const signature = messages => messages.map(message => `${message.id}:${message.ciphertext}:${message.pending ? 1 : 0}:${message.edited_at || ''}:${JSON.stringify(message.reactions || [])}`).join('|');
+      const signature = messages => messages.map(message => `${message.id}:${message.ciphertext}:${message.pending ? 1 : 0}:${message.edited_at || ''}:${JSON.stringify(message.reactions || [])}:${JSON.stringify(message.read_receipts || null)}`).join('|');
       const changed = signature(list) !== signature(currentMessages) || list.some(message=>{
         const previous=previousById.get(message.id);
         return JSON.stringify(message.poll_votes||null)!==JSON.stringify(previous?.poll_votes||null);
@@ -462,15 +500,7 @@
         keepMessagesAtBottom = wasAtBottom && !hadCursor;
         renderMessages();
       }
-      // Reading advances only while this room is actually open and visible.
-      // Merely refreshing the sidebar must never clear another room's unread state.
-      if(rid !== 0 && !document.hidden){
-        const newest=list.reduce((max,message)=>Math.max(max,message.id||0),0);
-        if (newest) {
-          try { await api(`/api/rooms/${rid}/read-cursor`, {method:'PUT', body:JSON.stringify({message_id:newest})}); }
-          catch (e) { console.warn('[chat] read cursor sync failed', e); }
-        }
-      }
+      scheduleReadCursor();
       document.getElementById('older').hidden=list.length<40;
       updateLatestButton();
     }catch(e){if(sequence===seq)status(e.message);}
@@ -822,9 +852,9 @@
   function resetTools(){stopScan();setReply(null);search.value='';starredOnly.checked=false;}
   function filterRoomList() {
     const needle = roomSearch.value.trim().toLocaleLowerCase();
-    const matchesKind = item => roomFilter === 'all' ||
-      (roomFilter === 'unread' && item.dataset.unread === '1') ||
-      roomFilter === item.dataset.kind;
+    const matchesKind = item => roomFilter === 'archive' ? item.dataset.preference === 'archived' :
+      item.dataset.preference !== 'archived' && (roomFilter === 'all' ||
+      (roomFilter === 'unread' && item.dataset.unread === '1') || roomFilter === item.dataset.kind);
     const items = [...document.querySelectorAll('#rooms-list .room-item')];
     items.forEach(item => {
       item.hidden = !matchesKind(item) || !String(item.dataset.roomName||'').toLocaleLowerCase().includes(needle);
@@ -840,9 +870,14 @@
       if (needle && !group.hidden) group.open = true;
     });
     const empty = document.getElementById('room-list-empty');
-    empty.textContent = needle || roomFilter !== 'all' ? 'Подходящих чатов нет' : 'Чатов пока нет';
+    empty.textContent = roomFilter === 'archive' && !needle ? 'Архив пока пуст' :
+      needle || roomFilter !== 'all' ? 'Подходящих чатов нет' : 'Чатов пока нет';
     empty.hidden = items.some(item=>!item.hidden) ||
       [...document.querySelectorAll('#rooms-list .community-item')].some(item=>!item.hidden);
+    const archiveUnread=rooms.filter(room=>room.preference_state==='archived').reduce((n,room)=>n+Number(room.unread_count||0),0);
+    const badge=document.getElementById('archive-unread');
+    badge.hidden=!archiveUnread;
+    badge.textContent=archiveUnread>99?'99+':String(archiveUnread);
   }
   document.getElementById('room-filters').addEventListener('click', event => {
     const filter = event.target.closest('[data-filter]');
@@ -1012,6 +1047,13 @@
     const url=URL.createObjectURL(new Blob(parts,{type:plain.mime||'application/octet-stream'}));blobUrls.push(url);
     return {...plain,download_url:url};
   }
+  function readStatusMarkup(message) {
+    const count=Number(message.read_receipts?.read_count||0);
+    const total=Number(message.read_receipts?.recipient_count||0);
+    if(total>0 && count>=total)return `<span class="message-sent message-read" title="Прочитано ${total} из ${total}" aria-label="Прочитано">✓✓</span>`;
+    if(total>1 && count>0)return `<span class="message-sent message-partial" title="Прочитано ${count} из ${total}" aria-label="Прочитано ${count} из ${total}">✓ <small>${count}/${total}</small></span>`;
+    return '<span class="message-sent" title="Сохранено в чате" aria-label="Отправлено">✓</span>';
+  }
   function renderMessages() {
     const box = document.getElementById('messages');
     if (!box) return;
@@ -1078,7 +1120,7 @@
             <div class="msg-head">
               <b>${esc(mine ? 'Вы' : (m.sender_display_name || m.sender_username || m.sender_id))}</b>
               <span class="muted">${esc(timeLabel(m.created_at))}</span>${m.edited_at ? '<span class="muted">изменено</span>' : ''}
-              ${m.pending ? '<span class="muted" title="Отправляется">⏳</span>' : mine ? '<span class="message-sent" title="Сохранено в чате" aria-label="Отправлено">✓</span>' : ''}
+              ${m.pending ? '<span class="muted" title="Отправляется">⏳</span>' : mine ? readStatusMarkup(m) : ''}
             </div>
             ${plain?.reply ? `<button type="button" class="reply-quote" data-jump-message="${Number(plain.reply.id)||0}" ${Number(plain.reply.id)>0?'':'disabled'} aria-label="Перейти к исходному сообщению">${esc(plain.reply.author)}: ${esc(plain.reply.quote)}</button>` : ''}
             ${forwarded ? `<div class="forward-label">↗ Переслано от ${esc(forwarded.author)} · ${esc(forwarded.room)}</div>` : ''}
@@ -1098,6 +1140,7 @@
       }
     }
     updateLatestButton();
+    scheduleReadCursor();
   }
 
   document.getElementById('messages').addEventListener('toggle', event => {
@@ -1149,25 +1192,29 @@
           pendingRoomNotifications.delete(room.id);
           knownRoomMessageIds.set(room.id, lastMessageId);
         }
-        rooms.sort((a,b) => Number(b.is_broadcast)-Number(a.is_broadcast) || Number(b.last_message_id||0)-Number(a.last_message_id||0) || b.id-a.id);
+        rooms.sort((a,b) => Number(b.preference_state==='pinned')-Number(a.preference_state==='pinned') ||
+          ((a.preference_state==='pinned' && b.preference_state==='pinned') ?
+            String(b.preference_updated_at||'').localeCompare(String(a.preference_updated_at||'')) : 0) ||
+          Number(b.is_broadcast)-Number(a.is_broadcast) || Number(b.last_message_id||0)-Number(a.last_message_id||0) || b.id-a.id);
         await syncRoomPreviews(rooms);
         const communityMarkup = communities.map(community => `
           <details class="community-item" open>
             <summary><span>${esc(community.name)}</span>${community.joined && community.creator_id===ME ? `<button type="button" title="Создать чат в сообществе" onclick="event.stopPropagation();createCommunityRoom(${community.id})">＋</button><button type="button" title="Удалить сообщество" onclick="event.stopPropagation();deleteCommunity(${community.id})">🗑</button>` : ''}${community.joined && community.creator_id!==ME ? `<button type="button" title="Выйти из сообщества" onclick="event.stopPropagation();leaveCommunity(${community.id})">⎋</button>` : ''}</summary>
-            ${community.joined ? (community.rooms.map(room=>`<div class="community-room" data-kind="group" data-unread="${rooms.find(item=>item.id===room.id)?.unread_count ? 1:0}" onclick="openRoom(${room.id})"># ${esc(room.name)}</div>`).join('') || '<div class="muted community-empty">Нет чатов</div>') : `<button type="button" onclick="joinCommunity(${community.id})">Вступить в сообщество</button>`}
+            ${community.joined ? (community.rooms.map(room=>`<div class="community-room" data-kind="group" data-preference="${esc(rooms.find(item=>item.id===room.id)?.preference_state || 'normal')}" data-unread="${rooms.find(item=>item.id===room.id)?.unread_count ? 1:0}" onclick="openRoom(${room.id})"># ${esc(room.name)}</div>`).join('') || '<div class="muted community-empty">Нет чатов</div>') : `<button type="button" onclick="joinCommunity(${community.id})">Вступить в сообщество</button>`}
           </details>`).join('');
         const markup = rooms.length ? rooms.map(r => {
-          const unreadCount = r.id === currentRoom && !document.hidden ? 0 : (r.unread_count ?? 0);
+          const unreadCount = (r.unread_count ?? 0);
+          const preference = r.preference_state || 'normal';
           const colors = roomColors[r.id] || {};
           const roomStyle = [colors.text ? `--room-text:${colors.text}` : '', colors.background ? `--room-bg:${colors.background}` : ''].filter(Boolean).join(';');
           const presetIndex = colorPresets.findIndex(p=>p.text===colors.text && p.background===colors.background);
           const preview = roomPreview(r);
           const kind = r.is_group || r.is_broadcast || !r.is_private ? 'group' : 'direct';
           return `
-      <div class="room-item ${r.id === currentRoom ? 'active' : ''} ${r.is_broadcast ? 'broadcast-room' : ''} ${unreadCount ? 'has-unread' : ''}" data-room-id="${r.id}" data-room-name="${esc(r.name)}" data-kind="${kind}" data-unread="${unreadCount ? 1:0}" style="${roomStyle}">
+      <div class="room-item ${r.id === currentRoom ? 'active' : ''} ${r.is_broadcast ? 'broadcast-room' : ''} ${unreadCount ? 'has-unread' : ''}" data-room-id="${r.id}" data-room-name="${esc(r.name)}" data-kind="${kind}" data-preference="${esc(preference)}" data-unread="${unreadCount ? 1:0}" style="${roomStyle}">
         <button type="button" id="room-open-${r.id}" class="room-open" onclick="openRoom(${r.id})" aria-label="Открыть чат ${esc(r.name)}">
           <span class="room-avatar">${avatarMarkup(r.avatar_url || r.cover_url, r.avatar_id || r.id, r.name)}</span>
-          <span class="room-lines"><span class="room-top"><span class="room-name">${r.is_broadcast ? '📣 ' : ''}${esc(r.name)}${r.is_private ? ' <span class="room-lock" aria-label="Приватный">🔒</span>' : ''}</span><span class="room-time">${esc(roomTimeLabel(r))}</span></span>
+          <span class="room-lines"><span class="room-top"><span class="room-name">${preference==='pinned' ? '<span class="room-pin" title="Закреплённый чат" aria-label="Закреплённый чат">📌</span> ' : ''}${r.is_broadcast ? '📣 ' : ''}${esc(r.name)}${r.is_private ? ' <span class="room-lock" aria-label="Приватный">🔒</span>' : ''}</span><span class="room-time">${esc(roomTimeLabel(r))}</span></span>
           <span class="room-bottom"><span class="room-preview ${preview.draft?'draft':''}">${esc(preview.text)}</span>${unreadCount ? `<b class="unread-badge" aria-label="${unreadCount} непрочитанных сообщений">${unreadCount>99?'99+':unreadCount}</b>` : ''}</span></span>
         </button>
         <span class="room-actions">
@@ -1178,6 +1225,8 @@
               ${unreadCount ? `<button type="button" role="menuitem" onclick="event.stopPropagation();markRoomRead(${r.id})">✓ Отметить прочитанным</button>` : ''}
               <button type="button" role="menuitem" onclick="event.stopPropagation();showRoomColors(${r.id})">🎨 Изменить цвета</button>
               <button type="button" role="menuitem" onclick="event.stopPropagation();openRoomPinned(${r.id})">📌 Закреплённые сообщения</button>
+              ${r.joined ? `<button type="button" role="menuitem" onclick="event.stopPropagation();setRoomPreference(${r.id},'${preference==='pinned'?'normal':'pinned'}')">${preference==='pinned'?'Открепить чат':'📌 Закрепить чат'}</button>
+              <button type="button" role="menuitem" onclick="event.stopPropagation();setRoomPreference(${r.id},'${preference==='archived'?'normal':'archived'}')">${preference==='archived'?'Вернуть из архива':'📁 В архив'}</button>` : ''}
               ${r.creator_id === ME ? `<button type="button" role="menuitem" onclick="event.stopPropagation();deleteRoom(${r.id})">🗑 Удалить чат</button>` : `<button type="button" role="menuitem" onclick="event.stopPropagation();leaveRoom(${r.id})">⎋ Выйти из чата</button>`}
             </div>
           </details>
@@ -1239,11 +1288,21 @@
     localStorage.setItem(soundSettingsKey, JSON.stringify(soundSettings));
     loadRooms();
   };
+  window.setRoomPreference = async function(roomId,state) {
+    document.querySelectorAll('.room-more-menu[open]').forEach(menu=>menu.open=false);
+    try {
+      await api(`/api/rooms/${roomId}/preference`,{method:'PUT',body:JSON.stringify({state})});
+      if(state==='archived' && currentRoom===roomId)showRoom(null);
+      await loadRooms();
+      status(state==='archived'?'Чат перенесён в архив.':state==='pinned'?'Чат закреплён.':'Чат возвращён в обычный список.');
+    } catch(error) {status('Не удалось изменить список чатов: '+error.message);}
+  };
   window.markRoomRead = async function(roomId) {
       const room = rooms.find(r => r.id === roomId);
       if (!room || room.is_favorites || !room.last_message_id) return;
     try {
-      await api(`/api/rooms/${roomId}/read-cursor`, {method:'PUT', body:JSON.stringify({message_id:room.last_message_id})});
+      const result=await api(`/api/rooms/${roomId}/read-cursor`, {method:'PUT', body:JSON.stringify({message_id:room.last_message_id})});
+      readConfirmed.set(roomId,Math.max(Number(result.message_id)||0,readConfirmed.get(roomId)||0));
       await loadRooms();
     } catch (error) { status('Не удалось отметить чат прочитанным: '+error.message); }
   };
@@ -1338,9 +1397,7 @@
     document.body.classList.add('in-room');
     document.getElementById('members-panel').style.display = 'none'; membersPanelVisible = false;
     renderMessages(); await refresh(); await loadPinnedMessages();
-    const newest=currentMessages.reduce((max,m)=>Math.max(max,m.id||0),0);
-    const readKey='chat.read.'+ME+'.'+roomId;
-    localStorage.setItem(readKey,String(Math.max(newest,Number(localStorage.getItem(readKey)||0))));
+    scheduleReadCursor();
     await loadRooms();
   }
   window.openRoomPinned = async function(roomId) {
@@ -1730,6 +1787,10 @@
       // Avoid replacing its complete DOM tree on every incoming message.
       const newUnread=rooms.some(r=>r.id!==currentRoom&&Number(r.unread_count||0)>0);
       if(newUnread)document.title='🟢 Новое сообщение · Чаты';
+    });
+    socket.on('chat_read_cursor',data=>{
+      if(!document.hidden && Number(data?.room_id)===currentRoom)refresh();
+      else loadRooms();
     });
     socket.on('connect',()=>{audioUnlocked=false;refresh();});
   }

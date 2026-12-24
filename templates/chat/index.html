@@ -8,7 +8,7 @@
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=35) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=36) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
@@ -22,6 +22,7 @@
       <button type="button" data-filter="unread" aria-pressed="false">Непрочитанные</button>
       <button type="button" data-filter="direct" aria-pressed="false">Личные</button>
       <button type="button" data-filter="group" aria-pressed="false">Группы</button>
+      <button type="button" data-filter="archive" aria-pressed="false">Архив <span id="archive-unread" hidden></span></button>
     </div></div>
     <div id="rooms-list"></div>
     <p id="room-list-empty" class="muted" hidden>Подходящих чатов нет</p>
@@ -113,6 +114,6 @@
   <script src="/static/js/socket.io.js"></script>
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
-  <script src="/static/chat/chat.js?v=40"></script>
+  <script src="/static/chat/chat.js?v=41"></script>
 </body>
 </html>

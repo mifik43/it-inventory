@@ -172,6 +172,11 @@ def test_encrypted_delivery(chat):
         preview_key = Box(k, keys[0].public_key).decrypt(base64.b64decode(preview["envelope"]))
         assert SecretBox(preview_key).decrypt(base64.b64decode(preview["ciphertext"])) == text
     assert b.get("/chat/api/rooms").json[0]["unread_count"] == 1
+    assert a.get(url).json[0]["read_receipts"] == {"read_count": 0, "recipient_count": 1}
+    assert "read_receipts" not in b.get(url).json[0]
+    assert b.put(f"/chat/api/rooms/{rid}/read-cursor", json={"message_id":stored_message_id}).status_code == 200
+    assert a.get(url).json[0]["read_receipts"] == {"read_count": 1, "recipient_count": 1}
+    assert b.get("/chat/api/rooms").json[0]["read_cursor_id"] == stored_message_id
     assert signed_in(app, 3).get(f"/chat/api/rooms/previews?ids={rid}").json == []
     with app.app_context():
         db.session.remove()
@@ -353,6 +358,12 @@ def test_late_group_member_does_not_receive_old_message_envelope(chat):
     assert history.status_code == 200 and len(history.json) == 1
     assert history.json[0]['envelope'] is None
     assert history.json[0]['ciphertext']
+    message_id = history.json[0]['id']
+    assert late_member.put(f'/chat/api/rooms/{room_id}/read-cursor', json={'message_id': message_id}).status_code == 200
+    assert owner.get(message_url).json[0]['read_receipts'] == {'read_count': 0, 'recipient_count': 1}
+    assert member.put(f'/chat/api/rooms/{room_id}/read-cursor', json={'message_id': message_id}).status_code == 200
+    assert owner.get(message_url).json[0]['read_receipts'] == {'read_count': 1, 'recipient_count': 1}
+    assert 'read_receipts' not in late_member.get(message_url).json[0]
 
 
 def test_rtc_signaling_requires_room_membership_and_bounds_payload(chat):
@@ -591,6 +602,34 @@ def test_room_list_is_ordered_by_latest_message(chat):
     assert response.json[0]['last_message_id'] > response.json[1]['last_message_id']
 
 
+def test_room_preferences_are_personal_persistent_and_joined_only(chat):
+    app, _ = chat
+    owner, recipient, outsider = [signed_in(app, uid) for uid in (1, 2, 3)]
+    first = owner.post('/chat/api/rooms', json={
+        'name': 'Первый', 'is_group': True, 'is_private': True, 'member_ids': [2],
+    }).json['id']
+    second = owner.post('/chat/api/rooms', json={
+        'name': 'Второй', 'is_group': True, 'is_private': True, 'member_ids': [2],
+    }).json['id']
+    public = owner.post('/chat/api/rooms', json={'name':'Общий','is_group':True}).json['id']
+    endpoint = f'/chat/api/rooms/{first}/preference'
+    assert outsider.put(endpoint, json={'state':'pinned'}).status_code == 403
+    assert recipient.put(f'/chat/api/rooms/{public}/preference', json={'state':'archived'}).status_code == 403
+    assert owner.put(endpoint, json={'state':'wrong'}).status_code == 400
+    assert owner.put(endpoint, json={'state':'pinned', 'user_id':2}).status_code == 400
+    pin = owner.put(endpoint, json={'state':'pinned'})
+    assert pin.status_code == 200 and pin.json['state'] == 'pinned'
+    assert owner.put(endpoint, json={'state':'pinned'}).json['updated_at'] == pin.json['updated_at']
+    other_device = signed_in(app, 1)
+    assert other_device.get('/chat/api/rooms').json[0]['id'] == first
+    assert next(r for r in recipient.get('/chat/api/rooms').json if r['id']==first)['preference_state'] == 'normal'
+    assert other_device.put(endpoint, json={'state':'archived'}).json['state'] == 'archived'
+    assert next(r for r in owner.get('/chat/api/rooms').json if r['id']==first)['preference_state'] == 'archived'
+    assert recipient.put(f'/chat/api/rooms/{second}/preference', json={'state':'pinned'}).json['state'] == 'pinned'
+    assert other_device.put(endpoint, json={'state':'normal'}).json['state'] == 'normal'
+    assert next(r for r in owner.get('/chat/api/rooms').json if r['id']==first)['preference_state'] == 'normal'
+
+
 def test_room_previews_are_bounded_and_require_joined_room(chat):
     app, _ = chat
     owner, outsider = signed_in(app, 1), signed_in(app, 3)
@@ -642,6 +681,40 @@ def test_room_read_cursor_syncs_across_requests_and_reports_unread_counts(chat):
     assert recipient.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id': 999999}).status_code == 400
     outsider = signed_in(app, 3)
     assert outsider.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id': 1}).status_code == 403
+
+
+def test_group_receipts_count_only_current_encrypted_recipients(chat):
+    app, _ = chat
+    owner, member, second = [signed_in(app, uid) for uid in (1, 2, 3)]
+    with app.app_context():
+        db.session.get(User, 3).organization_id = 1
+        db.session.commit()
+    room = owner.post('/chat/api/rooms', json={
+        'name':'Групповое прочтение', 'is_group':True, 'is_private':True, 'member_ids':[2,3],
+    }).json['id']
+    keys = [PrivateKey.generate() for _ in range(3)]
+    b64 = lambda value: base64.b64encode(bytes(value)).decode()
+    for uid, key, client in zip((1,2,3), keys, (owner,member,second)):
+        assert client.post('/chat/api/me/key', json={
+            'public_key':b64(key.public_key), 'private_key':b64(key),
+        }).status_code == 200
+    secret = random(32)
+    url = f'/chat/api/rooms/{room}/messages'
+    sent = owner.post(url, json={
+        'keys':{str(uid):b64(key.public_key) for uid,key in enumerate(keys,1)},
+        'envelopes':{str(uid):b64(Box(keys[0],key.public_key).encrypt(secret))
+                     for uid,key in enumerate(keys,1)},
+        'ciphertext':b64(SecretBox(secret).encrypt(b'test')),
+        'message_type':'text',
+    })
+    assert sent.status_code == 201
+    mid = sent.json['id']
+    assert owner.get(url).json[0]['read_receipts'] == {'read_count':0,'recipient_count':2}
+    assert member.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id':mid}).status_code == 200
+    assert owner.get(url).json[0]['read_receipts'] == {'read_count':1,'recipient_count':2}
+    assert 'read_receipts' not in second.get(url).json[0]
+    assert second.put(f'/chat/api/rooms/{room}/read-cursor', json={'message_id':mid}).status_code == 200
+    assert owner.get(url).json[0]['read_receipts'] == {'read_count':2,'recipient_count':2}
 
 
 def test_message_reactions_are_member_scoped_and_toggle_idempotently(chat):

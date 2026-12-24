@@ -118,6 +118,13 @@ def notify_users(user_ids, room_id=None, sender_id=None):
             _socketio_ref.emit("chat_refresh", payload, room=f"user_{uid}")
 
 
+def notify_read_cursor(user_ids, room_id):
+    """Refresh aggregate receipts only for authorized room participants."""
+    if _socketio_ref:
+        for uid in set(user_ids):
+            _socketio_ref.emit("chat_read_cursor", {"room_id": room_id}, room=f"user_{uid}")
+
+
 def notify_member_added(org_id, room_id, user_id):
     notify_users([user_id], room_id=room_id)
 

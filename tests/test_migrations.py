@@ -47,6 +47,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE deadline_events, service_deadlines'))
         db.session.execute(text('DROP TABLE printer_events'))
         db.session.execute(text('DROP TABLE audit_events'))
+        db.session.execute(text('DROP TABLE chat_room_preference'))
         db.session.execute(text('ALTER TABLE helpdesk_events DROP COLUMN source'))
         db.session.add_all([
             Organization(id=1, name='Миграционный тест'),
@@ -68,7 +69,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
             SELECT table_name FROM information_schema.tables
             WHERE table_schema = 'public'
         """)).scalars())
-        assert {'chat_attachment', 'chat_community', 'chat_pinned_message'} <= tables
+        assert {'chat_attachment', 'chat_community', 'chat_pinned_message', 'chat_room_preference'} <= tables
         assert {'inventory_checks', 'inventory_lines'} <= tables
         assert {'device_outages', 'device_monitors', 'device_profiles'} <= tables
         assert {'ip_subnets', 'ip_reservations'} <= tables
@@ -132,3 +133,57 @@ def test_concurrent_device_signals_open_one_incident(migration_database):
         results = list(pool.map(send, range(4)))
     assert results[0] in (0, 1) and results[1:] == [204, 204, 204]
     assert DeviceOutage.query.count() == Ticket.query.count() == TicketEvent.query.count() == 1
+
+
+def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
+    from templates.auth.session_security import credential_stamp
+    from templates.chat.chat_models import (
+        ChatMessage,
+        ChatRoom,
+        ChatRoomMember,
+        ChatRoomPreference,
+    )
+    from templates.chat.chat_routes import bluprint_chat_routes
+
+    app = migration_database
+    app.config['SECRET_KEY'] = 'isolated-migration-test'
+    app.register_blueprint(bluprint_chat_routes)
+    with app.app_context():
+        apply_sql_migrations(app)
+        db.session.add(Organization(id=1, name='Test'))
+        db.session.add_all([User(id=uid, username=f'user-{uid}', password_hash='unused', organization_id=1)
+                            for uid in (1, 2)])
+        db.session.flush()
+        db.session.add(ChatRoom(id=1, name='Test chat', organization_id=1, creator_id=1, is_private=True))
+        db.session.flush()
+        db.session.add_all([ChatRoomMember(room_id=1, user_id=uid) for uid in (1, 2)])
+        db.session.add_all([ChatMessage(id=mid, room_id=1, sender_id=2, ciphertext='test', counter=mid)
+                            for mid in (1, 2)])
+        db.session.commit()
+        stamp = credential_stamp(db.session.get(User, 1))
+    client = app.test_client()
+    with client.session_transaction() as browser_session:
+        browser_session.update(user_id=1, credential_stamp=stamp)
+    assert client.put('/chat/api/rooms/1/preference', json={'state':'pinned'}).json['state'] == 'pinned'
+    assert client.put('/chat/api/rooms/1/preference', json={'state':'archived'}).json['state'] == 'archived'
+    endpoint = '/chat/api/rooms/1/read-cursor'
+    # Two independent browsers can advance concurrently, but neither can undo the other.
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    cookie = client.get_cookie('session').value
+    barrier = Barrier(2)
+
+    def advance(message_id):
+        other = app.test_client()
+        other.set_cookie('session', cookie)
+        barrier.wait(timeout=10)
+        return other.put(endpoint, json={'message_id':message_id}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(advance, (1, 2))) == [200, 200]
+    assert client.get(endpoint).json['message_id'] == 2
+    assert client.put(endpoint, json={'message_id':1}).json['message_id'] == 2
+    with app.app_context():
+        apply_sql_migrations(app)
+        assert db.session.get(ChatRoomPreference, (1, 1)).state == 'archived'

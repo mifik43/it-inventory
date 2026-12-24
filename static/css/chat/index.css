@@ -649,3 +649,15 @@ body.chat-direct .msg .msg-head {justify-content:flex-end;}
 .history-bottom-action #latest {position:absolute;right:20px;bottom:10px;width:42px;height:42px;margin:0;padding:0;display:grid;place-items:center;box-shadow:0 3px 16px rgba(0,0,0,.15);border-radius:50%;font-size:23px;background:var(--panel);color:var(--accent);border:1px solid var(--border);}
 .history-bottom-action #latest[hidden] {display:none;}
 @media(max-width:640px) {.history-bottom-action #latest {right:12px;bottom:8px;}}
+/* Personal conversation organization and real read status. */
+.room-pin {font-size:11px;color:var(--accent);}
+.room-item[data-preference="pinned"] .room-name {font-weight:700;}
+#archive-unread:not([hidden]) {display:inline-block;margin-left:2px;min-width:16px;padding:1px 5px;border-radius:999px;background:var(--accent);color:white;font-size:10px;}
+.message-sent {color:var(--muted);}
+.message-read {color:var(--accent);letter-spacing:-.12em;padding-right:2px;}
+.message-partial {color:var(--accent);}
+.message-partial small {font-size:10px;font-weight:600;letter-spacing:0;}
+@media(max-width:640px) {
+  #room-filters {flex-wrap:wrap;overflow-x:visible;gap:4px;}
+  #room-filters button {font-size:11px;padding:7px 9px;}
+}
