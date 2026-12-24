@@ -6,7 +6,7 @@ from templates.base.database_helper import db, init_db
 
 import socket
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 import os
 from sqlalchemy import func
 
@@ -19,6 +19,10 @@ from templates.auth.users import bluprint_user_routes
 from templates.roles.roles_page import bluprint_roles_routes
 from templates.providers.providers import bluprint_provider_routes
 from templates.devices.devices import bluprint_devices_routes
+from templates.sites.routes import sites_bp
+from templates.helpdesk.routes import helpdesk_bp
+from templates.warehouse.routes import warehouse_bp
+from templates.inventory.routes import inventory_bp
 from templates.cubes.cubes import bluprint_cubes_routes, get_cubes
 from templates.guest_wifi.guest_wify import bluprint_guest_wifi_routes
 from templates.organizations.organizations import bluprint_organizations_routes
@@ -34,10 +38,16 @@ from templates.base.requirements import login_required, get_current_user
 from templates.checklist.checklist import bluprint_checklist_routes
 from templates.password_manager.routes import password_bp
 from templates.security_scan.security_scan import bluprint_security_scan
-from templates.base.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS
+from templates.base.organization_utils import get_user_visible_organizations, selected_organization_key
 from templates.admin.module_routes import bluprint_admin_modules
 from templates.monitoring.monitoring import bluprint_monitoring_routes
 from templates.monitoring.db_monitoring import bluprint_db_monitoring
+from templates.availability.routes import availability_bp
+from templates.dashboard.summary import dashboard_summary
+from templates.deadlines.service import today as moscow_today
+from templates.ipam.routes import ipam_bp
+from templates.deadlines.routes import deadlines_bp
+from templates.availability.service import start_watchdog
 from templates.admin.settings_routes import bluprint_admin_settings
 from templates.time_tracking.time_tracking import bluprint_time_tracking
 from templates.documents.documents import bluprint_documents
@@ -89,6 +99,10 @@ app.register_blueprint(bluprint_user_routes)
 app.register_blueprint(bluprint_roles_routes)
 app.register_blueprint(bluprint_provider_routes)
 app.register_blueprint(bluprint_devices_routes)
+app.register_blueprint(sites_bp)
+app.register_blueprint(helpdesk_bp)
+app.register_blueprint(warehouse_bp)
+app.register_blueprint(inventory_bp)
 app.register_blueprint(bluprint_cubes_routes)
 app.register_blueprint(bluprint_guest_wifi_routes)
 app.register_blueprint(bluprint_organizations_routes)
@@ -134,6 +148,9 @@ app.register_blueprint(bluprint_help_routes)
 app.register_blueprint(bluprint_admin_modules)
 app.register_blueprint(bluprint_monitoring_routes)
 app.register_blueprint(bluprint_db_monitoring)
+app.register_blueprint(availability_bp)
+app.register_blueprint(ipam_bp)
+app.register_blueprint(deadlines_bp)
 app.register_blueprint(bluprint_admin_settings)
 app.register_blueprint(bluprint_time_tracking)
 app.register_blueprint(bluprint_documents)
@@ -141,6 +158,25 @@ from templates.expenses.routes import expenses_bp
 app.register_blueprint(expenses_bp)
 app.register_blueprint(bluprint_kkm)
 app.register_blueprint(bluprint_chat_routes)   
+from templates.search.access import searchable_modules
+from templates.activity.audit import audit_bp
+from templates.activity.notifications import notifications_bp
+app.register_blueprint(audit_bp)
+app.register_blueprint(notifications_bp)
+from templates.search.routes import search_bp
+app.register_blueprint(search_bp)
+
+
+@app.before_request
+def enforce_enabled_module():
+    """Block direct access to modules disabled by the administrator."""
+    from templates.base.module_registry import (
+        is_blueprint_enabled,
+    )
+
+    if request.blueprint and not is_blueprint_enabled(request.blueprint):
+        from flask import abort
+        abort(404)
 
 # ========== Инициализация БД при запуске ==========
 with app.app_context():
@@ -163,6 +199,10 @@ with app.app_context():
 # ВАЖНО: передаём экземпляр socketio, а не класс SocketIO.
 register_chat_handlers(socketio)
 
+from templates.kkm.kkm_service import start_background_poller
+start_background_poller()
+start_watchdog(app)
+
 # ========== ОСНОВНЫЕ МАРШРУТЫ ==========
 
 @app.context_processor
@@ -174,8 +214,12 @@ def utility_processor():
 
 @app.context_processor
 def inject_common_variables():
+    from templates.base.requirements import get_current_user_permissions
+    from templates.base.module_registry import is_module_enabled
     return {
-        'menu': create_main_menu()
+        'menu': create_main_menu(),
+        'is_module_enabled': is_module_enabled,
+        'has_global_search_access': bool(searchable_modules(get_current_user_permissions())),
     }
 
 @app.context_processor
@@ -188,13 +232,10 @@ def inject_organization_context():
     user = get_current_user()
     if not user:
         return {}
-    # Приоритет: сначала кука, потом сессия
-    org_id = request.cookies.get('current_org_id') or session.get('current_org_id')
-    if org_id and org_id != ALL_ORGANIZATIONS:
-        current_org = Organization.query.get(org_id)
-    else:
-        current_org = None
     all_orgs = get_user_visible_organizations(user)
+    org_id = selected_organization_key(user)
+    current_org = next((org for org in all_orgs
+                        if str(org['id'] if isinstance(org, dict) else org.id) == str(org_id)), None)
     return {
         'visible_organizations': all_orgs,
         'current_organization': current_org
@@ -221,7 +262,7 @@ def _collect_kkm_stats():
     кассы, принтеры чеков, эквайринговые терминалы.
     Использует кэш опроса, чтобы не тормозить страницу.
     """
-    from templates.kkm.kkm_service import STATUS_CACHE, get_cached_or_fetch_status
+    from templates.kkm.kkm_service import STATUS_CACHE
     from templates.kkm.kkm_config import load_objects
 
     stats = {
@@ -253,25 +294,13 @@ def _collect_kkm_stats():
         if not obj_id:
             continue
 
-        # Берём из кэша или опрашиваем (если кэш устарел)
-        data = None
+        # Открытие сводки не должно запускать опрос оборудования.
         cached = STATUS_CACHE.get(obj_id)
-        if cached and (now_ts - cached['timestamp']) < 600:
-            data = cached['data']
-        else:
-            try:
-                data = get_cached_or_fetch_status(kkm_obj, force=False, is_background_poll=False)
-            except Exception as e:
-                logger.debug(f"[KKM] Ошибка опроса {obj_id}: {e}")
-                data = {
-                    'online': False,
-                    'devices': [],
-                    'city': kkm_obj.get('city', '—'),
-                    'name': kkm_obj.get('name', '—'),
-                    'host': kkm_obj.get('host', '—'),
-                }
-
-        if not data:
+        if not cached or now_ts - cached['timestamp'] >= 600:
+            continue
+        data = cached['data']
+        if (not data or data.get('host') != kkm_obj.get('host')
+                or data.get('port') != kkm_obj.get('port') or data.get('online') is None):
             continue
 
         stats['has_data'] = True
@@ -364,159 +393,122 @@ def index():
         logger.info("Перенаправляем на страницу входа")
         return render_template('auth/login.html', registration_enabled=is_registration_enabled())
 
-    from templates.roles.permissions import Permissions
     from templates.base.requirements import get_current_user_permissions
+    from templates.dashboard.scope import (
+        dashboard_module_access, dashboard_organization_ids, dashboard_quick_actions,
+        organization_dashboard_query, personal_upcoming_shifts,
+    )
+    from templates.providers.providers import is_provider_superadmin, provider_organization_ids
+
     user_permissions = set(get_current_user_permissions())
-    quick_actions = [
-        {'label': 'Открыть чат', 'endpoint': 'chat.chat_page', 'icon': 'bi-chat-dots'},
-    ]
-    for permission, label, endpoint, icon in (
-        (Permissions.todo_read, 'Мои задачи', 'todo.todo', 'bi-check-square'),
-        (Permissions.devices_read, 'Устройства', 'devices.devices', 'bi-pc-display'),
-        (Permissions.shifts_read, 'График смен', 'shifts.shifts_list', 'bi-calendar-week'),
-    ):
-        if permission in user_permissions:
-            quick_actions.append({'label': label, 'endpoint': endpoint, 'icon': icon})
-    if Permissions.organizations_manage_all not in get_current_user_permissions():
-        # Organization users get a deliberately small dashboard. Every query is
-        # scoped to the user's assigned organization, never the UI/session selector.
-        from templates.dashboard.scope import organization_dashboard_query
+    quick_actions = dashboard_quick_actions(user_permissions)
+    dashboard_access = dashboard_module_access(user_permissions)
+    today = moscow_today()
+    tomorrow = today + timedelta(days=1)
+    global_admin = is_provider_superadmin(user)
+    # A broad organization permission alone does not grant global provider access.
+    visible_ids = ({org.id for org in get_user_visible_organizations(user) if isinstance(org, Organization)}
+                   if global_admin else provider_organization_ids(user))
+    dashboard_org_ids = dashboard_organization_ids(
+        user, selected_organization_key(user), global_admin=global_admin, visible_ids=visible_ids,
+    )
 
-        organization_id = user.organization_id
-        devices_query = organization_dashboard_query(Device, organization_id)
-        providers_query = organization_dashboard_query(Provider, organization_id)
-        wifi_query = organization_dashboard_query(GuestWifi, organization_id)
-        cubes_query = organization_dashboard_query(SoftwareCube, organization_id)
-        shifts_query = organization_dashboard_query(Shift, organization_id)
+    def dashboard_query(model, module):
+        return organization_dashboard_query(model, dashboard_org_ids if dashboard_access[module] else ())
 
-        today = datetime.now().date()
-        tomorrow = today + timedelta(days=1)
+    devices_query = dashboard_query(Device, 'devices')
+    providers_query = dashboard_query(Provider, 'providers')
+    wifi_query = dashboard_query(GuestWifi, 'guest_wifi')
+    cubes_query = dashboard_query(SoftwareCube, 'cubes')
+
+    if not global_admin:
         devices_count = devices_query.count()
         recent_devices = devices_query.order_by(Device.created_at.desc()).limit(5).all()
-        active_providers = providers_query.filter_by(status='Активен').order_by(
-            Provider.created_at.desc()
-        ).limit(5).all()
+        active_providers = providers_query.filter_by(status='Активен')
         total_wifi_count = wifi_query.count()
         active_wifi_count = wifi_query.filter_by(status='Активен').count()
         recent_wifi = wifi_query.order_by(GuestWifi.created_at.desc()).limit(5).all()
-        cubes_list = cubes_query.order_by(SoftwareCube.created_at.desc()).limit(5).all()
-        upcoming_shifts = shifts_query.filter(
-            Shift.shift_date.between(today, tomorrow)
-        ).order_by(Shift.shift_date, Shift.start_time).limit(10).all()
+        upcoming_shifts = personal_upcoming_shifts(user, today, tomorrow).all() if dashboard_access['shifts'] else []
 
         return render_template(
             'dashboard/ip_index.html',
-            organization=user.organization,
+            **dashboard_summary(dashboard_access, dashboard_org_ids, today),
+            organization=db.session.get(Organization, dashboard_org_ids[0]) if len(dashboard_org_ids) == 1 else None,
             devices_count=devices_count,
             recent_devices=recent_devices,
-            active_providers=active_providers,
+            active_providers_count=active_providers.count(),
+            active_providers=active_providers.order_by(Provider.created_at.desc()).limit(5).all(),
             total_wifi_count=total_wifi_count,
             active_wifi_count=active_wifi_count,
             recent_wifi=recent_wifi,
-            cubes_list=cubes_list,
+            cubes_count=cubes_query.count(),
             upcoming_shifts=upcoming_shifts,
             today=today,
             tomorrow=tomorrow,
             quick_actions=quick_actions,
+            dashboard_access=dashboard_access,
         )
 
-    # ========== Основные метрики (как было) ==========
-    devices_count = Device.query.count()
-    from templates.providers.providers import _visible_providers_query
-    dashboard_providers = _visible_providers_query()
+    devices_count = devices_query.count()
+    dashboard_providers = providers_query
     active_providers_count = dashboard_providers.filter_by(status="Активен").count()
 
-    # Сумма с защитой от NULL
-    total_monthly_cost = db.session.query(
-        func.coalesce(func.sum(Provider.price), 0)
-    ).filter(Provider.status == "Активен",
-             Provider.id.in_(dashboard_providers.with_entities(Provider.id))).scalar() or 0
-    total_monthly_cost = float(total_monthly_cost)
+    users_count = User.query.filter(User.organization_id.in_(dashboard_org_ids)).count() if dashboard_access['users'] else 0
 
-    # Сумма кубов — тоже без NULL
-    total_cubes_price = db.session.query(
-        func.coalesce(func.sum(SoftwareCube.price), 0)
-    ).scalar() or 0
-    total_cubes_price = float(total_cubes_price)
-
-    # Общая сумма сразу в Python
-    total_all_cost = total_monthly_cost + total_cubes_price
-    users_count = User.query.count()
-
-    articles_count = Article.query.filter_by(is_published=True).count()
-    notes_count = Note.query.count()
+    articles_count = organization_dashboard_query(Article, dashboard_org_ids).filter_by(is_published=True).count() if dashboard_access['articles'] else 0
+    notes_count = organization_dashboard_query(Note, dashboard_org_ids).count() if dashboard_access['notes'] else 0
 
     # Ближайшие смены (на сегодня и завтра)
-    today = datetime.now().date()
-    tomorrow = today + timedelta(days=1)
 
     # ⬇⬇⬇ ФИЛЬТР ПО ОРГАНИЗАЦИИ ⬇⬇⬇
-    current_org_id = session.get('current_org_id')
-    q = db.session.query(Shift).outerjoin(User, Shift.user_id == User.id)
-    if current_org_id and current_org_id != 'all':
-        q = q.filter(Shift.organization_id == current_org_id)
-    upcoming_shifts = q.filter(
-        Shift.shift_date.between(today, tomorrow)
-    ).order_by(Shift.shift_date, Shift.start_time).limit(10).all()
+    if dashboard_access['shifts']:
+        upcoming_shifts = organization_dashboard_query(Shift, dashboard_org_ids).filter(
+            Shift.shift_date.between(today, tomorrow)
+        ).order_by(Shift.shift_date, Shift.start_time).limit(10).all()
+    else:
+        upcoming_shifts = []
     # ⬆⬆⬆ КОНЕЦ БЛОКА ⬆⬆⬆
 
     # ⚠️ Дубль запроса upcoming_shifts — удалён, оставлен только один
     # (см. выше). Второй запрос затирал бы результат фильтра по организации.
 
-    devices_by_type = db.session.query(
+    devices_by_type = devices_query.with_entities(
         Device.type, func.count(Device.id).label('count')
-    ).group_by(Device.type).order_by(func.count(Device.id).desc()).all()
+    ).group_by(Device.type).order_by(func.count(Device.id).desc()).all() if dashboard_access['devices'] else []
 
-    devices_by_status = db.session.query(
+    devices_by_status = devices_query.with_entities(
         Device.status, func.count(Device.id).label('count')
-    ).group_by(Device.status).order_by(func.count(Device.id).desc()).all()
+    ).group_by(Device.status).order_by(func.count(Device.id).desc()).all() if dashboard_access['devices'] else []
 
-    recent_devices = Device.query.order_by(Device.created_at.desc()).limit(5).all()
-    active_providers = dashboard_providers.filter_by(status="Активен").order_by(Provider.created_at.desc()).limit(5).all()
+    recent_devices = devices_query.order_by(Device.created_at.desc()).limit(5).all()
+    active_providers = dashboard_providers.filter_by(status="Активен").order_by(Provider.created_at.desc()).limit(5).all() if dashboard_access['providers'] else []
 
-    providers_by_city = db.session.query(
+    providers_by_city = providers_query.with_entities(
         Provider.city, func.count(Provider.id).label('count')
-    ).filter(Provider.id.in_(dashboard_providers.with_entities(Provider.id)))\
-    .group_by(Provider.city).order_by(func.count(Provider.id).desc()).all()
+    ).group_by(Provider.city).order_by(func.count(Provider.id).desc()).all() if dashboard_access['providers'] else []
 
-    cost_by_service = db.session.query(
+    cost_by_service = providers_query.with_entities(
         Provider.service_type,
         func.coalesce(func.sum(Provider.price), 0).label('total_cost')
-    ).filter(Provider.status == "Активен", Provider.id.in_(dashboard_providers.with_entities(Provider.id)))\
-    .group_by(Provider.service_type)\
-    .order_by(func.coalesce(func.sum(Provider.price), 0).desc()).all()
-    cost_by_service = [
-        {
-            'service_type': row.service_type,
-            'total_cost': float(row.total_cost or 0),
-        }
-        for row in cost_by_service
-    ]
+    ).filter(Provider.status == "Активен").group_by(Provider.service_type)\
+    .order_by(func.coalesce(func.sum(Provider.price), 0).desc()).all() if dashboard_access['providers'] else []
+    total_monthly_cost = sum(row.total_cost for row in cost_by_service)
+    cubes_list = cubes_query.order_by(SoftwareCube.created_at.desc()).all() if dashboard_access['cubes'] else []
+    total_cubes_price = sum(c.price or 0 for c in cubes_list)
 
-    cubes_list = get_cubes()
-    logger.debug("get cub")
-
-    total_cubes_price = 0
-    for c in cubes_list:
-        logger.debug("process cube")
-        total_cubes_price += (c.price if c.price is not None else 0)
-        logger.debug("process cube done")
-    logger.debug("all cubes processed")
-
-    logger.debug("list cub")
-    total_wifi_count = GuestWifi.query.count()
+    total_wifi_count = wifi_query.count() if dashboard_access['guest_wifi'] else 0
     logger.debug("wifi")
-    active_wifi_count = GuestWifi.query.filter_by(status='Активен').count()
+    active_wifi_count = wifi_query.filter_by(status='Активен').count() if dashboard_access['guest_wifi'] else 0
     logger.debug("wifi gu")
-    wifi_cities_count = db.session.query(GuestWifi.city).distinct().count()
+    wifi_cities_count = wifi_query.with_entities(GuestWifi.city).distinct().count() if dashboard_access['guest_wifi'] else 0
     logger.debug("wifi cities")
-    recent_wifi = GuestWifi.query.order_by(GuestWifi.created_at.desc()).limit(5).all()
+    recent_wifi = wifi_query.order_by(GuestWifi.created_at.desc()).limit(5).all() if dashboard_access['guest_wifi'] else []
     logger.debug("resent wifi")
-    wifi_by_city = db.session.query(
+    wifi_by_city = wifi_query.with_entities(
         GuestWifi.city,
         func.count(GuestWifi.id).label('count'),
         func.sum(GuestWifi.price).label('total_price')
-    ).group_by(GuestWifi.city).order_by(func.count(GuestWifi.id).desc()).all()
+    ).group_by(GuestWifi.city).order_by(func.count(GuestWifi.id).desc()).all() if dashboard_access['guest_wifi'] else []
     logger.debug("city by wif")
 
     # ========== ККМ СТАТИСТИКА (заглушка) ==========
@@ -526,12 +518,13 @@ def index():
         "terminal_ok": 0, "terminal_error": 0,
         "online_objects": 0, "offline_objects": 0,
         "has_data": 0, "problems": [],
-    }  # _collect_kkm_stats()
+    } if not dashboard_access['kkm'] else _collect_kkm_stats()
     logger.debug("kkm")
     current_user = get_current_user()
     logger.debug("Index doindexen")
     return render_template(
         'dashboard/index.html',
+        **dashboard_summary(dashboard_access, dashboard_org_ids, today),
         devices_count=devices_count,
         active_providers_count=active_providers_count,
         total_monthly_cost=total_monthly_cost,
@@ -556,8 +549,8 @@ def index():
         recent_wifi=recent_wifi,
         wifi_by_city=wifi_by_city,
         kkm_stats=kkm_stats,
-        total_all_cost=total_all_cost,
         quick_actions=quick_actions,
+        dashboard_access=dashboard_access,
     )
 
 # ========== МАРШРУТЫ ДЛЯ ЭКСПОРТА/ИМПОРТА EXCEL ==========
@@ -586,6 +579,14 @@ def export_data(data_type):
 def import_data(data_type):
     """Импорт данных из Excel"""
     excel_scope(data_type, write=True)
+    cube_import_context = {}
+    if data_type == 'cubes.cubes':
+        from templates.cubes.cubes import cube_organizations, is_global_cube_admin
+        cube_import_context = {
+            'organizations': cube_organizations(),
+            'current_org_id': session.get('current_org_id', get_current_user().organization_id),
+            'is_global_cube_admin': is_global_cube_admin(),
+        }
     if request.method == 'POST':
         if 'excel_file' not in request.files:
             flash('Файл не выбран', 'error')
@@ -634,7 +635,8 @@ def import_data(data_type):
     return render_template('excel/import.html',
                          data_type=data_type,
                          simple_data_type=simple_data_type,
-                         page_title=f"Импорт {page_titles[data_type]}")
+                         page_title=f"Импорт {page_titles[data_type]}",
+                         **cube_import_context)
 
 @app.teardown_appcontext
 def shutdown_session(exception=None):

@@ -98,7 +98,8 @@ def test_create_user(logged_in_admin):
         'password': 'new-test-password',
         'role': 'user',
         'email': 'new@test.com',
-        'full_name': 'New User'
+        'last_name': 'New',
+        'first_name': 'User'
     }, follow_redirects=True)
     assert response.status_code == 200
     from models import User

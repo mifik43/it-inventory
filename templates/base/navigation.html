@@ -1,4 +1,7 @@
-
-<nav aria-label="Главное меню" class="inventory-nav"><ul class="nav nav-pills flex-column">
-    {{ menu.draw(request.endpoint) | safe }}
-</ul></nav>
+<input hidden type="search" class="form-control form-control-sm mt-3" id="menu-filter"
+       aria-label="Поиск по меню" placeholder="Поиск по меню" autocomplete="off">
+<nav aria-label="Главное меню" class="inventory-nav">
+    <ul class="nav nav-pills flex-column">{{ menu.draw(request.endpoint) | safe }}</ul>
+    <p hidden class="small text-muted" role="status">Таких пунктов нет</p>
+</nav>
+<script defer src="{{ url_for('static', filename='js/menu-filter.js') }}"></script>

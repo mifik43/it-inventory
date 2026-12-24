@@ -12,6 +12,8 @@ env
 *.db
 *.sqlite3
 instance/
+backups/
+backup-status/
 static/uploads/password_files/
 static/uploads/documents/
 .venv/

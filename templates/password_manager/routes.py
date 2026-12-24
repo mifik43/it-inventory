@@ -9,7 +9,7 @@ from werkzeug.utils import secure_filename
 from templates.base.database_helper import db
 from templates.base.requirements import (login_required, permissions_required,
                                          get_current_user)
-from templates.base.organization_utils import get_user_visible_organizations
+from templates.base.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS
 from templates.roles.permissions import Permissions
 from models import (PasswordFolder, PasswordEntry,
                     PasswordHistory, PasswordAttachment,
@@ -40,7 +40,19 @@ def vault_orgs():
 
 
 def folder_in_scope(folder):
-    return folder.organization_id is None or folder.organization_id in {o.id for o in vault_orgs()}
+    if folder.organization_id is None:
+        return True
+
+    for organization in vault_orgs():
+        if isinstance(organization, dict):
+            if organization.get('id') == ALL_ORGANIZATIONS:
+                return True
+            organization_id = organization.get('id')
+        else:
+            organization_id = getattr(organization, 'id', None)
+        if organization_id == folder.organization_id:
+            return True
+    return False
 
 
 def is_super_admin(user):
@@ -83,7 +95,7 @@ def delete_tree(folder, user, files):
     if not folder_in_scope(folder):
         raise ValueError('Нет прав на папку')
     for entry in folder.entries.all():
-        if not user_can_edit_entry(user.id, entry):
+        if not is_super_admin(user) and not user_can_edit_entry(user.id, entry):
             raise ValueError('Нет прав на содержимое папки')
         files.extend(a.file_path for a in entry.attachments)
         db.session.delete(entry)
@@ -104,6 +116,8 @@ def allowed_attachment(filename):
 @login_required
 @permissions_required([Permissions.password_manager_read])
 def folders():
+    from templates.auth.session_security import browser_csrf_token
+
     user = get_current_user()
     organizations = vault_orgs()
     folders_list = PasswordFolder.query.filter(or_(PasswordFolder.organization_id.in_([o.id for o in organizations]),
@@ -114,6 +128,7 @@ def folders():
         folders=folders_list,
         organizations=organizations,
         is_super_admin=is_super_admin(user),
+        browser_csrf_token=browser_csrf_token(),
     )
 
 
@@ -651,10 +666,27 @@ def bulk_delete_folders():
 
     files = []
     try:
+        selected_ids = set(folder_ids)
+        top_level_ids = []
         for fid in folder_ids:
             folder = PasswordFolder.query.get(fid)
             if not folder:
                 skipped.append(f'ID {fid}: не найдена')
+                continue
+
+            parent_id = folder.parent_id
+            while parent_id is not None:
+                if parent_id in selected_ids:
+                    break
+                parent = PasswordFolder.query.get(parent_id)
+                parent_id = parent.parent_id if parent else None
+            if parent_id is not None:
+                continue
+            top_level_ids.append(fid)
+
+        for fid in top_level_ids:
+            folder = PasswordFolder.query.get(fid)
+            if not folder:
                 continue
 
             delete_tree(folder, user, files)
@@ -675,7 +707,9 @@ def bulk_delete_folders():
 @password_bp.after_request
 def no_vault_cache(response):
     response.headers['Cache-Control'] = 'no-store'
-    response.headers['Referrer-Policy'] = 'no-referrer'
+    # Keep same-origin Referer on normal form posts. The browser security
+    # middleware uses it when the browser omits the Origin header.
+    response.headers['Referrer-Policy'] = 'same-origin'
     return response
 
 

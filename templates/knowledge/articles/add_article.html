@@ -17,13 +17,16 @@
         </nav>
 
         <h2>Создать новую статью</h2>
+        {% if source %}
+        <div class="alert alert-warning">Решение заявки №{{ source.id }}. Перед сохранением удалите личные данные и внутренние сведения. Статьи доступны за пределами очереди HelpDesk.</div>
+        {% endif %}
         
         <form method="POST" enctype="multipart/form-data" id="articleForm">
             <div class="row">
                 <div class="col-md-8">
                     <div class="mb-3">
                         <label for="title" class="form-label">Заголовок статьи *</label>
-                        <input type="text" class="form-control" id="title" name="title" required>
+                        <input type="text" class="form-control" id="title" name="title" value="{{ request.form.get('title', source.title if source else '') }}" required>
                     </div>
                 </div>
                 <div class="col-md-4">
@@ -33,7 +36,7 @@
                             <option value="Общее">Общее</option>
                             <option value="Инструкции">Инструкции</option>
                             <option value="Проблемы">Проблемы</option>
-                            <option value="Решения">Решения</option>
+                            <option value="Решения" {% if source %}selected{% endif %}>Решения</option>
                             <option value="Оборудование">Оборудование</option>
                             <option value="ПО">ПО</option>
                             <option value="Сеть">Сеть</option>
@@ -51,7 +54,7 @@
 
             <div class="mb-3">
                 <label for="content" class="form-label">Содержание статьи *</label>
-                <textarea class="form-control" id="content" name="content" rows="15" required></textarea>
+                <textarea class="form-control" id="content" name="content" rows="15" required>{{ request.form.get('content', source.resolution if source else '') }}</textarea>
             </div>
 
             <!-- Блок загрузки скриншотов -->
@@ -107,11 +110,11 @@
             </div>
 
             <div class="mb-3 form-check">
-                <input type="checkbox" class="form-check-input" id="is_published" name="is_published" value="1" checked>
+                <input type="checkbox" class="form-check-input" id="is_published" name="is_published" value="1" {% if not source %}checked{% endif %}>
                 <label class="form-check-label" for="is_published">Опубликовать статью</label>
             </div>
             
-            <button type="submit" class="btn btn-primary">Опубликовать статью</button>
+            <button type="submit" class="btn btn-primary">Сохранить статью</button>
             <a href="{{ url_for('articles.articles_list') }}" class="btn btn-secondary">Отмена</a>
         </form>
     </div>

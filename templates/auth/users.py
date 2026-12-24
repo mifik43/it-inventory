@@ -40,6 +40,9 @@ def login():
         
         if check_password_hash(user.password_hash if user else _DUMMY_HASH, password) and user:
             if user.is_active:
+                from templates.activity.audit import account_event
+                account_event(user, 'login')
+                inventory_device = session.get('inventory_device')
                 session.clear()
                 session['user_id'] = user.id
                 session['credential_stamp'] = credential_stamp(user)
@@ -50,6 +53,8 @@ def login():
                 update_effective_permissions()
                 flash('Вход выполнен успешно!', 'success')
                 logger.info(f"Вход пользователя {username} выполнен успешно")
+                if inventory_device and 'inventory' in current_app.blueprints:
+                    return redirect(url_for('inventory.device', device_id=inventory_device))
                 return redirect(url_for('index'))
             else:
                 flash('Неверное имя пользователя или пароль', 'error')
@@ -61,6 +66,10 @@ def login():
 
 @bluprint_user_routes.route('/logout', methods=['POST'])
 def logout():
+    from templates.activity.audit import account_event
+    user = get_current_user()
+    if user:
+        account_event(user, 'logout')
     session.clear()
     flash('Выход выполнен успешно!', 'success')
     logger.info("Пользователь вышел из системы")
@@ -80,10 +89,32 @@ def update_profile_full_name():
     user = get_current_user()
     data = request.get_json(silent=True) if request.is_json else request.form
     data = data or {}
-    full_name = data.get('full_name', '')
-    if not isinstance(full_name, str):
-        full_name = ''
-    full_name = ' '.join(full_name.split())
+    patronymic = ''
+    last_name = data.get('last_name', '')
+    first_name = data.get('first_name', '')
+    if 'last_name' not in data and 'first_name' not in data:
+        legacy_name = data.get('full_name', '')
+        if not isinstance(legacy_name, str):
+            legacy_name = ''
+        parts = ' '.join(legacy_name.split()).split(' ', 2)
+        last_name = parts[0] if parts else ''
+        first_name = parts[1] if len(parts) > 1 else ''
+        patronymic = parts[2] if len(parts) > 2 else ''
+    elif 'patronymic' in data:
+        patronymic = data.get('patronymic', '')
+    else:
+        legacy_parts = ' '.join((user.full_name or '').split()).split(' ', 2)
+        patronymic = legacy_parts[2] if len(legacy_parts) > 2 else ''
+    patronymic = ' '.join(patronymic.split()) if isinstance(patronymic, str) else ''
+    last_name = ' '.join(last_name.split()) if isinstance(last_name, str) else ''
+    first_name = ' '.join(first_name.split()) if isinstance(first_name, str) else ''
+    full_name = ' '.join(part for part in (last_name, first_name, patronymic) if part)
+    if not last_name or not first_name:
+        message = 'Укажите фамилию и имя.'
+        if request.is_json:
+            return {'error': message}, 400
+        flash(message, 'error')
+        return redirect(url_for('users.profile'))
     if len(full_name) > 200:
         message = 'ФИО не должно превышать 200 символов.'
         if request.is_json:
@@ -91,11 +122,13 @@ def update_profile_full_name():
         flash(message, 'error')
         return redirect(url_for('users.profile'))
 
-    user.full_name = full_name or None
+    user.last_name, user.first_name = last_name, first_name
+    user.patronymic, user.full_name = patronymic or None, full_name
     db.session.commit()
     logger.info('Пользователь обновил ФИО: id=%s', user.id)
     if request.is_json:
-        return {'ok': True, 'full_name': user.full_name, 'is_active': user.is_active}
+        return {'ok': True, 'full_name': user.full_name, 'last_name': last_name,
+                'first_name': first_name, 'is_active': user.is_active}
     flash('ФИО сохранено. Учётная запись осталась активной.', 'success')
     return redirect(url_for('users.profile'))
 
@@ -247,7 +280,10 @@ def create_user():
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
         email = request.form.get('email')
-        full_name = ' '.join((request.form.get('full_name') or '').split())
+        last_name = ' '.join((request.form.get('last_name') or '').split())
+        first_name = ' '.join((request.form.get('first_name') or '').split())
+        patronymic = ' '.join((request.form.get('patronymic') or '').split())
+        full_name = ' '.join(part for part in (last_name, first_name, patronymic) if part)
         organization_id = request.form.get('organization_id')
         selected_roles = request.form.getlist('roles')
         
@@ -258,7 +294,9 @@ def create_user():
         
         if not 1 <= len(username) <= 100:
             flash('Введите логин длиной до 100 символов', 'error')
-        elif len(full_name) > 200:
+        elif not last_name or not first_name:
+            flash('Укажите фамилию и имя.', 'error')
+        elif len(last_name) > 100 or len(first_name) > 100 or len(patronymic) > 100 or len(full_name) > 200:
             flash('Отображаемое имя не должно превышать 200 символов.', 'error')
         elif not valid_password(password):
             flash(PASSWORD_HINT, 'error')
@@ -271,6 +309,9 @@ def create_user():
                 password_hash=hash_password(password),
                 email=email,
                 full_name=full_name or None,
+                last_name=last_name,
+                first_name=first_name,
+                patronymic=patronymic or None,
                 is_active=True,
                 organization_id=organization_id
             )
@@ -301,11 +342,17 @@ def edit_user(user_id):
     
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
-        full_name = ' '.join((request.form.get('full_name') or '').split())
+        last_name = ' '.join((request.form.get('last_name') or '').split())
+        first_name = ' '.join((request.form.get('first_name') or '').split())
+        patronymic = ' '.join((request.form.get('patronymic') or '').split())
+        full_name = ' '.join(part for part in (last_name, first_name, patronymic) if part)
         if not 1 <= len(username) <= 100 or User.query.filter(User.username == username, User.id != user.id).first():
             flash('Логин пустой, слишком длинный или уже занят', 'error')
             return redirect(url_for('users.edit_user', user_id=user.id))
-        if len(full_name) > 200:
+        if not last_name or not first_name:
+            flash('Укажите фамилию и имя.', 'error')
+            return redirect(url_for('users.edit_user', user_id=user.id))
+        if len(last_name) > 100 or len(first_name) > 100 or len(patronymic) > 100 or len(full_name) > 200:
             flash('Отображаемое имя не должно превышать 200 символов.', 'error')
             return redirect(url_for('users.edit_user', user_id=user.id))
         if request.form.get('new_password') and not valid_password(request.form['new_password']):
@@ -313,7 +360,9 @@ def edit_user(user_id):
             return redirect(url_for('users.edit_user', user_id=user.id))
         user.username = username
         user.email = request.form.get('email')
-        user.full_name = full_name or None
+        user.last_name = last_name
+        user.first_name = first_name
+        user.patronymic = patronymic or None
         user.is_active = request.form.get('is_active') in ('1', 'on', 'true')
         
         organization_id = request.form.get('organization_id')
@@ -386,13 +435,18 @@ def register():
 
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
-        full_name = ' '.join((request.form.get('full_name') or '').split())
+        last_name = ' '.join((request.form.get('last_name') or '').split())
+        first_name = ' '.join((request.form.get('first_name') or '').split())
+        patronymic = ' '.join((request.form.get('patronymic') or '').split())
+        full_name = ' '.join(part for part in (last_name, first_name, patronymic) if part)
         password = request.form.get('password', '')
         email = request.form.get('email', '')
 
         if not 1 <= len(username) <= 100:
             flash('Введите логин длиной до 100 символов', 'error')
-        elif len(full_name) > 200:
+        elif not last_name or not first_name:
+            flash('Укажите фамилию и имя.', 'error')
+        elif len(last_name) > 100 or len(first_name) > 100 or len(patronymic) > 100 or len(full_name) > 200:
             flash('Отображаемое имя не должно превышать 200 символов.', 'error')
         elif not valid_password(password):
             flash(PASSWORD_HINT, 'error')
@@ -409,6 +463,9 @@ def register():
                 password_hash=hash_password(password),
                 email=email,
                 full_name=full_name or None,
+                last_name=last_name,
+                first_name=first_name,
+                patronymic=patronymic or None,
                 is_active=is_active,
                 organization_id=org_id
             )

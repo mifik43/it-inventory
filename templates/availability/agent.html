@@ -1,0 +1,9 @@
+<details class="mt-3" {% if secret is defined %}open{% endif %}>
+    <summary class="fw-bold">Автоматический сбор характеристик</summary>
+    <p class="mt-2">Установите Python 3 и пакет <code>psutil</code> на контролируемый компьютер. Сохраните токен в файле, доступном только учётной записи агента.</p>
+    <a class="btn btn-outline-primary btn-sm mb-2" href="{{ url_for('availability.agent') }}">Скачать device_signal.py</a>
+    <p class="mb-2">Подставьте адрес сайта и путь к файлу токена. Используйте HTTPS.</p>
+    <pre class="border rounded p-2"><code>python -m pip install psutil
+python device_signal.py https://inventory.example device.token up --inventory</code></pre>
+    <p class="small mb-0">Настройте регулярный запуск через планировщик задач или cron. Отчёт также подтверждает доступность. Интервал запуска должен быть меньше срока ожидания сигнала.</p>
+</details>

@@ -1,11 +1,11 @@
 <div x-show="modalShifts.show" x-cloak class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
     <div class="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-6xl p-6 shadow-2xl relative max-h-[90vh] flex flex-col" @click.outside="modalShifts.show = false">
-        
+
         <!-- Шапка окна -->
         <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-3">
             <div>
                 <h3 class="text-lg font-bold text-white flex items-center gap-2">
-                    ⏰ Мониторинг кассовых смен (44 площадки)
+                    ⏰ Мониторинг кассовых смен
                 </h3>
                 <p class="text-xs text-slate-400 mt-0.5">Сводная информация по времени открытия и закрытия смен на всех объектах</p>
             </div>
@@ -60,7 +60,7 @@
                             <td class="p-3 font-mono text-slate-400" x-text="item.sessionEnd || '-'"></td>
 
                             <!-- Наличные в кассе -->
-                            <td class="p-3 text-right font-mono font-bold" 
+                            <td class="p-3 text-right font-mono font-bold"
                                 :class="item.balanceCash > 0 ? 'text-emerald-400' : 'text-slate-500'"
                                 x-text="item.balanceCash !== null ? item.balanceCash.toFixed(2) + ' руб.' : '-'"></td>
                         </tr>

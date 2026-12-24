@@ -114,6 +114,8 @@ def init_db(app):
                 username='admin',
                 password_hash=hash_password(password),
                 full_name='Администратор',
+                last_name='Администратор',
+                first_name='Администратор',
                 is_active=True
             )
             

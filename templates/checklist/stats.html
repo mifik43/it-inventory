@@ -107,7 +107,7 @@
                             <tbody>
                                 {% for stage in stage_stats %}
                                 <tr>
-                                    <td><strong>{{ stage.stage }}</strong></td>
+                                    <td><a href="{{ url_for('checklist.checklist', stage=stage.stage) }}">{{ stage.stage }}</a></td>
                                     <td>{{ stage.total }}</td>
                                     <td>
                                         <span class="badge bg-success">{{ stage.completed }}</span>

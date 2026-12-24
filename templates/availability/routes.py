@@ -1,0 +1,249 @@
+from datetime import timedelta
+import hashlib
+import hmac
+import re
+import secrets
+
+from flask import (Blueprint, abort, current_app, flash, redirect, render_template, request,
+                   send_file, send_from_directory, session, url_for)
+from sqlalchemy import case, func
+from sqlalchemy.orm import joinedload
+
+from models import Device, DeviceMonitor, DeviceOutage, DeviceProfile, Ticket, db
+from templates.auth.session_security import browser_csrf_token
+from templates.availability.profiles import (MAX_AGE, PROFILE_FILTERS, PROFILE_JOIN, capacity,
+                                             profile_context, save_profile, validate_report)
+from templates.availability.service import (REASONS, SAME_DEVICE, STATES, check_timeouts, enabled,
+                                            finish_outage, history, receive, utcnow)
+from templates.base.module_registry import is_module_enabled
+from templates.base.organization_utils import selected_organization_scope
+from templates.base.requirements import get_current_user_permissions
+from templates.devices.devices import search_devices
+from templates.helpdesk.scope import is_staff, visible_tickets
+from templates.roles.permissions import Permissions as P
+
+availability_bp = Blueprint('availability', __name__, url_prefix='/monitoring/devices')
+
+
+def can_read():
+    return {P.devices_read, P.monitoring_read}.issubset(get_current_user_permissions()) and enabled()
+
+
+def can_manage():
+    return {P.devices_manage, P.monitoring_manage}.issubset(get_current_user_permissions())
+
+
+def devices():
+    orgs, _ = selected_organization_scope()
+    return Device.query.filter(Device.organization_id.in_([org.id for org in orgs]))
+
+
+def down_count(org_ids):
+    if not org_ids or not can_read():
+        return 0
+    return DeviceMonitor.query.join(Device, SAME_DEVICE).filter(
+        Device.organization_id.in_(org_ids), DeviceMonitor.state == 'down').count()
+
+
+def site_states(site, rows):
+    if site.archived or not rows or not can_read():
+        return {}
+    return {did: STATES[state] for did, state in db.session.query(
+        DeviceMonitor.device_id, DeviceMonitor.state).filter(
+            DeviceMonitor.organization_id == site.organization_id,
+            DeviceMonitor.device_id.in_([r.id for r in rows]))}
+
+
+@availability_bp.app_context_processor
+def links():
+    if request.blueprint not in ('devices', 'inventory', 'sites') or not can_read():
+        return {}
+    return {'availability_access': True}
+
+
+@availability_bp.before_request
+def check_access():
+    if request.endpoint == 'availability.signal':
+        if not enabled():
+            abort(404)
+    elif not can_read():
+        abort(403)
+
+
+@availability_bp.context_processor
+def labels():
+    return dict(states=STATES, reasons=REASONS, manage=can_manage(),
+                can_automate=is_staff() and is_module_enabled('helpdesk'),
+                moscow=lambda t: (t + timedelta(hours=3)).strftime('%d.%m.%Y %H:%M') if t else '—')
+
+
+def filtered_devices():
+    term = request.args.get('q', '').strip()[:100]
+    view = request.args.get('view', 'all')
+    report = request.args.get('report', '')
+    if report not in PROFILE_FILTERS:
+        abort(400)
+    query = devices().outerjoin(DeviceMonitor, SAME_DEVICE).outerjoin(DeviceProfile, PROFILE_JOIN)
+    if term:
+        query = search_devices(query, term, extra_columns=[
+            DeviceProfile.data[key].as_string() for key in ('hostname', 'os', 'cpu')])
+    cutoff = utcnow() - MAX_AGE
+    if report == 'low':
+        query = query.filter(DeviceProfile.low_space.is_(True))
+    elif report == 'stale':
+        query = query.filter(DeviceProfile.received_at < cutoff)
+    elif report == 'missing':
+        query = query.filter(DeviceProfile.device_id.is_(None))
+    elif report == 'present':
+        query = query.filter(DeviceProfile.device_id.isnot(None))
+    if view not in ('all', 'off', *STATES):
+        abort(400)
+    return query, view, report, term, cutoff
+
+
+def by_state(query, view):
+    if view == 'all':
+        return query
+    return query.filter(DeviceMonitor.state == (None if view == 'off' else view))
+
+
+@availability_bp.get('/')
+def index():
+    query, view, report, term, cutoff = filtered_devices()
+    counts = dict(query.with_entities(DeviceMonitor.state, func.count(Device.id)).group_by(DeviceMonitor.state).all())
+    filters = {'all': ('Все', sum(counts.values())), **{k: (v, counts.get(k, 0)) for k, v in STATES.items()},
+               'off': ('Без контроля', counts.get(None, 0))}
+    page = by_state(query, view).options(joinedload(Device.organization)).order_by(
+        case({'down': 0, 'waiting': 1, 'up': 2}, value=DeviceMonitor.state, else_=3),
+        Device.name, Device.id,
+    ).paginate(page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
+    ids = [d.id for d in page.items]
+    monitors, profiles = {}, {}
+    rows = query.filter(Device.id.in_(ids)).with_entities(
+        Device.id, DeviceMonitor.state, DeviceMonitor.timeout_minutes, DeviceMonitor.last_signal,
+        DeviceProfile.received_at, DeviceProfile.low_space,
+        DeviceProfile.data['hostname'].as_string().label('hostname'),
+        DeviceProfile.data['os'].as_string().label('os'),
+        DeviceProfile.data['ram'].as_string().label('ram'),
+    )
+    for row in rows:
+        if row.state:
+            monitors[row.id] = row
+        if row.received_at:
+            profiles[row.id] = row
+    return render_template('availability/index.html', page=page, monitors=monitors, filters=filters,
+                           view=view, term=term, profiles=profiles, cutoff=cutoff, capacity=capacity,
+                           report=report, report_filters=PROFILE_FILTERS)
+
+
+@availability_bp.get('/report.xlsx')
+def export():
+    from templates.availability.report import workbook
+    query, view, _, _, _ = filtered_devices()
+    rows = by_state(query, view).options(joinedload(Device.organization)).add_columns(
+        DeviceMonitor.state, DeviceProfile.data, DeviceProfile.received_at,
+    ).order_by(Device.name, Device.id).yield_per(100)
+    return send_file(workbook(rows), download_name='device-profiles.xlsx', as_attachment=True,
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+@availability_bp.get('/device_signal.py')
+def agent():
+    if not can_manage():
+        abort(403)
+    return send_from_directory(current_app.root_path, 'scripts/device_signal.py',
+                               as_attachment=True, mimetype='text/plain')
+
+
+@availability_bp.get('/<int:device_id>')
+def detail(device_id):
+    device = devices().filter_by(id=device_id).first_or_404()
+    monitor = DeviceMonitor.query.filter_by(device_id=device.id, organization_id=device.organization_id).first()
+    outages = history(device).order_by(DeviceOutage.id.desc()).limit(30).all()
+    ids = [row.ticket_id for row in outages if row.ticket_id]
+    tickets = {t.id for t in visible_tickets().filter(Ticket.id.in_(ids)).with_entities(Ticket.id)} if ids else set()
+    return render_template('availability/detail.html', device=device, monitor=monitor, outages=outages,
+                           tickets=tickets, csrf=browser_csrf_token(), **profile_context(device, utcnow()))
+
+
+def digest(token):
+    return hashlib.sha256(token.encode('ascii')).hexdigest()
+
+
+@availability_bp.post('/<int:device_id>')
+def configure(device_id):
+    if not can_manage():
+        abort(403)
+    token = request.form.get('csrf_token', '')
+    if not token or not token.isascii() or not hmac.compare_digest(token, session.get('browser_csrf_token', '')):
+        abort(400)
+    device = devices().filter_by(id=device_id).with_for_update().first_or_404()
+    monitor = DeviceMonitor.query.filter_by(device_id=device.id).with_for_update().first()
+    if monitor and monitor.organization_id != device.organization_id:
+        abort(409)
+    action = request.form.get('action')
+    if action not in ('create', 'update', 'rotate', 'stop'):
+        abort(400)
+    if (action == 'create') != (monitor is None):
+        abort(409)
+    now = utcnow()
+    if action == 'stop':
+        if monitor.state == 'down':
+            finish_outage(device, now, stopped=True)
+        db.session.delete(monitor)
+    if action in ('create', 'update'):
+        minutes = request.form.get('minutes', type=int)
+        if minutes is None or not 0 <= minutes <= 1440:
+            abort(400)
+        if monitor is None:
+            monitor = DeviceMonitor(device_id=device.id, organization_id=device.organization_id)
+        if is_staff() and is_module_enabled('helpdesk'):
+            monitor.auto_ticket = request.form.get('auto_ticket') == '1'
+        elif 'auto_ticket' in request.form:
+            abort(403)
+        if monitor.timeout_minutes != minutes:
+            monitor.timeout_minutes = minutes
+            monitor.deadline = now + timedelta(minutes=minutes) if minutes and monitor.state != 'down' else None
+    if action in ('create', 'rotate'):
+        secret = secrets.token_urlsafe(32)
+        monitor.token_hash = digest(secret)
+        db.session.add(monitor)
+        db.session.commit()
+        return render_template('availability/token.html', device=device, secret=secret)
+    db.session.commit()
+    flash('Мониторинг отключён.' if action == 'stop' else 'Настройки сохранены.', 'success')
+    return redirect(url_for('availability.detail', device_id=device_id))
+
+
+@availability_bp.post('/signal')
+def signal():
+    match = re.fullmatch(r'Bearer ([A-Za-z0-9_-]{43})', request.headers.get('Authorization', ''))
+    if not match:
+        abort(401)
+    if request.content_length is None or request.content_length > 65536:
+        abort(413)
+    try:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.keys() not in ({'state'}, {'state', 'inventory'}):
+            abort(400)
+        if data['state'] not in ('up', 'down') or ('inventory' in data and data['state'] != 'up'):
+            abort(400)
+        profile = validate_report(data['inventory']) if 'inventory' in data else None
+    except (ValueError, RecursionError):
+        abort(400)
+    row = db.session.query(DeviceMonitor, Device).join(Device, SAME_DEVICE).filter(
+        DeviceMonitor.token_hash == digest(match[1])).with_for_update().first()
+    if not row:
+        abort(401)
+    monitor, device = row
+    now = utcnow()
+    if profile:
+        save_profile(device, profile, now)
+    receive(monitor, device, data['state'], now)
+    db.session.commit()
+    return '', 204
+
+
+@availability_bp.cli.command('check')
+def check():
+    print(f'Новых аварий: {check_timeouts()}')

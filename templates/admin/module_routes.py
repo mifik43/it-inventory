@@ -3,7 +3,8 @@ from templates.base.database_helper import db
 from templates.base.requirements import permissions_required
 from templates.roles.permissions import Permissions
 from templates.base.module_registry import (
-    MODULES, get_all_module_settings, ensure_module_settings
+    MODULES, get_all_module_settings, ensure_module_settings,
+    BLUEPRINT_MODULES, CORE_BLUEPRINTS, CORE_MODULE_KEYS, MODULE_ALIASES,
 )
 from models import ModuleSettings
 
@@ -15,12 +16,22 @@ bluprint_admin_modules = Blueprint('admin_modules', __name__, url_prefix='/admin
 def modules_list():
     ensure_module_settings()
     modules = get_all_module_settings()
-    return render_template('admin/modules.html', modules=modules)
+    module_blueprints = {}
+    for blueprint, module_key in BLUEPRINT_MODULES.items():
+        module_blueprints.setdefault(module_key, []).append(blueprint)
+    for module in modules:
+        module['blueprints'] = module_blueprints.get(module['key'], [])
+    core_modules = sorted(CORE_MODULE_KEYS)
+    return render_template('admin/modules.html', modules=modules, core_modules=core_modules,
+                           module_aliases=MODULE_ALIASES)
 
 
 @bluprint_admin_modules.route('/toggle/<module_key>', methods=['POST'])
 @permissions_required([Permissions.roles_manage])
 def toggle_module(module_key):
+    if module_key in CORE_BLUEPRINTS or module_key in CORE_MODULE_KEYS:
+        flash('Этот системный модуль нельзя отключить', 'warning')
+        return redirect(url_for('admin_modules.modules_list'))
     setting = ModuleSettings.query.filter_by(module_key=module_key).first()
     if not setting:
         flash(f'Модуль «{module_key}» не найден', 'error')

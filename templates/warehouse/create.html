@@ -1,0 +1,41 @@
+{% extends 'warehouse/base.html' %}
+{% from 'warehouse/fields.html' import text_input, amount, note %}
+{% block warehouse_content %}
+{% set device = kind == 'device' %}
+<div class="stock-form">
+    <h2 class="h4 mb-3">{{ 'Приход новой техники' if device else 'Новый расходник или картридж' }}</h2>
+    {% if device %}<p>Если устройство уже есть в реестре, <a href="{{ url_for('warehouse.index', tab='devices', status='untracked') }}">найдите его в списке</a> и оформите приход из карточки.</p>{% endif %}
+    {% if orgs %}
+    <form method="post" class="card p-3 p-md-4">
+        <div class="row g-3">
+            <div class="col-12">
+                <label class="form-label" for="organization_id">Организация</label>
+                <select class="form-select" id="organization_id" name="organization_id" required>
+                    {% if orgs|length > 1 %}<option value="">Выберите организацию</option>{% endif %}
+                    {% for org in orgs %}<option value="{{ org.id }}" {% if org.id|string == request.form.get('organization_id') %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-12">{{ text_input('name', 'Название', required=true) }}</div>
+            {% if device %}
+            <div class="col-md-6">{{ text_input('type', 'Тип устройства', 50, true, hint='Ноутбук') }}</div>
+            <div class="col-md-6">{{ text_input('model', 'Модель', 100) }}</div>
+            <div class="col-md-6">{{ text_input('serial_number', 'Серийный номер', 100) }}</div>
+            <div class="col-md-6">{{ text_input('location', 'Место хранения', required=true, initial='Склад') }}</div>
+            {% else %}
+            <div class="col-md-6">
+                <label class="form-label" for="category">Категория</label>
+                <select class="form-select" name="category" id="category">
+                    {% for key, label in categories.items() %}<option value="{{ key }}" {% if request.form.get('category', 'supply') == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-6">{{ text_input('unit', 'Единица измерения', 20, true, 'шт.') }}</div>
+            <div class="col-md-6">{{ amount('quantity', 'Начальный остаток', 0) }}</div>
+            <div class="col-md-6">{{ amount('minimum', 'Минимальный остаток', 0) }}</div>
+            {% endif %}
+            <div class="col-12">{{ note() }}</div>
+            <div class="col-12"><button class="btn btn-primary">{{ 'Принять на склад' if device else 'Добавить на склад' }}</button></div>
+        </div>
+    </form>
+    {% else %}<p>Выберите доступную организацию для работы со складом.</p>{% endif %}
+</div>
+{% endblock %}

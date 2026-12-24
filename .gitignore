@@ -32,3 +32,5 @@ certs-local/
 
 instance/
 static/uploads/password_files/
+backups/
+backup-status/

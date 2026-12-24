@@ -8,8 +8,12 @@
         <label class="form-label" for="username">Логин</label>
         <input class="form-control mb-3" id="username" name="username" autocomplete="username" maxlength="100" value="{{ request.form.get('username', '') }}" required>
         {% if registering %}
-        <label class="form-label" for="full_name">Отображаемое имя (ФИО)</label>
-        <input class="form-control mb-3" id="full_name" name="full_name" autocomplete="name" maxlength="200" value="{{ request.form.get('full_name', '') }}">
+        <label class="form-label" for="last_name">Фамилия *</label>
+        <input class="form-control mb-3" id="last_name" name="last_name" autocomplete="family-name" maxlength="100" value="{{ request.form.get('last_name', '') }}" required>
+        <label class="form-label" for="first_name">Имя *</label>
+        <input class="form-control mb-3" id="first_name" name="first_name" autocomplete="given-name" maxlength="100" value="{{ request.form.get('first_name', '') }}" required>
+        <label class="form-label" for="patronymic">Отчество (необязательно)</label>
+        <input class="form-control mb-3" id="patronymic" name="patronymic" maxlength="100" value="{{ request.form.get('patronymic', '') }}">
         <label class="form-label" for="email">Электронная почта (необязательно)</label>
         <input class="form-control mb-3" type="email" id="email" name="email" maxlength="100" autocomplete="email" value="{{ request.form.get('email', '') }}">
         {% endif %}

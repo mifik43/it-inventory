@@ -1,35 +1,37 @@
 import json
-import os
 import queue
-import shutil
-import httpx
+import re
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from threading import Lock
+
+import httpx
 from flask import (Blueprint, render_template, jsonify, request,
-                   Response, redirect, url_for, abort)
+                   Response, abort)
 from templates.base.requirements import (
-    login_required, permissions_required, get_current_user,
+    login_required, get_current_user,
     get_current_user_permissions,
 )
 from templates.roles.permissions import Permissions
 
+from . import uptime
 from templates.kkm.kkm_config import (
     load_objects, save_objects, get_object_by_id, save_server_settings,
-    LOG_DIR
 )
 from templates.kkm.kkm_service import (
+    STATUS_CACHE, DEVICES_TOPOLOGY_CACHE, TOPOLOGY_LOCK, save_devices_cache,
     GLOBAL_SETTINGS, SERVER_BUILD_ID, get_cached_or_fetch_status,
     parse_html_table, broadcaster, load_all_repair_logs,
     delete_repair_logs, get_kkt_firmware_registry
 )
 from templates.kkm.kkm_logger import (
-    get_system_logs, clear_system_logs, log_action, unregister_viewer
+    MEMORY_LOGS_WINDOW, get_system_logs, clear_system_logs, log_action, unregister_viewer
 )
 
 bluprint_kkm = Blueprint(
     'kkm', __name__,
     url_prefix='/kkm',
-    template_folder='../templates/kkm',   # путь относительно templates/kkm/
-    static_folder='../static/kkm'
 )
 
 
@@ -42,8 +44,15 @@ def require_global_kkm_access():
             or Permissions.organizations_manage_all not in permissions
             or not {Permissions.kkm_read, Permissions.kkm_manage}.intersection(permissions)):
         abort(403)
-    if request.method not in ('GET', 'HEAD', 'OPTIONS') and Permissions.kkm_manage not in permissions:
+    if (request.method not in ('GET', 'HEAD', 'OPTIONS')
+            and request.endpoint != 'kkm.handle_close_viewer'
+            and Permissions.kkm_manage not in permissions):
         abort(403)
+
+
+@bluprint_kkm.context_processor
+def kkm_permissions():
+    return {'can_manage_kkm': Permissions.kkm_manage in get_current_user_permissions()}
 
 
 # ==================== СТРАНИЦЫ ====================
@@ -113,10 +122,11 @@ def handle_system_logs():
     categories_param = request.args.get("categories", "")
     categories = [c.strip() for c in categories_param.split(",") if c.strip()] if categories_param else None
     search = request.args.get("search", "").strip() or None
-    limit = int(request.args.get("limit", 300))
-
-    logs = get_system_logs(viewer_id=viewer_id, categories=categories, search=search, limit=limit)
-    return jsonify({"success": True, "logs": logs, "count": len(logs)})
+    limit = max(1, min(request.args.get("limit", 100, type=int), MEMORY_LOGS_WINDOW))
+    offset = max(0, request.args.get("offset", 0, type=int))
+    logs, total = get_system_logs(viewer_id, categories, search, limit, offset)
+    return jsonify(success=True, logs=logs, count=len(logs), total=total,
+                   limit=limit, offset=offset, window=MEMORY_LOGS_WINDOW)
 
 
 @bluprint_kkm.route('/api/system/logs/viewer/close', methods=['POST'])
@@ -131,15 +141,117 @@ def handle_close_viewer():
 
 # ==================== ОБЪЕКТЫ ====================
 
+_registry_lock = Lock()
+_FIELDS = ('id', 'city', 'name', 'host', 'port', 'user', 'legal_entity', 'address',
+           'atol_subscription', 'kkt_sn_manual')
+
+
+def _public_object(obj):
+    return {key: obj[key] for key in _FIELDS if key in obj}
+
+
+def _object(data, old=None):
+    if not isinstance(data, dict):
+        abort(400)
+    obj = dict(old or {})
+    obj.update(_public_object(data))
+    if not isinstance(obj.get('id'), str) or not re.fullmatch(r'[\w.-]{1,128}', obj['id']):
+        abort(400)
+    if any(not isinstance(obj.get(k), str) or not obj[k].strip() for k in ('city', 'name', 'host')):
+        abort(400)
+    if not re.fullmatch(r'[\w.-]+', obj['host']):
+        abort(400)
+    try:
+        obj['port'] = int(obj.get('port', 50578))
+    except (TypeError, ValueError):
+        abort(400)
+    if not 1 <= obj['port'] <= 65535:
+        abort(400)
+    obj.setdefault('user', 'Admin')
+    if old and (obj['host'], obj['port']) != (old['host'], old['port']):
+        obj.pop('password', None)
+    if 'password' in data:
+        obj['password'] = data['password']
+    if not all(isinstance(value, str) for key, value in obj.items() if key != 'port'):
+        abort(400)
+    return obj
+
+
+def _invalidate_objects(ids):
+    with TOPOLOGY_LOCK:
+        for oid in ids:
+            STATUS_CACHE.pop(oid, None)
+            DEVICES_TOPOLOGY_CACHE.pop(oid, None)
+        save_devices_cache(DEVICES_TOPOLOGY_CACHE)
+
+
+@bluprint_kkm.route('/api/objects')
+@login_required
+def get_objects_list():
+    return jsonify([_public_object(obj) for obj in load_objects()])
+
+
+@bluprint_kkm.route('/api/objects', methods=['POST'])
+@login_required
+def add_object():
+    data = request.json
+    if not isinstance(data, dict):
+        abort(400)
+    # Идентификаторы не переиспользуем, к ним привязаны площадки и история.
+    obj = _object(dict(data, id='obj_' + uuid.uuid4().hex))
+    with _registry_lock:
+        save_objects([*load_objects(), obj])
+    log_action(f"Добавлен объект: {obj['id']}")
+    return jsonify(success=True, object=_public_object(obj))
+
+
+@bluprint_kkm.route('/api/objects/<obj_id>', methods=['PUT', 'DELETE'])
+@login_required
+def update_object(obj_id):
+    with _registry_lock:
+        objects = load_objects()
+        idx = next((i for i, o in enumerate(objects) if o['id'] == obj_id), None)
+        if idx is None:
+            return jsonify(error="Объект не найден"), 404
+        if request.method == 'DELETE':
+            objects.pop(idx)
+            action = 'Удалён'
+        else:
+            data = request.json
+            if not isinstance(data, dict):
+                abort(400)
+            objects[idx] = _object(dict(data, id=obj_id), objects[idx])
+            action = 'Обновлён'
+        save_objects(objects)
+        _invalidate_objects([obj_id])
+    log_action(f"{action} объект: {obj_id}")
+    return jsonify(success=True)
+
+
 @bluprint_kkm.route('/api/objects/import', methods=['POST'])
 @login_required
 def import_objects():
     data = request.json
-    if not isinstance(data, list):
-        return jsonify({"error": "Ожидается массив объектов"}), 400
-    save_objects(data)
-    log_action(f"Импортирован список из {len(data)} объектов")
-    return jsonify({"success": True, "count": len(data)})
+    if not isinstance(data, list) or not data:
+        return jsonify(error="Ожидается непустой массив объектов"), 400
+    with _registry_lock:
+        old = {obj['id']: obj for obj in load_objects()}
+        objects = []
+        ids = set()
+        for item in data:
+            obj = _object(item)
+            oid = obj['id']
+            if oid in ids:
+                return jsonify(error="Повторяется ID объекта"), 400
+            ids.add(oid)
+            prev = old.get(oid)
+            if prev and all(obj[k] == prev.get(k) for k in ('host', 'port', 'user')):
+                obj.setdefault('password', prev.get('password', ''))
+            objects.append(obj)
+        save_objects(objects)
+        _invalidate_objects(ids.union(old))
+    log_action(f"Импортирован список из {len(objects)} объектов")
+    return jsonify(success=True, count=len(objects))
 
 
 # ==================== СТАТУСЫ / ОПРОС ====================
@@ -171,14 +283,27 @@ def get_all_status():
 @login_required
 def server_settings():
     if request.method == 'POST':
-        data = request.json or {}
-        for key in ['poll_interval', 'auto_repair', 'repair_max_attempts',
-                    'repair_retry_interval_min', 'repair_cooldown_hours',
-                    'repair_target_sber', 'repair_target_atol',
-                    'repair_target_printer', 'repair_method']:
+        data = request.json
+        if not isinstance(data, dict):
+            abort(400)
+        updated = GLOBAL_SETTINGS.copy()
+        for key in ('auto_repair', 'repair_target_sber', 'repair_target_atol', 'repair_target_printer'):
             if key in data:
-                GLOBAL_SETTINGS[key] = data[key]
-        save_server_settings(GLOBAL_SETTINGS)
+                if not isinstance(data[key], bool):
+                    abort(400)
+                updated[key] = data[key]
+        for key, low, high in [('poll_interval', 0, 86400), ('repair_max_attempts', 1, 5),
+                               ('repair_retry_interval_min', 1, 60), ('repair_cooldown_hours', 1, 24)]:
+            if key in data:
+                if type(data[key]) is not int or not low <= data[key] <= high:
+                    abort(400)
+                updated[key] = data[key]
+        if 'repair_method' in data:
+            if data['repair_method'] not in ('reboot_server', 'toggle_units'):
+                abort(400)
+            updated['repair_method'] = data['repair_method']
+        save_server_settings(updated)
+        GLOBAL_SETTINGS.update(updated)
         broadcaster.broadcast("settings_updated", GLOBAL_SETTINGS)
         log_action("Обновлены настройки KKM-сервера")
     return jsonify(GLOBAL_SETTINGS)
@@ -204,8 +329,8 @@ def reboot_kkm_server(obj_id):
                 return jsonify({"success": True})
             res_get = client.get(url)
             return jsonify({"success": res_get.status_code in [200, 302, 303]})
-        except Exception:
-            return jsonify({"success": True, "note": "Сигнал отправлен"})
+        except httpx.HTTPError:
+            return jsonify(success=False, error="Нет подтверждения от KKM Server"), 502
 
 
 @bluprint_kkm.route('/api/object/<obj_id>/toggle-all', methods=['POST'])
@@ -280,16 +405,10 @@ def get_auto_repair_logs():
     if request.method == 'DELETE':
         obj_host = request.args.get("host")
         timestamp = request.args.get("timestamp")
-        try:
-            if not obj_host and not timestamp:
-                if os.path.exists(LOG_DIR):
-                    shutil.rmtree(LOG_DIR)
-                os.makedirs(LOG_DIR, exist_ok=True)
-                return jsonify({"success": True, "message": "Весь журнал очищен"})
-            delete_repair_logs(obj_host=obj_host, timestamp=timestamp)
-            return jsonify({"success": True})
-        except Exception as e:
-            return jsonify({"error": str(e)}), 500
+        if bool(obj_host) != bool(timestamp):
+            return jsonify(error="Нужны адрес и время записи"), 400
+        delete_repair_logs(obj_host=obj_host, timestamp=timestamp)
+        return jsonify(success=True)
     return jsonify(load_all_repair_logs())
 
 
@@ -302,54 +421,31 @@ def api_kkt_firmware():
     registry = get_kkt_firmware_registry(refresh=refresh)
     return jsonify({"success": True, "count": len(registry), "items": registry})
 
-@bluprint_kkm.route('/api/objects', methods=['POST'])
+
+@bluprint_kkm.route('/api/uptime/periods')
 @login_required
-def add_object():
-    data = request.json or {}
-    objects = load_objects()
-    new_id = f"obj_{len(objects) + 1:02d}"
-    while any(o["id"] == new_id for o in objects):
-        new_id = f"obj_{int(new_id.split('_')[1]) + 1:02d}"
-
-    new_obj = {
-        "id": new_id,
-        "city": data.get("city", "Город"),
-        "name": data.get("name", "Площадка"),
-        "host": data.get("host", "127.0.0.1"),
-        "port": int(data.get("port", 50578)),
-        "user": data.get("user", "Admin"),
-        "password": data.get("password", ""),
-        # --- расширенные поля (используются в реестре ККТ / паспорте) ---
-        "legal_entity": data.get("legal_entity", ""),
-        "address": data.get("address", ""),
-        "atol_subscription": data.get("atol_subscription", ""),
-        "kkt_sn_manual": data.get("kkt_sn_manual", ""),
-    }
-    objects.append(new_obj)
-    save_objects(objects)
-    log_action(f"Добавлен объект: {new_obj['city']} - {new_obj['name']}")
-    return jsonify({"success": True, "object": new_obj})
+def api_uptime_periods():
+    periods = [dict(code=key, label=value[0]) for key, value in uptime.PERIODS.items() if key != '14d']
+    return jsonify(success=True, periods=periods, default=uptime.DEFAULT_PERIOD)
 
 
-@bluprint_kkm.route('/api/objects/<obj_id>', methods=['PUT'])
+@bluprint_kkm.route('/api/uptime/summary', defaults={'view': 'summary'})
+@bluprint_kkm.route('/api/uptime/bars', defaults={'view': 'bars'})
+@bluprint_kkm.route('/api/uptime/detail', defaults={'view': 'detail'})
 @login_required
-def update_object(obj_id):
-    data = request.json or {}
-    objects = load_objects()
-    for obj in objects:
-        if obj["id"] == obj_id:
-            obj["city"] = data.get("city", obj.get("city", ""))
-            obj["name"] = data.get("name", obj.get("name", ""))
-            obj["host"] = data.get("host", obj.get("host", ""))
-            obj["port"] = int(data.get("port", obj.get("port", 50578)))
-            obj["user"] = data.get("user", obj.get("user", "Admin"))
-            obj["password"] = data.get("password", obj.get("password", ""))
-            for f in ("legal_entity", "address", "atol_subscription", "kkt_sn_manual"):
-                if f in data:
-                    obj[f] = data[f]
-            break
-    else:
-        return jsonify({"error": "Объект не найден"}), 404
-    save_objects(objects)
-    log_action(f"Обновлён объект: {obj_id}")
-    return jsonify({"success": True})
+def api_uptime(view):
+    default = '14d' if view == 'bars' else uptime.DEFAULT_PERIOD
+    period = request.args.get('period')
+    if period not in uptime.PERIODS:
+        period = default
+    oid = request.args.get('obj_id', '').strip()
+    if view == 'detail' and not oid:
+        return jsonify(success=False, error='obj_id обязателен'), 400
+    summary, bars, incidents = uptime.statistics(period)
+    if view == 'summary':
+        return jsonify(success=True, period=period, objects=summary,
+                       generated_at=datetime.now().isoformat(timespec='seconds'))
+    if view == 'bars':
+        return jsonify(success=True, period=period, bars=bars)
+    return jsonify(success=True, period=period, obj_id=oid,
+                   bars=bars.get(oid, []), incidents=incidents.get(oid, []))

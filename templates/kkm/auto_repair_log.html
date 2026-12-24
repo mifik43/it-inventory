@@ -1,13 +1,13 @@
 {% extends "kkm/base.html" %}
 
 {% block content %}
-<div x-data="autoRepairLogApp()" x-init="init()" class="min-h-screen bg-gray-950 text-gray-100 p-4 md:p-6 font-sans">
+<div x-data="autoRepairLogApp()" class="min-h-screen bg-gray-950 text-gray-100 p-4 md:p-6 font-sans">
     <div class="max-w-[98rem] mx-auto space-y-6">
 
         <!-- Шапка страницы -->
         <div class="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-gray-900 border border-gray-800 p-6 rounded-2xl shadow-xl">
             <div class="flex items-center gap-4">
-                <a href="/" class="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition border border-gray-700 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+                <a href="{{ url_for('kkm.index') }}" class="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition border border-gray-700 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
                     <span>←</span> В Дашборд
                 </a>
                 <div>
@@ -19,43 +19,43 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5">
-                <button @click="showSettings = !showSettings" 
+                {% if can_manage_kkm %}<button @click="showSettings = !showSettings"
                         class="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-indigo-700/50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-sm">
                     <span>⚙️</span> <span x-text="showSettings ? 'Скрыть настройки' : 'Параметры авторемонта'"></span>
-                </button>
-                <button @click="fetchLogs()" 
+                </button>{% endif %}
+                <button @click="fetchLogs()"
                         class="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
                     <span :class="{'animate-spin': loading}">🔄</span> Обновить
                 </button>
-                <button @click="clearAllLogs()" 
+                {% if can_manage_kkm %}<button @click="clearAllLogs()"
                         class="px-3.5 py-2 bg-red-950/60 hover:bg-red-900 text-red-300 border border-red-800/60 rounded-xl text-xs font-bold transition">
                     Очистить весь архив
-                </button>
+                </button>{% endif %}
             </div>
         </div>
 
         <!-- ПАНЕЛЬ НАСТРОЕК АВТОРЕМОНТА (РАСКРЫВАЮЩАЯСЯ) -->
-        <div x-show="showSettings" 
+        <div x-show="showSettings"
              x-transition:enter="transition ease-out duration-200"
              x-transition:enter-start="opacity-0 -translate-y-2"
              x-transition:enter-end="opacity-100 translate-y-0"
              class="bg-gray-900 border border-indigo-900/50 p-6 rounded-2xl shadow-2xl space-y-6">
-            
+
             <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-gray-800 pb-4">
                 <div>
                     <h3 class="text-base font-bold text-white flex items-center gap-2">
                         <span>🛠️</span> Глобальная Конфигурация Движка Авторемонта
                     </h3>
-                    <p class="text-xs text-gray-400 mt-0.5">Параметры применяются на лету для фонового демона опроса 44 касс</p>
+                    <p class="text-xs text-gray-400 mt-0.5">Параметры применяются на лету для фонового демона опроса касс</p>
                 </div>
 
                 <!-- Главный тумблер Авторемонта -->
                 <div class="flex items-center gap-3 bg-gray-950 px-4 py-2 rounded-xl border border-gray-800">
-                    <span class="text-xs font-bold uppercase tracking-wider" 
-                          :class="settings.auto_repair ? 'text-emerald-400' : 'text-gray-500'" 
+                    <span class="text-xs font-bold uppercase tracking-wider"
+                          :class="settings.auto_repair ? 'text-emerald-400' : 'text-gray-500'"
                           x-text="settings.auto_repair ? 'Авторемонт ВКЛЮЧЕН' : 'Авторемонт ВЫКЛЮЧЕН'"></span>
-                    <button @click="settings.auto_repair = !settings.auto_repair" 
-                            type="button" 
+                    <button @click="settings.auto_repair = !settings.auto_repair"
+                            type="button"
                             class="relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none"
                             :class="settings.auto_repair ? 'bg-emerald-600' : 'bg-gray-700'">
                         <span class="inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ease-in-out"
@@ -66,7 +66,7 @@
 
             <!-- Сетка настроек -->
             <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-                
+
                 <!-- 1. Селектор оборудования -->
                 <div class="bg-gray-950 p-4 rounded-xl border border-gray-800 space-y-3">
                     <div class="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center gap-2">
@@ -135,11 +135,11 @@
             </div>
 
             <div class="flex justify-end pt-2">
-                <button @click="saveSettings()" 
+                {% if can_manage_kkm %}<button @click="saveSettings()"
                         :disabled="savingSettings"
                         class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-lg shadow-indigo-500/20 disabled:opacity-50">
                     <span x-text="savingSettings ? 'Сохранение...' : '💾 Сохранить параметры авторемонта'"></span>
-                </button>
+                </button>{% endif %}
             </div>
         </div>
 
@@ -184,11 +184,11 @@
 
         <!-- ПАНЕЛЬ ФИЛЬТРОВ И ВЫПАДАЮЩИЙ СПИСОК-ТЕПЛОКАРТА -->
         <div class="bg-gray-900 border border-gray-800 p-4 rounded-2xl flex flex-col xl:flex-row items-center justify-between gap-4 shadow-sm">
-            
+
             <div class="flex flex-wrap items-center gap-3 w-full xl:w-auto">
                 <!-- ВЫПАДАЮЩИЙ СПИСОК: ТЕПЛОКАРТА СБОЙНЫХ ПЛОЩАДОК -->
                 <div class="relative min-w-[280px]">
-                    <select x-model="selectedHost" 
+                    <select x-model="selectedHost"
                             class="w-full bg-gray-950 border border-gray-700 text-gray-200 text-xs rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-indigo-500 font-semibold">
                         <option value="">🔥 Все площадки (Теплокарта инцидентов)</option>
                         <template x-for="h in hostsSummary" :key="h.host">
@@ -200,24 +200,24 @@
                 <!-- 3 Чекбокса категорий -->
                 <div class="flex flex-wrap items-center gap-2 select-none">
                     <label class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition border"
-                           :class="selectedTypes.includes('repaired') 
-                                ? 'bg-emerald-950 text-emerald-300 border-emerald-500 shadow-sm' 
+                           :class="selectedTypes.includes('repaired')
+                                ? 'bg-emerald-950 text-emerald-300 border-emerald-500 shadow-sm'
                                 : 'bg-gray-800 text-gray-400 border-transparent hover:border-gray-700'">
                         <input type="checkbox" value="repaired" x-model="selectedTypes" class="hidden">
                         <span>✅</span> Починено (<span x-text="repairedCount"></span>)
                     </label>
 
                     <label class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition border"
-                           :class="selectedTypes.includes('failed') 
-                                ? 'bg-red-950 text-red-300 border-red-500 shadow-sm' 
+                           :class="selectedTypes.includes('failed')
+                                ? 'bg-red-950 text-red-300 border-red-500 shadow-sm'
                                 : 'bg-gray-800 text-gray-400 border-transparent hover:border-gray-700'">
                         <input type="checkbox" value="failed" x-model="selectedTypes" class="hidden">
                         <span>❌</span> Сбои (<span x-text="failedCount"></span>)
                     </label>
 
                     <label class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition border"
-                           :class="selectedTypes.includes('self_healed') 
-                                ? 'bg-indigo-950 text-indigo-300 border-indigo-500 shadow-sm' 
+                           :class="selectedTypes.includes('self_healed')
+                                ? 'bg-indigo-950 text-indigo-300 border-indigo-500 shadow-sm'
                                 : 'bg-gray-800/60 text-gray-500 border-transparent hover:border-gray-700'">
                         <input type="checkbox" value="self_healed" x-model="selectedTypes" class="hidden">
                         <span>🛡️</span> Ложные сбои (<span x-text="selfHealedCount"></span>)
@@ -227,9 +227,9 @@
 
             <!-- Поиск по тексту -->
             <div class="w-full xl:w-80">
-                <input type="text" 
-                       x-model="searchQuery" 
-                       placeholder="Поиск по городу, ошибке, IP, пинпаду..." 
+                <input type="text"
+                       x-model="searchQuery"
+                       placeholder="Поиск по городу, ошибке, IP, пинпаду..."
                        class="w-full bg-gray-950 border border-gray-700 text-gray-200 text-xs rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-indigo-500">
             </div>
 
@@ -296,7 +296,7 @@
                                     </template>
                                 </td>
 
-                                <td class="px-4 py-3 font-sans text-[11px]" 
+                                <td class="px-4 py-3 font-sans text-[11px]"
                                     :class="{
                                         'text-emerald-300 font-bold': log.event_type === 'repaired',
                                         'text-red-400': log.event_type === 'failed',
@@ -305,11 +305,11 @@
                                     x-text="log.result"></td>
 
                                 <td class="px-4 py-3 text-center">
-                                    <button @click="deleteSingleLog(log)" 
-                                            class="text-gray-500 hover:text-red-400 p-1 transition" 
+                                    {% if can_manage_kkm %}<button @click="deleteSingleLog(log)"
+                                            class="text-gray-500 hover:text-red-400 p-1 transition"
                                             title="Удалить запись">
                                         🗑️
-                                    </button>
+                                    </button>{% endif %}
                                 </td>
                             </tr>
                         </template>
@@ -464,7 +464,7 @@ function autoRepairLogApp() {
         async deleteSingleLog(log) {
             if (!confirm(`Удалить запись по объекту ${log.city}?`)) return;
             try {
-                const res = await fetch(`/api/auto-repair/logs?host=${encodeURIComponent(log.host)}&timestamp=${encodeURIComponent(log.timestamp)}`, {
+                const res = await fetch(`/kkm/api/auto-repair/logs?host=${encodeURIComponent(log.host)}&timestamp=${encodeURIComponent(log.timestamp)}`, {
                     method: 'DELETE'
                 });
                 const data = await res.json();

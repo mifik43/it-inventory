@@ -6,7 +6,7 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
                    flash, jsonify, current_app, session, send_file, abort)
 from sqlalchemy import desc, func, or_
 from templates.base.database_helper import db
-from templates.base.requirements import login_required, permissions_required, get_current_user
+from templates.base.requirements import login_required, permissions_required, get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
 from templates.organizations.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS
 from models import TimeTrackingEmployee, TimeTrackingDepartment, TimeRecord, Organization, User
@@ -300,6 +300,7 @@ def index():
     absent = max(0, total_employees - total)
 
     return render_template('time_tracking/index.html',
+                           can_view_absences=Permissions.roles_manage in get_current_user_permissions(),
                            grouped=grouped,
                            records=records,
                            target_date=target_date,
@@ -468,6 +469,7 @@ def employees_list():
         users_query = User.query.filter(User.is_active.is_(True), User.id == -1)
     users = users_query.order_by(User.full_name, User.username).all()
     return render_template('time_tracking/employees.html',
+                           can_view_absences=Permissions.roles_manage in get_current_user_permissions(),
                            employees=employees, organizations=organizations, users=users,
                            departments=departments, selected_organization_id=organization_id,
                            selected_department_id=department_id, search=search)
@@ -964,19 +966,24 @@ def get_absences_map(employee_ids, first_day, last_day):
 @bluprint_time_tracking.route('/absences')
 @permissions_required([Permissions.roles_manage])
 def absences_list():
-    """Список всех отсутствий."""
+    """Отсутствия за месяц в выбранных организациях."""
     today = date.today()
     year = request.args.get('year', type=int) or today.year
     month = request.args.get('month', type=int) or today.month
+    if not 1 <= month <= 12 or not 1 <= year <= 9999:
+        abort(400)
     first_day = date(year, month, 1)
     last_day = date(year, month, monthrange(year, month)[1])
 
+    organizations, all_access, _ = visible_time_tracking_organizations()
+    scoped = employee_scope_query(organizations, all_access)
     absences = TimeAbsence.query.filter(
+        TimeAbsence.employee_id.in_(scoped.with_entities(TimeTrackingEmployee.id)),
         TimeAbsence.date_from <= last_day,
         TimeAbsence.date_to >= first_day
     ).order_by(TimeAbsence.date_from.desc()).all()
 
-    employees = TimeTrackingEmployee.query.filter_by(is_active=True)\
+    employees = scoped.filter_by(is_active=True)\
         .order_by(TimeTrackingEmployee.full_name).all()
 
     return render_template('time_tracking/absences.html',
@@ -990,7 +997,7 @@ def absences_list():
 @bluprint_time_tracking.route('/absences/add', methods=['POST'])
 @permissions_required([Permissions.roles_manage])
 def add_absence():
-    emp_id = request.form.get('employee_id')
+    emp_id = request.form.get('employee_id', type=int)
     date_from_str = request.form.get('date_from')
     date_to_str = request.form.get('date_to')
     absence_type = request.form.get('absence_type')
@@ -1000,6 +1007,9 @@ def add_absence():
         flash('Заполните обязательные поля', 'error')
         return redirect(url_for('time_tracking.absences_list'))
 
+    employee = scoped_employee_or_404(emp_id)
+    if not employee.is_active or absence_type not in ABSENCE_LABELS:
+        abort(400)
     try:
         date_from = datetime.strptime(date_from_str, '%Y-%m-%d').date()
         date_to = datetime.strptime(date_to_str, '%Y-%m-%d').date()
@@ -1013,7 +1023,7 @@ def add_absence():
 
     user = get_current_user()
     abs_obj = TimeAbsence(
-        employee_id=int(emp_id),
+        employee_id=employee.id,
         date_from=date_from,
         date_to=date_to,
         absence_type=absence_type,
@@ -1023,13 +1033,14 @@ def add_absence():
     db.session.add(abs_obj)
     db.session.commit()
     flash('Отсутствие добавлено', 'success')
-    return redirect(url_for('time_tracking.absences_list'))
+    return redirect(url_for('time_tracking.absences_list', year=date_from.year, month=date_from.month))
 
 
 @bluprint_time_tracking.route('/absences/<int:absence_id>/delete', methods=['POST'])
 @permissions_required([Permissions.roles_manage])
 def delete_absence(absence_id):
     a = TimeAbsence.query.get_or_404(absence_id)
+    scoped_employee_or_404(a.employee_id)
     db.session.delete(a)
     db.session.commit()
     flash('Отсутствие удалено', 'success')
@@ -1039,10 +1050,10 @@ def delete_absence(absence_id):
 @bluprint_time_tracking.route('/employees/<int:emp_id>/absences')
 @permissions_required([Permissions.roles_manage])
 def employee_absences(emp_id):
-    emp = TimeTrackingEmployee.query.get_or_404(emp_id)
+    emp = scoped_employee_or_404(emp_id)
     absences = TimeAbsence.query.filter_by(employee_id=emp_id)\
         .order_by(TimeAbsence.date_from.desc()).all()
-    return render_template('time_tracking/employee_absences.html',
+    return render_template('time_tracking/absences.html',
                            emp=emp, absences=absences,
                            absence_labels=ABSENCE_LABELS)
 

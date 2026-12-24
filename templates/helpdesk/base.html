@@ -1,0 +1,9 @@
+{% extends 'base/base.html' %}
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/helpdesk.css') }}">
+{% endblock %}
+{% block content %}
+<div class="desk">
+    {% block desk_content %}{% endblock %}
+</div>
+{% endblock %}

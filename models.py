@@ -46,6 +46,9 @@ class User(db.Model):
     password_hash = Column(String(255), nullable=False)
     email = Column(String(100))
     full_name = Column(String(200))
+    last_name = Column(String(100))
+    first_name = Column(String(100))
+    patronymic = Column(String(100))
     avatar = Column(String(80))
     phone = Column(String(20))
     is_active = Column(Boolean, default=True)
@@ -92,6 +95,49 @@ class Device(db.Model):
     organization = relationship('Organization', backref='devices')
 
 
+class DeviceMonitor(db.Model):
+    __tablename__ = 'device_monitors'
+
+    device_id = Column(Integer, ForeignKey('devices.id', ondelete='CASCADE'), primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    timeout_minutes = Column(Integer, nullable=False)
+    auto_ticket = Column(Boolean, nullable=False, default=False)
+    state = Column(String(10), nullable=False, default='waiting')
+    last_signal = Column(DateTime)
+    deadline = Column(DateTime, index=True)
+
+
+class DeviceProfile(db.Model):
+    """Last agent report and bounded hardware changes, isolated by device owner."""
+    __tablename__ = 'device_profiles'
+
+    device_id = Column(Integer, ForeignKey('devices.id', ondelete='CASCADE'), primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), primary_key=True)
+    received_at = Column(DateTime, nullable=False)
+    low_space = Column(Boolean, nullable=False)
+    data = Column(db.JSON, nullable=False)
+    changes = Column(db.JSON, nullable=False, default=list)
+
+
+class DeviceOutage(db.Model):
+    __tablename__ = 'device_outages'
+    __table_args__ = (
+        db.Index('ix_device_outage_history', 'device_id', 'organization_id', 'started_at'),
+        db.Index('uq_open_device_outage', 'device_id', unique=True,
+                 postgresql_where=db.text('ended_at IS NULL'), sqlite_where=db.text('ended_at IS NULL')),
+    )
+
+    id = Column(Integer, primary_key=True)
+    device_id = Column(Integer, ForeignKey('devices.id', ondelete='CASCADE'), nullable=False)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    started_at = Column(DateTime, nullable=False)
+    ended_at = Column(DateTime)
+    reason = Column(String(16), nullable=False)
+    stopped = Column(Boolean, nullable=False, default=False)
+    ticket_id = Column(Integer, ForeignKey('helpdesk_tickets.id', ondelete='SET NULL'))
+
+
 class DeviceEquipment(db.Model):
     """Организация определяется устройством, секрет хранится только в хранилище."""
     __tablename__ = 'device_equipment'
@@ -100,6 +146,8 @@ class DeviceEquipment(db.Model):
     kind = Column(String(80), nullable=False)
     name = Column(String(200), nullable=False)
     address = Column(String(255))
+    port = Column(Integer)
+    server_identity = Column(String(2048))
     entry_id = Column(Integer, ForeignKey('password_entries.id', ondelete='SET NULL'), index=True)
     device = relationship('Device', backref=backref('equipment', cascade='all, delete-orphan'))
     entry = relationship('PasswordEntry', backref='equipment_links')
@@ -839,6 +887,13 @@ class BruteForceResult(db.Model):
 # МОДЕЛИ ЧЕК-ЛИСТА
 # ============================================================
 
+class ChecklistEstimate(db.Model):
+    __tablename__ = 'checklist_estimates'
+
+    stage = Column(String(100), primary_key=True)
+    source = Column(Text, nullable=False)
+
+
 class ChecklistTask(db.Model):
     __tablename__ = 'checklist_tasks'
     
@@ -1242,3 +1297,285 @@ class KnowledgeDiagram(db.Model):
     article = relationship('Article', backref='diagrams')
     organization = relationship('Organization')
     creator = relationship('User')
+
+
+class Site(db.Model):
+    """Физическая площадка внутри одной организации."""
+    __tablename__ = 'inventory_sites'
+    __table_args__ = (db.UniqueConstraint('organization_id', 'name', name='uq_site_org_name'),)
+
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    name = Column(String(200), nullable=False)
+    city = Column(String(100))
+    address = Column(String(300))
+    contact_person = Column(String(200))
+    phone = Column(String(50))
+    notes = Column(Text)
+    archived = Column(Boolean, nullable=False, default=False, server_default=db.false())
+    organization = relationship('Organization')
+    tasks = relationship('Todo', secondary='site_todo', lazy='dynamic', passive_deletes=True)
+
+
+# Real foreign keys remove only the link when a source record is deleted.
+# KKM objects live in a separate JSON registry and have string identifiers.
+SITE_LINKS = {
+    key: db.Table(
+        'site_' + key,
+        Column('site_id', ForeignKey('inventory_sites.id', ondelete='CASCADE'), primary_key=True),
+        Column('resource_id', ForeignKey(model.id, ondelete='CASCADE') if model else String(128),
+               primary_key=True, index=True),
+    )
+    for key, model in {
+        'devices': Device, 'providers': Provider, 'guest_wifi': GuestWifi,
+        'cubes': SoftwareCube, 'todo': Todo, 'password_manager': PasswordEntry, 'kkm': None,
+    }.items()
+}
+
+
+class Ticket(db.Model):
+    __tablename__ = 'helpdesk_tickets'
+    __table_args__ = (
+        db.Index('ix_helpdesk_queue', 'organization_id', 'status', 'updated_at'),
+    )
+
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    site_id = Column(Integer, ForeignKey('inventory_sites.id', ondelete='SET NULL'), index=True)
+    device_id = Column(Integer, ForeignKey('devices.id', ondelete='SET NULL'), index=True)
+    requester_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), index=True)
+    assignee_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), index=True)
+    contact = Column(String(200))
+    title = Column(String(200), nullable=False)
+    description = Column(Text, nullable=False)
+    priority = Column(String(16), nullable=False)
+    status = Column(String(16), nullable=False, default='new')
+    created_at = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+    response_due_at = Column(DateTime, nullable=False)
+    first_response_at = Column(DateTime)
+    resolved_at = Column(DateTime)
+    closed_at = Column(DateTime)
+    resolution = Column(Text)
+    spent_minutes = Column(Integer, nullable=False, default=0)
+
+    organization = relationship('Organization')
+    site = relationship('Site')
+    device = relationship('Device')
+    requester = relationship('User', foreign_keys=[requester_id])
+    assignee = relationship('User', foreign_keys=[assignee_id])
+
+
+class TicketEvent(db.Model):
+    __tablename__ = 'helpdesk_events'
+
+    id = Column(Integer, primary_key=True)
+    ticket_id = Column(Integer, ForeignKey('helpdesk_tickets.id', ondelete='CASCADE'), nullable=False, index=True)
+    author_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    source = Column(String(24))
+    created_at = Column(DateTime, nullable=False)
+    changes = Column(Text)
+    comment = Column(Text)
+    resolution = Column(Text)
+    minutes = Column(Integer, nullable=False, default=0)
+
+    author = relationship('User')
+    attachments = relationship('TicketAttachment', order_by='TicketAttachment.id', passive_deletes=True)
+
+
+class TicketAttachment(db.Model):
+    __tablename__ = 'helpdesk_attachments'
+
+    id = Column(Integer, primary_key=True)
+    event_id = Column(Integer, ForeignKey('helpdesk_events.id', ondelete='CASCADE'), nullable=False, index=True)
+    filename = Column(String(200), nullable=False)
+    storage_key = Column(String(32), nullable=False, unique=True)
+    size_bytes = Column(Integer, nullable=False)
+
+
+class TicketNotification(db.Model):
+    __tablename__ = 'helpdesk_notifications'
+    __table_args__ = (db.Index('ix_helpdesk_inbox', 'user_id', 'read_at'),)
+
+    event_id = Column(Integer, ForeignKey('helpdesk_events.id', ondelete='CASCADE'), primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    read_at = Column(DateTime)
+
+
+class StockItem(db.Model):
+    """Расходные материалы с количественным учётом по организации."""
+    __tablename__ = 'warehouse_items'
+    __table_args__ = (
+        db.UniqueConstraint('organization_id', 'name', name='uq_warehouse_item_name'),
+        db.CheckConstraint('quantity >= 0 AND minimum >= 0', name='ck_warehouse_nonnegative'),
+    )
+
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    name = Column(String(200), nullable=False)
+    category = Column(String(20), nullable=False)
+    unit = Column(String(20), nullable=False)
+    quantity = Column(Integer, nullable=False)
+    minimum = Column(Integer, nullable=False)
+    organization = relationship('Organization')
+
+
+class StockMovement(db.Model):
+    """Одна операция по устройству или расходнику. Имена сохранены на момент операции."""
+    __tablename__ = 'warehouse_movements'
+    __table_args__ = (
+        db.CheckConstraint('(device_id IS NULL) <> (item_id IS NULL)', name='ck_warehouse_source'),
+        db.Index('ix_warehouse_org_history', 'organization_id', 'id'),
+        db.Index('ix_warehouse_device_history', 'device_id', 'id'),
+        db.Index('ix_warehouse_item_history', 'item_id', 'id'),
+    )
+
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    device_id = Column(Integer, ForeignKey('devices.id'))
+    item_id = Column(Integer, ForeignKey('warehouse_items.id'))
+    action = Column(String(24), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    actor_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    actor_name = Column(String(200), nullable=False)
+    employee_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    employee_name = Column(String(200))
+    old_site = Column(String(200))
+    new_site = Column(String(200))
+    before = Column(Text)
+    after = Column(Text, nullable=False)
+    note = Column(Text)
+    organization = relationship('Organization')
+    device = relationship('Device')
+    item = relationship('StockItem')
+
+
+class InventoryCheck(db.Model):
+    __tablename__ = 'inventory_checks'
+
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False, index=True)
+    site_id = Column(Integer, ForeignKey('inventory_sites.id'), nullable=False)
+    site_name = Column(String(200), nullable=False)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    started_by = Column(String(200), nullable=False)
+    closed_at = Column(DateTime)
+    closed_by = Column(String(200))
+    organization = relationship('Organization')
+    site = relationship('Site')
+    __table_args__ = (
+        db.Index('uq_inventory_open_site', site_id, unique=True,
+                 postgresql_where=closed_at.is_(None), sqlite_where=closed_at.is_(None)),
+    )
+
+
+class InventoryLine(db.Model):
+    """Снимок реестра. Номер и описание сохраняются даже после удаления устройства."""
+    __tablename__ = 'inventory_lines'
+
+    check_id = Column(Integer, ForeignKey('inventory_checks.id', ondelete='CASCADE'), primary_key=True)
+    device_number = Column(Integer, primary_key=True)
+    name = Column(String(200), nullable=False)
+    serial_number = Column(String(100))
+    location = Column(String(200))
+    status = Column(String(50))
+    expected = Column(Boolean, nullable=False)
+    expected_site = Column(Text)
+    actual_site_id = Column(Integer)
+    actual_site = Column(String(200))
+    scanned_at = Column(DateTime)
+    scanned_by = Column(String(200))
+    note = Column(String(500))
+
+
+class IpSubnet(db.Model):
+    __tablename__ = 'ip_subnets'
+    __table_args__ = (db.UniqueConstraint('organization_id', 'cidr'),)
+
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    name = Column(String(120), nullable=False)
+    cidr = Column(String(50), nullable=False)
+    vlan = Column(Integer)
+    gateway = Column(String(45))
+    organization = relationship('Organization')
+
+
+class IpReservation(db.Model):
+    __tablename__ = 'ip_reservations'
+    __table_args__ = (db.UniqueConstraint('subnet_id', 'address'),)
+
+    id = Column(Integer, primary_key=True)
+    subnet_id = Column(Integer, ForeignKey('ip_subnets.id'), nullable=False)
+    address = Column(String(45), nullable=False)
+    purpose = Column(String(200), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class ServiceDeadline(db.Model):
+    __tablename__ = 'service_deadlines'
+    __table_args__ = (db.Index('ix_service_due', 'organization_id', 'archived', 'due_on'),)
+
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    site_id = Column(Integer, ForeignKey('inventory_sites.id', ondelete='SET NULL'))
+    device_id = Column(Integer, ForeignKey('devices.id', ondelete='SET NULL'))
+    kind = Column(String(16), nullable=False)
+    title = Column(String(200), nullable=False)
+    due_on = Column(Date, nullable=False)
+    interval_days = Column(Integer, nullable=False, default=0)
+    owner = Column(String(120))
+    note = Column(Text)
+    archived = Column(Boolean, nullable=False, default=False)
+    version = Column(Integer, nullable=False, default=1)
+    organization = relationship('Organization')
+    site = relationship('Site')
+    device = relationship('Device')
+
+
+class DeadlineEvent(db.Model):
+    __tablename__ = 'deadline_events'
+
+    id = Column(Integer, primary_key=True)
+    deadline_id = Column(Integer, ForeignKey('service_deadlines.id', ondelete='CASCADE'), index=True, nullable=False)
+    author_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    action = Column(String(60), nullable=False)
+    old_due = Column(Date)
+    new_due = Column(Date)
+    result = Column(Text)
+    author = relationship('User')
+
+
+class PrinterEvent(db.Model):
+    __tablename__ = 'printer_events'
+    __table_args__ = (db.Index('ix_printer_events_device', 'device_id', 'id'),)
+
+    id = Column(Integer, primary_key=True)
+    device_id = Column(Integer, ForeignKey('devices.id'), nullable=False)
+    movement_id = Column(Integer, ForeignKey('warehouse_movements.id'), unique=True)
+    action = Column(String(16), nullable=False)
+    cartridge = Column(String(200))
+    meter = Column(Integer)
+    note = Column(Text)
+    actor_name = Column(String(200), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    movement = relationship('StockMovement', backref=backref('printer_event', uselist=False))
+
+
+class AuditEvent(db.Model):
+    """Identifiers are snapshots and must survive deletion of the source records."""
+    __tablename__ = 'audit_events'
+    __table_args__ = (
+        db.Index('ix_audit_org_time', 'organization_id', 'created_at', 'id'),
+        db.Index('ix_audit_time', 'created_at', 'id'),
+    )
+
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    organization_id = Column(Integer)
+    actor_id = Column(Integer, nullable=False)
+    actor = Column(String(100), nullable=False)
+    resource = Column(String(64), nullable=False)
+    record_id = Column(Integer, nullable=False)
+    action = Column(String(32), nullable=False)

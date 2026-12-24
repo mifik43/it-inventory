@@ -1,0 +1,74 @@
+{% extends 'sites/base.html' %}
+{% block title %}Объекты{% endblock %}
+{% block site_content %}
+<header class="site-line mb-4">
+    <div>
+        <h1 class="h3 mb-1">Объекты</h1>
+        <span class="text-muted">Площадки и филиалы обслуживаемых организаций</span>
+    </div>
+    {% if can_manage %}
+    <a class="btn btn-primary" href="{{ url_for('sites.create') }}"><i class="bi bi-plus-lg me-1"></i> Добавить объект</a>
+    {% endif %}
+</header>
+<form class="site-line mb-3" method="get">
+    <div class="btn-group">
+        {% for state, caption in [(0, 'Действующие'), (1, 'Архив')] %}
+        <a class="btn btn-outline-secondary {% if archived == state %}active{% endif %}"
+           href="{{ url_for('sites.index', archived=state, q=term) }}">{{ caption }}</a>
+        {% endfor %}
+    </div>
+    <input type="hidden" name="archived" value="{{ archived|int }}">
+    {% if states %}
+    <select name="state" class="form-select w-auto" aria-label="Доступность объекта">
+        <option value="">Все состояния</option>
+        {% for key, (caption, color) in states.items() %}
+        <option value="{{ key }}" {% if state == key %}selected{% endif %}>{{ caption }}</option>
+        {% endfor %}
+    </select>
+    {% endif %}
+    <div class="input-group site-search">
+        <input type="search" class="form-control" name="q" value="{{ term }}" maxlength="100"
+               aria-label="Поиск по объектам" placeholder="Название, адрес, организация, контакт">
+        <button class="btn btn-outline-primary">Найти</button>
+    </div>
+</form>
+<p class="text-muted small" role="status">Найдено объектов · {{ page.total }}
+    {% if term or state %}<a class="ms-2" href="{{ url_for('sites.index', archived=archived|int) }}">Сбросить фильтры</a>{% endif %}
+</p>
+{% if states %}
+<p class="small text-muted">Учитываются только устройства с мониторингом. Если хотя бы одно из них недоступно, у объекта появится отметка «Есть сбои».</p>
+{% endif %}
+<div class="site-grid">
+    {% for row in page.items %}
+    {% set item = row[0] if states else row %}
+    <a class="card site-tile p-3" href="{{ url_for('sites.detail', site_id=item.id) }}">
+        <div class="site-line">
+            <span class="small text-muted">{{ item.organization.name }}</span>
+            <i class="bi bi-arrow-up-right" aria-hidden="true"></i>
+        </div>
+        <h2 class="h5 mt-3">{{ item.name }}</h2>
+        {% if states %}
+        {% set caption, color = states[row.state] %}
+        <div><span class="badge bg-{{ color }}">{{ caption }}</span></div>
+        {% endif %}
+        <div><i class="bi bi-geo-alt me-1"></i> {{ [item.city, item.address]|select|join(', ') or 'Адрес не указан' }}</div>
+        <div class="small text-muted mt-auto pt-3">{{ [item.contact_person, item.phone]|select|join(' · ') or 'Контакт не указан' }}</div>
+    </a>
+    {% endfor %}
+</div>
+{% if not page.items %}
+<div class="card p-4 text-center">
+    <h2 class="h5">{{ 'Объекты не найдены' if term or state else ('Архив пуст' if archived else 'Пока нет объектов') }}</h2>
+    {% if not term and not state and can_manage and not archived %}
+    <p class="mb-0">Создайте первый объект, затем привяжите технику и договоры в его паспорте.</p>
+    {% endif %}
+</div>
+{% endif %}
+{% if page.pages > 1 %}
+<nav class="site-line mt-3" aria-label="Страницы объектов">
+    {% if page.has_prev %}<a href="{{ url_for('sites.index', archived=archived|int, q=term, state=state, page=page.prev_num) }}">Назад</a>{% endif %}
+    <span>Страница {{ page.page }} из {{ page.pages }}</span>
+    {% if page.has_next %}<a href="{{ url_for('sites.index', archived=archived|int, q=term, state=state, page=page.next_num) }}">Далее</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

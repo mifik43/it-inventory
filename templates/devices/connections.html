@@ -1,0 +1,39 @@
+{% extends 'base/base.html' %}
+{% from 'devices/connect.html' import connect with context %}
+{% from 'warehouse/fields.html' import pagination %}
+{% block title %}Подключения · RDP, SSH, VNC{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap gap-2 justify-content-between mb-3">
+    <h1 class="h3">Подключения · RDP, SSH, VNC</h1>
+    <a class="btn btn-outline-primary" href="{{ url_for('devices.devices') }}">{{ 'Выбрать устройство для настройки' if manage else 'Устройства' }}</a>
+</header>
+{% if manage %}<p>Чтобы добавить подключение, выберите устройство, откройте «Оборудование и доступ» и укажите протокол, адрес и запись из менеджера паролей.</p>{% endif %}
+{% if error %}<p class="alert alert-warning">{{ error }}</p>{% endif %}
+<form class="d-flex gap-2 mb-3 flex-wrap">
+    <input class="form-control w-auto flex-grow-1" type="search" name="q" value="{{ term }}" maxlength="100" placeholder="Устройство, подключение или адрес" aria-label="Поиск подключений">
+    <select class="form-select w-auto" name="protocol" aria-label="Протокол">
+        <option value="">Все протоколы</option>
+        {% for key in protocols %}<option value="{{ key }}" {{ 'selected' if key == protocol }}>{{ key|upper }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-primary">Найти</button>
+    <a class="btn btn-link" href="{{ url_for('devices.connections') }}">Сбросить</a>
+</form>
+<div class="list-group">
+{% for item, endpoint, ready in rows %}
+    {% set device = item.device %}
+    <article class="list-group-item d-flex gap-3 flex-wrap align-items-center">
+        <div class="me-auto text-break">
+            <a href="{{ url_for('devices.equipment', device_id=device.id, _anchor='remote') }}">{{ device.name }} · {{ item.name }}</a>
+            <div class="small text-muted">{{ device.organization.name if device.organization else 'Без организации' }} · {{ item.kind|upper }}</div>
+        </div>
+        {% if endpoint.error %}<span class="text-danger">{{ endpoint.error }}</span>
+        {% else %}
+        <span>{{ endpoint.hostname }} · порт {{ endpoint.port }}</span>
+        {% if not error and ready %}{{ connect(device, endpoint) }}
+        {% elif not ready %}<span class="text-muted">Нет доступной учётной записи</span>{% endif %}
+        {% endif %}
+    </article>
+{% else %}<p class="card p-3 text-muted">Подключений по выбранным условиям нет.</p>{% endfor %}
+</div>
+{{ pagination(page, 'devices.connections', q=term, protocol=protocol) }}
+{% endblock %}

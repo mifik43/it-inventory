@@ -1,7 +1,13 @@
-from .broadcast import can_broadcast, register_broadcast
+from .broadcast import can_broadcast, can_add_cross_org_chat_members, register_broadcast
 from flask import Blueprint, render_template, request, jsonify, abort, Response
 import json
 import secrets
+import base64
+import json
+import re
+from datetime import datetime
+from io import BytesIO
+from PIL import Image, UnidentifiedImageError
 from templates.base.requirements import login_required, get_current_user
 from templates.base.database_helper import db
 from templates.chat.chat_models import (
@@ -20,6 +26,7 @@ from templates.chat.chat_models import (
     ChatCommunityMember,
     ChatReadCursor,
     ChatReaction,
+    ChatPollVote,
 )
 from templates.chat.chat_permissions import (
     get_user_org_ids,
@@ -233,6 +240,9 @@ def api_rooms():
                 "is_group": r.is_group,
                 "is_private": r.is_private,
                 "is_broadcast": r.is_broadcast,
+                "member_count": ChatRoomMember.query.filter_by(room_id=r.id).count(),
+                "cover_url": f"/chat/api/rooms/{r.id}/cover?v={r.id}" if r.cover_image else None,
+                "can_manage_room": r.creator_id == user.id,
                 "community_id": r.community_id,
                 "community_name": r.community.name if r.community_id and r.community else None,
                 "pinned_count": PinnedMessage.query.filter_by(room_id=r.id).count(),
@@ -344,8 +354,8 @@ def api_create_room():
             User.id.in_(member_ids),
             User.is_active.is_(True),
         )
-        if not can_broadcast():
-            allowed = allowed.filter_by(organization_id=org_id)
+        if not can_add_cross_org_chat_members():
+            allowed = allowed.filter(User.organization_id == org_id)
         allowed_users = allowed.all()
         allowed_ids = {u.id for u in allowed_users}
         blocked = set(member_ids) - allowed_ids
@@ -498,6 +508,21 @@ def api_room_messages(room_id):
     for message_id, emoji, count, mine in reaction_rows:
         reactions_by_message.setdefault(message_id, []).append({"emoji": emoji, "count": count, "mine": bool(mine)})
     for item in result: item['reactions'] = reactions_by_message.get(item['id'], [])
+    poll_ids = [item['id'] for item in result if item['message_type'] == 'poll']
+    vote_rows = (db.session.query(ChatPollVote.message_id, ChatPollVote.option_id,
+                                  db.func.count(ChatPollVote.id),
+                                  db.func.max(db.case((ChatPollVote.user_id == user.id, 1), else_=0)))
+                 .filter(ChatPollVote.message_id.in_(poll_ids or [-1]))
+                 .group_by(ChatPollVote.message_id, ChatPollVote.option_id).all())
+    votes_by_message = {}
+    for mid, option_id, count, mine in vote_rows:
+        votes_by_message.setdefault(mid, {'counts': {}, 'mine': []})
+        votes_by_message[mid]['counts'][option_id] = count
+        if mine:
+            votes_by_message[mid]['mine'].append(option_id)
+    for item in result:
+        if item['message_type'] == 'poll':
+            item['poll_votes'] = votes_by_message.get(item['id'], {'counts': {}, 'mine': []})
     return jsonify(result)
 
 
@@ -533,6 +558,76 @@ def api_delete_room(room_id):
     return jsonify({"ok": True, "room_id": rid})
 
 
+@bluprint_chat_routes.post('/api/rooms/<int:room_id>/transfer')
+@login_required
+def api_transfer_room(room_id):
+    user = get_current_user()
+    room = ChatRoom.query.filter_by(id=room_id).with_for_update().first()
+    if not room or room.creator_id != user.id:
+        abort(403)
+    if room.community_id:
+        return jsonify(error='Владение чатом сообщества управляется владельцем сообщества.'), 409
+    try:
+        recipient_id = int((request.get_json() or {}).get('user_id'))
+    except (TypeError, ValueError):
+        return jsonify(error='Укажите участника чата'), 400
+    member = ChatRoomMember.query.filter_by(room_id=room_id, user_id=recipient_id).first()
+    if not member or recipient_id == user.id:
+        return jsonify(error='Передать владение можно только участнику чата'), 400
+    room.creator_id = recipient_id
+    member.role = 'owner'
+    old_member = ChatRoomMember.query.filter_by(room_id=room_id, user_id=user.id).first()
+    if old_member:
+        old_member.role = 'member'
+    db.session.commit()
+    return jsonify(ok=True, creator_id=recipient_id)
+
+
+@bluprint_chat_routes.get('/api/rooms/<int:room_id>/cover')
+@login_required
+def api_room_cover(room_id):
+    user = get_current_user()
+    room = db.session.get(ChatRoom, room_id)
+    if not user_can_access_room(user, room) or not room.cover_image:
+        abort(404)
+    response = Response(room.cover_image, mimetype=room.cover_mime or 'image/jpeg')
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@bluprint_chat_routes.put('/api/rooms/<int:room_id>/cover')
+@login_required
+def api_set_room_cover(room_id):
+    user = get_current_user()
+    room = db.session.get(ChatRoom, room_id)
+    if not room or room.creator_id != user.id:
+        abort(403)
+    packet = request.get_json() or {}
+    data = packet.get('data')
+    if data is None:
+        room.cover_image = room.cover_mime = None
+        db.session.commit()
+        return jsonify(ok=True, cover_url=None)
+    if not isinstance(data, str) or len(data) > 2_000_000 or not data.startswith('data:image/'):
+        return jsonify(error='Обложка должна быть изображением до 1,5 МБ'), 400
+    try:
+        header, encoded = data.split(',', 1)
+        raw = base64.b64decode(encoded, validate=True)
+        if len(raw) > 1_500_000:
+            raise ValueError
+        image = Image.open(BytesIO(raw))
+        image.load()
+        if image.format not in ('JPEG', 'PNG', 'WEBP') or image.width > 4096 or image.height > 4096:
+            raise ValueError
+        output = BytesIO()
+        image.convert('RGB').save(output, format='JPEG', quality=85, optimize=True)
+    except (ValueError, UnidentifiedImageError, OSError):
+        return jsonify(error='Некорректное изображение. Поддерживаются JPEG, PNG и WebP.'), 400
+    room.cover_image, room.cover_mime = output.getvalue(), 'image/jpeg'
+    db.session.commit()
+    return jsonify(ok=True, cover_url=f'/chat/api/rooms/{room.id}/cover?v={room.id}-{len(room.cover_image)}')
+
+
 @bluprint_chat_routes.route("/api/users", methods=["GET"])
 @login_required
 def api_list_users():
@@ -542,8 +637,8 @@ def api_list_users():
     query = User.query.filter_by(is_active=True)
 
     org_ids = get_user_org_ids(user)
-    global_manager = can_broadcast()
-    if not global_manager:
+    cross_org_manager = can_add_cross_org_chat_members()
+    if not cross_org_manager:
         query = query.filter(User.organization_id.in_(org_ids))
 
     room_id = request.args.get("room_id", type=int)
@@ -552,7 +647,7 @@ def api_list_users():
         room = db.session.get(ChatRoom, room_id)
         if not user_can_manage_room_members(user, room):
             return jsonify({"error": "Нет доступа"}), 403
-        if not global_manager:
+        if not cross_org_manager:
             query = query.filter_by(organization_id=room.organization_id)
         exclude_ids = {
             m.user_id for m in ChatRoomMember.query.filter_by(room_id=room_id).all()
@@ -735,6 +830,95 @@ def api_message_reaction(message_id):
     return jsonify(ok=True, message_id=message_id, emoji=emoji, active=request.method == 'POST' and reaction is None)
 
 
+@bluprint_chat_routes.route('/api/messages/<int:message_id>/poll-vote', methods=['POST', 'DELETE'])
+@login_required
+def api_poll_vote(message_id):
+    user = get_current_user()
+    message = db.session.get(ChatMessage, message_id)
+    if not message or message.message_type != 'poll':
+        return jsonify(error='Опрос не найден'), 404
+    if message.poll_closed_at:
+        return jsonify(error='Опрос закрыт'), 409
+    room = db.session.get(ChatRoom, message.room_id)
+    if not user_can_access_room(user, room):
+        abort(403)
+    data = request.get_json(silent=True) or {}
+    option_id = data.get('option_id')
+    if not isinstance(option_id, str) or not re.fullmatch(r'[a-f0-9]{32}', option_id):
+        return jsonify(error='Некорректный вариант ответа'), 400
+    try:
+        packet = json.loads(message.ciphertext)
+        allowed_options = packet.get('poll_option_ids', [])
+    except (TypeError, ValueError):
+        allowed_options = []
+    if option_id not in allowed_options:
+        return jsonify(error='Такого варианта ответа нет'), 400
+    if request.method == 'DELETE':
+        ChatPollVote.query.filter_by(message_id=message_id, user_id=user.id).delete()
+        db.session.commit()
+        return jsonify(ok=True)
+    current_votes = ChatPollVote.query.filter_by(message_id=message_id, user_id=user.id).all()
+    if packet.get('poll_multiple_choice', False):
+        current = next((vote for vote in current_votes if vote.option_id == option_id), None)
+        if current:
+            db.session.delete(current)
+        else:
+            db.session.add(ChatPollVote(message_id=message_id, user_id=user.id, option_id=option_id))
+    else:
+        if current_votes and current_votes[0].option_id == option_id:
+            db.session.delete(current_votes[0])
+        elif current_votes:
+            current_votes[0].option_id = option_id
+        else:
+            db.session.add(ChatPollVote(message_id=message_id, user_id=user.id, option_id=option_id))
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return jsonify(error='Не удалось сохранить голос'), 409
+    from templates.chat.chat_events import notify_users
+    notify_users((m.user_id for m in ChatRoomMember.query.filter_by(room_id=room.id).all()), room_id=room.id, sender_id=user.id)
+    return jsonify(ok=True)
+
+
+@bluprint_chat_routes.post('/api/messages/<int:message_id>/poll-close')
+@login_required
+def api_close_poll(message_id):
+    user = get_current_user()
+    message = db.session.get(ChatMessage, message_id)
+    if not message or message.message_type != 'poll':
+        return jsonify(error='Опрос не найден'), 404
+    if message.sender_id != user.id:
+        abort(403)
+    room = db.session.get(ChatRoom, message.room_id)
+    if not user_can_access_room(user, room):
+        abort(403)
+    message.poll_closed_at = datetime.utcnow()
+    db.session.commit()
+    from templates.chat.chat_events import notify_users
+    notify_users((m.user_id for m in ChatRoomMember.query.filter_by(room_id=room.id).all()), room_id=room.id, sender_id=user.id)
+    return jsonify(ok=True, closed_at=message.poll_closed_at.isoformat())
+
+
+@bluprint_chat_routes.delete('/api/messages/<int:message_id>/poll-close')
+@login_required
+def api_reopen_poll(message_id):
+    user = get_current_user()
+    message = db.session.get(ChatMessage, message_id)
+    if not message or message.message_type != 'poll':
+        return jsonify(error='Опрос не найден'), 404
+    if message.sender_id != user.id:
+        abort(403)
+    room = db.session.get(ChatRoom, message.room_id)
+    if not user_can_access_room(user, room):
+        abort(403)
+    message.poll_closed_at = None
+    db.session.commit()
+    from templates.chat.chat_events import notify_users
+    notify_users((m.user_id for m in ChatRoomMember.query.filter_by(room_id=room.id).all()), room_id=room.id, sender_id=user.id)
+    return jsonify(ok=True)
+
+
 @bluprint_chat_routes.delete('/api/communities/<int:community_id>')
 @login_required
 def api_delete_community(community_id):
@@ -847,7 +1031,7 @@ def api_add_member(room_id):
     if not new_user:
         return jsonify({"error": "Пользователь не найден"}), 404
 
-    if not new_user.is_active or (not can_broadcast() and new_user.organization_id != room.organization_id):
+    if not new_user.is_active or (not can_add_cross_org_chat_members() and new_user.organization_id != room.organization_id):
         return jsonify({"error": "Пользователь не в вашей организации"}), 403
 
     existing = ChatRoomMember.query.filter_by(
@@ -981,6 +1165,19 @@ def api_contacts_list():
     from models import User
 
     user = get_current_user()
+    last_name = request.args.get('last_name', '').strip()
+    if last_name:
+        query = User.query.filter(
+            User.is_active.is_(True),
+            db.func.lower(User.last_name) == last_name.lower(),
+        )
+        query = query.filter(User.organization_id.in_(get_user_org_ids(user)))
+        return jsonify([
+            {'user_id': candidate.id, 'display_name': candidate.display_name,
+             'organization_name': candidate.organization.name if candidate.organization else 'Без организации'}
+            for candidate in query.order_by(User.last_name, User.first_name, User.id).all()
+            if candidate.id != user.id
+        ])
     contacts = Contact.query.filter_by(user_id=user.id).all()
     contact_ids = [c.contact_id for c in contacts]
 
@@ -992,7 +1189,7 @@ def api_contacts_list():
             u.id: u
             for u in User.query.filter(
                 User.id.in_(contact_ids),
-                True if can_broadcast() else User.organization_id.in_(get_user_org_ids(user)),
+                True if can_add_cross_org_chat_members() else User.organization_id.in_(get_user_org_ids(user)),
                 User.is_active.is_(True),
             ).all()
         }
@@ -1014,6 +1211,8 @@ def api_contacts_list():
                 "display_name": u.display_name if u else f"user#{c.contact_id}",
                 "avatar": f"/users/avatar/{c.contact_id}" if u.avatar else None,
                 "has_identity": c.contact_id in identity_ids,
+                "nickname": c.nickname,
+                "is_blocked": c.is_blocked,
             }
         )
     return jsonify(result)
@@ -1039,7 +1238,7 @@ def api_contacts_add():
 
     # ИСПРАВЛЕНО: контакт можно добавить только из своей организации —
     # раньше любой залогиненный мог добавить любого
-    if not contact_user.is_active or (not can_broadcast() and contact_user.organization_id not in get_user_org_ids(user)):
+    if not contact_user.is_active or (not can_add_cross_org_chat_members() and contact_user.organization_id not in get_user_org_ids(user)):
         return jsonify({"error": "Пользователь не в вашей организации"}), 403
 
     existing = Contact.query.filter_by(
@@ -1062,6 +1261,25 @@ def api_contacts_remove(contact_id):
     ).delete()
     db.session.commit()
     return jsonify({"ok": True})
+
+
+@bluprint_chat_routes.patch('/api/contacts/<int:contact_id>')
+@login_required
+def api_contacts_edit(contact_id):
+    user = get_current_user()
+    contact = Contact.query.filter_by(user_id=user.id, contact_id=contact_id).first()
+    if not contact:
+        return jsonify(error='Контакт не найден'), 404
+    data = request.get_json() or {}
+    if 'nickname' in data:
+        nickname = data['nickname']
+        if nickname is not None and (not isinstance(nickname, str) or len(nickname.strip()) > 120):
+            return jsonify(error='Имя контакта должно быть не длиннее 120 символов'), 400
+        contact.nickname = nickname.strip() or None if isinstance(nickname, str) else None
+    if 'is_blocked' in data:
+        contact.is_blocked = data['is_blocked'] is True
+    db.session.commit()
+    return jsonify(ok=True, nickname=contact.nickname, is_blocked=contact.is_blocked)
 
 
 # ---------- Выход из чата ----------
@@ -1109,6 +1327,8 @@ def api_open_dm(peer_id):
         return jsonify({"error": "Пользователь не найден"}), 404
     if peer_id == user.id:
         return jsonify({"error": "Нельзя открыть чат с собой"}), 400
+    if Contact.query.filter_by(user_id=user.id, contact_id=peer_id, is_blocked=True).first():
+        return jsonify(error='Сначала разблокируйте контакт, чтобы открыть личный чат.'), 403
 
     # ИСПРАВЛЕНО: раньше личный чат можно было открыть с ЛЮБЫМ
     # пользователем (и подсмотреть его username). Теперь — только
@@ -1137,9 +1357,15 @@ def api_open_dm(peer_id):
     )
     room = ChatRoom.query.filter(ChatRoom.id.in_(pairs)).order_by(ChatRoom.id).first()
     if room:
+        blocked_peer = next((member.user_id for member in ChatRoomMember.query.filter_by(room_id=room.id).all()
+                             if member.user_id != user.id and Contact.query.filter_by(
+                                 user_id=user.id, contact_id=member.user_id, is_blocked=True
+                             ).first()), None)
+        if blocked_peer:
+            return jsonify(error='Личный чат с этим контактом заблокирован.'), 403
         return jsonify(id=room.id, name=peer.display_name, is_dm=True)
 
-    if not can_broadcast() and peer.organization_id not in get_user_org_ids(user):
+    if not can_add_cross_org_chat_members() and peer.organization_id not in get_user_org_ids(user):
         return jsonify({"error": "Пользователь не в вашей организации"}), 403
 
     # Создаём новый приватный чат на двоих

@@ -1,0 +1,59 @@
+{% macro metric(href, icon, label, count, level='primary') %}
+<div class="col">
+    <a class="list-group-item list-group-item-action rounded h-100 d-flex align-items-center gap-2 p-3" href="{{ href }}">
+        <i class="bi bi-{{ icon }} text-muted" aria-hidden="true"></i>
+        <span class="small me-auto">{{ label }}</span>
+        <strong class="badge rounded-pill bg-{{ level if count else 'secondary' }} fs-6">{{ count }}</strong>
+    </a>
+</div>
+{% endmacro %}
+{% set has_kkm = kkm_stats and kkm_stats.has_data and kkm_stats.problems %}
+{% if unavailable_devices is defined or overdue_tickets is defined or low_stock_count is defined
+      or backup or has_kkm or (reminders and (reminders.licenses is defined or reminders.payments is defined)) %}
+<section class="card mb-4" aria-labelledby="summary-title">
+    <div class="card-body">
+        <h2 class="h5 mb-3" id="summary-title">Оперативная сводка</h2>
+        <div class="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-2">
+            {% if unavailable_devices is defined %}
+            {{ metric(url_for('availability.index', view='down'), 'wifi-off', 'Устройства без связи', unavailable_devices, 'danger') }}
+            {% endif %}
+            {% if overdue_tickets is defined %}
+            {{ metric(url_for('helpdesk.index', view='overdue'), 'headset', 'Просрочен первый ответ', overdue_tickets, 'danger') }}
+            {% endif %}
+            {% if has_kkm %}
+            {{ metric('#kkm-problems', 'receipt', 'Проблемы ККМ · все организации', kkm_stats.problems|length, 'danger') }}
+            {% endif %}
+            {% if low_stock_count is defined %}
+            {{ metric(url_for('warehouse.index', tab='low'), 'box-seam', 'Пополнить запасы', low_stock_count, 'warning text-black') }}
+            {% endif %}
+            {% if repair_count is defined %}
+            {{ metric(url_for('warehouse.index', tab='devices', status=repair_status), 'tools', 'Техника в ремонте', repair_count) }}
+            {% endif %}
+            {% if reminders and reminders.licenses is defined %}
+            {{ metric('?reminder=licenses#reminders-title', 'key', 'Продление ПО в ближайшие 30 дней', reminders.licenses) }}
+            {% endif %}
+            {% if reminders and reminders.payments is defined %}
+            {{ metric('?reminder=payments#reminders-title', 'credit-card', 'Оплаты провайдерам в ближайшие 30 дней', reminders.payments) }}
+            {% endif %}
+        </div>
+        {% if site_counts and site_counts.values()|sum %}
+        <nav class="mt-3 d-flex flex-wrap gap-2 align-items-center" aria-label="Доступность объектов">
+            <a class="fw-semibold me-1" href="{{ url_for('sites.index') }}">Объекты · {{ site_counts.values()|sum }}</a>
+            {% for state, (label, color) in site_states.items() %}
+            {% if site_counts[state] or state == 'up' %}
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('sites.index', state=state) }}">
+                {{ label }} <span class="badge bg-{{ color }}">{{ site_counts[state] }}</span>
+            </a>
+            {% endif %}
+            {% endfor %}
+        </nav>
+        {% endif %}
+        {% if backup %}
+        <a class="d-block mt-3 small {% if backup.level != 'success' %}alert alert-{{ backup.level }} mb-0 py-2{% endif %}"
+           href="{{ url_for('db_monitoring.index', _anchor='backup') }}">
+            <i class="bi bi-hdd me-1" aria-hidden="true"></i> Резервная копия PostgreSQL · {{ backup.title }} →
+        </a>
+        {% endif %}
+    </div>
+</section>
+{% endif %}

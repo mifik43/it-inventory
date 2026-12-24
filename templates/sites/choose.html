@@ -1,0 +1,30 @@
+{% extends 'sites/base.html' %}
+{% from 'sites/row.html' import resource %}
+{% block title %}Привязать запись · {{ site.name }}{% endblock %}
+{% block site_content %}
+<a href="{{ url_for('sites.detail', site_id=site.id, _anchor=kind) }}">← {{ site.name }}</a>
+<h1 class="h3 mt-3">{{ label }}</h1>
+<p class="text-muted">{% if kind == 'kkm' %}Общий реестр ККМ. Проверьте город и адрес перед привязкой.{% else %}Организация · {{ site.organization.name }}{% endif %}</p>
+<form class="input-group mb-3 site-search" method="get">
+    <input name="q" type="search" class="form-control" value="{{ term }}" aria-label="Поиск записей" placeholder="Поиск записей" maxlength="100">
+    <button class="btn btn-outline-primary">Найти</button>
+    {% if term %}<a class="btn btn-outline-secondary" href="{{ request.path }}">Сбросить</a>{% endif %}
+</form>
+<div class="card px-3">
+    {% for row in rows %}
+    <div class="site-line site-item py-3">
+        {{ resource(kind, row, today, picker=true) }}
+        <form method="post" action="{{ url_for('sites.change_link', site_id=site.id, kind=kind) }}">
+            <input type="hidden" name="resource_id" value="{{ row.id }}">
+            <button name="action" value="link" class="btn btn-sm btn-primary">Привязать</button>
+        </form>
+    </div>
+    {% else %}
+    <p class="text-muted py-3 mb-0">Нет подходящих записей. Уже привязанные записи скрыты.</p>
+    {% endfor %}
+</div>
+<nav class="site-line mt-3" aria-label="Страницы записей">
+    {% if page > 1 %}<a href="{{ url_for('sites.choose', site_id=site.id, kind=kind, page=page-1, q=term) }}">Назад</a>{% endif %}
+    {% if more %}<a href="{{ url_for('sites.choose', site_id=site.id, kind=kind, page=page+1, q=term) }}">Далее</a>{% endif %}
+</nav>
+{% endblock %}

@@ -1,12 +1,15 @@
+import re
 from datetime import datetime, date
 
 from flask import (Blueprint, render_template, request, redirect,
                    url_for, flash, jsonify, send_file)
 
 from templates.base.database_helper import db
-from templates.base.requirements import login_required as req_login_required, permissions_required
+from templates.base.requirements import (login_required as req_login_required, permissions_required,
+                                         get_current_user_permissions)
 from templates.roles.permissions import Permissions
-from models import ChecklistTask, ChecklistHistory, User, Shift, WorkPattern
+from .estimate import estimate_rows
+from models import ChecklistEstimate, ChecklistTask, ChecklistHistory, User, Shift, WorkPattern
 from sqlalchemy import func, desc
 
 
@@ -207,56 +210,42 @@ def import_initial_checklist_data():
 # МАРШРУТЫ
 # ============================================================
 
+DEFAULT_STAGES = ('Договора/подрядчик/закупки', 'Сервисы', 'Честный знак', 'Карусель', 'Монтаж')
+
+
+@bluprint_checklist_routes.context_processor
+def checklist_stages():
+    existing = {row.stage for row in db.session.query(ChecklistTask.stage).distinct()}
+    existing.update(row.stage for row in db.session.query(ChecklistEstimate.stage))
+    return {'stages': [*DEFAULT_STAGES, *sorted(existing.difference(DEFAULT_STAGES))]}
+
+
+def task_order(task):
+    # Номер 13.10 идёт после 13.9, вложенные материалы — сразу после родителя.
+    number = task.task_number or ''
+    parts = tuple(map(int, number.split('.'))) if re.fullmatch(r'\d+(?:\.\d+)*', number) else ()
+    stage = DEFAULT_STAGES.index(task.stage) if task.stage in DEFAULT_STAGES else len(DEFAULT_STAGES)
+    return stage, task.stage, parts, number, task.id
+
+
 @bluprint_checklist_routes.route('/checklist')
 @req_login_required
 def checklist():
-    """Главная страница чек-листа."""
-    tasks = ChecklistTask.query.order_by(
-        db.case(
-            (ChecklistTask.stage == 'Договора/подрядчик/закупки', 1),
-            (ChecklistTask.stage == 'Сервисы', 2),
-            (ChecklistTask.stage == 'Честный знак', 3),
-            (ChecklistTask.stage == 'Карусель', 4),
-            (ChecklistTask.stage == 'Монтаж', 5),
-            else_=6,
-        ),
-        ChecklistTask.category,
-        ChecklistTask.task_number,
-    ).all()
-
-    status_stats = db.session.query(
-        ChecklistTask.status,
-        func.count().label('count'),
-    ).group_by(ChecklistTask.status).all()
-
-    stage_stats = db.session.query(
-        ChecklistTask.stage,
-        func.count().label('total'),
-        func.sum(db.case((ChecklistTask.status == 'Выполнено', 1), else_=0)).label('completed'),
-        func.sum(db.case((ChecklistTask.status == 'В работе', 1), else_=0)).label('in_progress'),
-        func.sum(db.case((ChecklistTask.status == 'Не начато', 1), else_=0)).label('not_started'),
-    ).group_by(ChecklistTask.stage).order_by(
-        db.case(
-            (ChecklistTask.stage == 'Договора/подрядчик/закупки', 1),
-            (ChecklistTask.stage == 'Сервисы', 2),
-            (ChecklistTask.stage == 'Честный знак', 3),
-            (ChecklistTask.stage == 'Карусель', 4),
-            (ChecklistTask.stage == 'Монтаж', 5),
-            else_=6,
-        )
-    ).all()
-
-    upcoming_tasks = ChecklistTask.query.filter(
-        ChecklistTask.status.in_(['Не начато', 'В работе']),
-        ChecklistTask.planned_date.isnot(None),
-    ).order_by(ChecklistTask.planned_date.asc()).limit(10).all()
-
+    selected = request.args.get('stage', '').strip()
+    query = ChecklistTask.query
+    rows = []
+    if selected:
+        query = query.filter_by(stage=selected)
+        permissions = get_current_user_permissions()
+        # Общий этап не привязан к организации. Исходник содержит финансовые данные.
+        if (Permissions.organizations_manage_all in permissions and
+                {Permissions.expenses_view, Permissions.expenses_manage}.intersection(permissions)):
+            estimate = db.session.get(ChecklistEstimate, selected)
+            if estimate:
+                rows = estimate_rows(estimate.source)
     return render_template(
-        'checklist/checklist.html',
-        tasks=tasks,
-        status_stats=status_stats,
-        stage_stats=stage_stats,
-        upcoming_tasks=upcoming_tasks,
+        'checklist/checklist.html', tasks=sorted(query.all(), key=task_order),
+        selected_stage=selected, estimate_rows=rows,
     )
 
 
@@ -291,7 +280,7 @@ def add_checklist_task():
             db.session.add(task)
             db.session.commit()
             flash('Задача успешно добавлена', 'success')
-            return redirect(url_for('checklist.checklist'))
+            return redirect(url_for('checklist.checklist', stage=request.args.get('stage')))
 
         except Exception as e:
             db.session.rollback()
@@ -352,7 +341,7 @@ def edit_checklist_task(task_id):
         try:
             db.session.commit()
             flash('Задача обновлена', 'success')
-            return redirect(url_for('checklist.checklist'))
+            return redirect(url_for('checklist.checklist', stage=request.args.get('stage')))
         except Exception as e:
             db.session.rollback()
             flash(f'Ошибка при обновлении: {e}', 'error')
@@ -407,7 +396,7 @@ def delete_checklist_task(task_id):
     except Exception as e:
         db.session.rollback()
         flash(f'Ошибка при удалении: {e}', 'error')
-    return redirect(url_for('checklist.checklist'))
+    return redirect(url_for('checklist.checklist', stage=request.args.get('stage')))
 
 
 @bluprint_checklist_routes.route('/checklist/stats')

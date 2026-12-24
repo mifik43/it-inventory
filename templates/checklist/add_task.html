@@ -13,7 +13,7 @@
                     </h4>
                 </div>
                 <div class="card-body">
-                    <form method="POST" action="{{ url_for('checklist.add_checklist_task') }}">
+                    <form method="POST" action="{{ url_for('checklist.add_checklist_task', stage=request.args.get('stage')) }}">
                         <div class="row mb-3">
                             <div class="col-md-6">
                                 <label for="task_number" class="form-label">Номер задачи</label>
@@ -24,11 +24,9 @@
                                 <label for="stage" class="form-label">Этап</label>
                                 <select class="form-select" id="stage" name="stage" required>
                                     <option value="">Выберите этап</option>
-                                    <option value="Договора/подрядчик/закупки">Договора/подрядчик/закупки</option>
-                                    <option value="Сервисы">Сервисы</option>
-                                    <option value="Честный знак">Честный знак</option>
-                                    <option value="Карусель">Карусель</option>
-                                    <option value="Монтаж">Монтаж</option>
+                                    {% for stage in stages %}
+                                    <option value="{{ stage }}" {% if stage == request.args.get('stage') %}selected{% endif %}>{{ stage }}</option>
+                                    {% endfor %}
                                 </select>
                             </div>
                         </div>
@@ -103,7 +101,7 @@
                             <button type="submit" class="btn btn-primary">
                                 <i class="bi bi-check-circle me-2"></i>Сохранить задачу
                             </button>
-                            <a href="{{ url_for('checklist.checklist') }}" class="btn btn-secondary">
+                            <a href="{{ url_for('checklist.checklist', stage=request.args.get('stage')) }}" class="btn btn-secondary">
                                 <i class="bi bi-x-circle me-2"></i>Отмена
                             </a>
                         </div>

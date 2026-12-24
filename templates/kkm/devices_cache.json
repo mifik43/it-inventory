@@ -1,7 +1,7 @@
 {
   "obj_06": {
     "version": "2.3.16.38",
-    "uptime": "02 23:59:38",
+    "uptime": "19 16:22:30",
     "devices": [
       {
         "NumDevice": 1,
@@ -112,7 +112,7 @@
   },
   "obj_09": {
     "version": "2.3.16.38",
-    "uptime": "11 21:47:56",
+    "uptime": "32 16:17:35",
     "devices": [
       {
         "NumDevice": 1,
@@ -121,7 +121,7 @@
         "Active": true,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "5.17.0",
         "IP": "192.168.10.1",
         "Port": "5555",
         "NameDevice": "АТОЛ 25Ф",
@@ -129,18 +129,18 @@
         "KktNumber": "00105701034312",
         "INN": "290100812626",
         "RegNumber": "0009490628041770",
-        "FnNumber": "7380440902556299",
+        "FnNumber": "7380441004018257",
         "InnOfd": "7605016030",
-        "NameOrganization": "ИП Галактионова Жанна Вячеславовна",
+        "NameOrganization": "Индивидуальный предпрениматель Галактионова Жанна Вячеславовна",
         "AddressSettle": "307179, Курская обл.,  г. Железногорск, ул. Ленина, д. 57",
         "TaxVariant": "1",
         "AddDate": "2024-10-04T10:44:01",
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
-        "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2026-11-10T00:00:00",
+        "OFD_NumErrorDoc": 1,
+        "OFD_DateErrorDoc": "2026-12-22T08:51:00",
+        "FN_DateEnd": "2027-12-21T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -223,7 +223,7 @@
   },
   "obj_01": {
     "version": "2.3.16.38",
-    "uptime": "02 02:25:16",
+    "uptime": "18 15:25:26",
     "devices": [
       {
         "NumDevice": 1,
@@ -232,7 +232,7 @@
         "Active": true,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "5.17.0",
         "IP": "192.168.10.1",
         "Port": "5555",
         "NameDevice": "АТОЛ 25Ф",
@@ -240,7 +240,7 @@
         "KktNumber": "00105723585052",
         "INN": "251116131562",
         "RegNumber": "0009588685011958",
-        "FnNumber": "7380440902553974",
+        "FnNumber": "7380441004013504",
         "InnOfd": "7605016030",
         "NameOrganization": "ИП Стрижкова Татьяна Юрьевна",
         "AddressSettle": "308010, г. Белгород, пр-кт Б. Хмельницкого, д. 137т",
@@ -249,9 +249,9 @@
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
-        "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2026-12-14T00:00:00",
+        "OFD_NumErrorDoc": 1,
+        "OFD_DateErrorDoc": "2026-12-22T09:29:00",
+        "FN_DateEnd": "2028-01-25T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -334,7 +334,7 @@
   },
   "obj_04": {
     "version": "2.3.16.38",
-    "uptime": "12 15:40:38",
+    "uptime": "01 16:26:21",
     "devices": [
       {
         "NumDevice": 1,
@@ -445,7 +445,7 @@
   },
   "obj_08": {
     "version": "2.3.16.38",
-    "uptime": "08 15:44:54",
+    "uptime": "03 18:07:21",
     "devices": [
       {
         "NumDevice": 1,
@@ -556,7 +556,7 @@
   },
   "obj_07": {
     "version": "2.3.16.38",
-    "uptime": "00 02:09:28",
+    "uptime": "00 00:36:22",
     "devices": [
       {
         "NumDevice": 1,
@@ -565,7 +565,7 @@
         "Active": true,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "5.17.0",
         "IP": "192.168.10.1",
         "Port": "5555",
         "NameDevice": "АТОЛ 25Ф",
@@ -573,7 +573,7 @@
         "KktNumber": "00105701008758",
         "INN": "290100812626",
         "RegNumber": "0009490737063367",
-        "FnNumber": "7380440902556550",
+        "FnNumber": "7384441001817726",
         "InnOfd": "7605016030",
         "NameOrganization": "ИП Галактионова Жанна Вячеславовна",
         "AddressSettle": "309183, Белгородская область, г. Губкин, ул. Космонавтов, д. 14",
@@ -584,7 +584,7 @@
         "OFD_Error": "",
         "OFD_NumErrorDoc": 0,
         "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2026-11-10T00:00:00",
+        "FN_DateEnd": "2027-12-21T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -667,7 +667,7 @@
   },
   "obj_05": {
     "version": "2.3.16.38",
-    "uptime": "10 01:00:16",
+    "uptime": "11 23:30:48",
     "devices": [
       {
         "NumDevice": 1,
@@ -778,7 +778,7 @@
   },
   "obj_10": {
     "version": "2.3.16.38",
-    "uptime": "00 14:47:35",
+    "uptime": "11 00:39:03",
     "devices": [
       {
         "NumDevice": 1,
@@ -795,7 +795,7 @@
         "KktNumber": "00105722568850",
         "INN": "183114204575",
         "RegNumber": "0009397503010189",
-        "FnNumber": "7384440900810728",
+        "FnNumber": "7384441001795257",
         "InnOfd": "7605016030",
         "NameOrganization": "ИП АХМАРОВА ТАТЬЯНА ВЛАДИМИРОВНА",
         "AddressSettle": "УР,426011, г. Ижевск, ул. Холмогорова, д. 11",
@@ -806,7 +806,7 @@
         "OFD_Error": "",
         "OFD_NumErrorDoc": 0,
         "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2026-10-10T00:00:00",
+        "FN_DateEnd": "2027-11-21T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -889,7 +889,7 @@
   },
   "obj_02": {
     "version": "2.3.16.38",
-    "uptime": "01 21:55:22",
+    "uptime": "00 23:20:45",
     "devices": [
       {
         "NumDevice": 1,
@@ -950,8 +950,8 @@
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
-        "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
+        "OFD_NumErrorDoc": 1,
+        "OFD_DateErrorDoc": "2026-12-22T09:20:00",
         "FN_DateEnd": "2027-06-14T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
@@ -999,8 +999,8 @@
     ]
   },
   "obj_11": {
-    "version": "2.3.16.38",
-    "uptime": "00 07:13:22",
+    "version": "2.3.18.18",
+    "uptime": "00 05:13:20",
     "devices": [
       {
         "NumDevice": 1,
@@ -1110,8 +1110,8 @@
     ]
   },
   "obj_14": {
-    "version": "2.3.16.38",
-    "uptime": "02 14:17:27",
+    "version": "2.3.18.17",
+    "uptime": "01 16:32:48",
     "devices": [
       {
         "NumDevice": 1,
@@ -1222,7 +1222,7 @@
   },
   "obj_13": {
     "version": "2.3.16.38",
-    "uptime": "00 02:27:12",
+    "uptime": "00 00:09:15",
     "devices": [
       {
         "NumDevice": 1,
@@ -1283,8 +1283,8 @@
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
-        "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
+        "OFD_NumErrorDoc": 1,
+        "OFD_DateErrorDoc": "2026-12-22T09:22:00",
         "FN_DateEnd": "2027-03-22T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
@@ -1333,7 +1333,7 @@
   },
   "obj_12": {
     "version": "2.3.16.38",
-    "uptime": "07 18:15:14",
+    "uptime": "10 21:34:27",
     "devices": [
       {
         "NumDevice": 1,
@@ -1444,7 +1444,7 @@
   },
   "obj_15": {
     "version": "2.3.16.38",
-    "uptime": "04 06:25:16",
+    "uptime": "09 00:54:01",
     "devices": [
       {
         "NumDevice": 1,
@@ -1505,8 +1505,8 @@
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
-        "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
+        "OFD_NumErrorDoc": 1,
+        "OFD_DateErrorDoc": "2026-12-22T09:37:00",
         "FN_DateEnd": "2027-06-27T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
@@ -1555,7 +1555,7 @@
   },
   "obj_16": {
     "version": "2.3.16.38",
-    "uptime": "01 19:41:36",
+    "uptime": "03 20:07:49",
     "devices": [
       {
         "NumDevice": 1,
@@ -1666,7 +1666,7 @@
   },
   "obj_18": {
     "version": "2.3.16.38",
-    "uptime": "06 01:35:27",
+    "uptime": "02 12:17:34",
     "devices": [
       {
         "NumDevice": 1,
@@ -1777,7 +1777,7 @@
   },
   "obj_17": {
     "version": "2.3.16.38",
-    "uptime": "01 19:36:01",
+    "uptime": "25 05:41:42",
     "devices": [
       {
         "NumDevice": 1,
@@ -1888,7 +1888,7 @@
   },
   "obj_19": {
     "version": "2.3.16.38",
-    "uptime": "00 01:54:12",
+    "uptime": "00 00:10:22",
     "devices": [
       {
         "NumDevice": 1,
@@ -1907,7 +1907,7 @@
         "RegNumber": "0006224378020279",
         "FnNumber": "7380440902630983",
         "InnOfd": "7605016030",
-        "NameOrganization": "Индивидуальный предприниматель Киселев Алексей Николаевич",
+        "NameOrganization": "<Не определено>",
         "AddressSettle": "398036, г. Липецк, ул. Катукова,  влд 51",
         "TaxVariant": "1",
         "AddDate": "2025-09-23T20:47:44",
@@ -1918,7 +1918,7 @@
         "OFD_DateErrorDoc": "1970-01-01T00:00:00",
         "FN_DateEnd": "2027-01-24T00:00:00",
         "FN_MemOverflowl": false,
-        "FN_IsFiscal": true,
+        "FN_IsFiscal": false,
         "PaperOver": false,
         "FFDVersion": null,
         "FFDVersionFN": null,
@@ -1999,7 +1999,7 @@
   },
   "obj_20": {
     "version": "2.3.16.38",
-    "uptime": "10 02:11:25",
+    "uptime": "03 01:09:48",
     "devices": [
       {
         "NumDevice": 1,
@@ -2110,7 +2110,7 @@
   },
   "obj_22": {
     "version": "2.3.16.38",
-    "uptime": "01 06:28:51",
+    "uptime": "32 11:31:35",
     "devices": [
       {
         "NumDevice": 1,
@@ -2154,7 +2154,7 @@
         "Active": true,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "5.17.0",
         "IP": "192.168.10.1",
         "Port": "5555",
         "NameDevice": "АТОЛ 25Ф",
@@ -2162,10 +2162,10 @@
         "KktNumber": "00105728232595",
         "INN": "671403875671",
         "RegNumber": "0009404920053187",
-        "FnNumber": "7380440902450620",
+        "FnNumber": "7380440903678039",
         "InnOfd": "7605016030",
-        "NameOrganization": "Индивидуальный предприниматель КРИШТОПОВА ОЛЕСЯ АЛЕКСЕЕВНА",
-        "AddressSettle": "117588, город федерального значения Москва, вн.тер.г. муниципальный округ Ясенево, пр-кт Новоясеневский, д. 7",
+        "NameOrganization": "Индивидуальный предприниматель Криштопова Олеся Алексеевна",
+        "AddressSettle": "117588, г. Москва, вн.тер.г. муниципальный округ Ясенево, пр-кт Новоясеневский, д. 7",
         "TaxVariant": "1",
         "AddDate": "2023-05-16T12:57:42",
         "BSOMode": false,
@@ -2173,7 +2173,7 @@
         "OFD_Error": "",
         "OFD_NumErrorDoc": 0,
         "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2026-10-11T00:00:00",
+        "FN_DateEnd": "2027-11-22T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -2221,7 +2221,7 @@
   },
   "obj_24": {
     "version": "2.3.16.38",
-    "uptime": "14 02:33:03",
+    "uptime": "08 16:17:33",
     "devices": [
       {
         "NumDevice": 1,
@@ -2247,8 +2247,8 @@
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
-        "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
+        "OFD_NumErrorDoc": 1,
+        "OFD_DateErrorDoc": "2026-12-22T08:19:00",
         "FN_DateEnd": "2027-02-08T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
@@ -2332,7 +2332,7 @@
   },
   "obj_21": {
     "version": "2.3.16.38",
-    "uptime": "00 02:27:09",
+    "uptime": "00 08:43:19",
     "devices": [
       {
         "NumDevice": 1,
@@ -2443,7 +2443,7 @@
   },
   "obj_23": {
     "version": "2.3.16.38",
-    "uptime": "00 04:31:50",
+    "uptime": "00 02:23:37",
     "devices": [
       {
         "NumDevice": 1,
@@ -2554,7 +2554,7 @@
   },
   "obj_27": {
     "version": "2.3.16.38",
-    "uptime": "21 14:01:10",
+    "uptime": "02 16:24:48",
     "devices": [
       {
         "NumDevice": 1,
@@ -2580,8 +2580,8 @@
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
-        "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
+        "OFD_NumErrorDoc": 1,
+        "OFD_DateErrorDoc": "2026-12-22T09:10:00",
         "FN_DateEnd": "2027-08-10T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
@@ -2665,7 +2665,7 @@
   },
   "obj_25": {
     "version": "2.3.16.38",
-    "uptime": "07 18:57:11",
+    "uptime": "05 17:09:36",
     "devices": [
       {
         "NumDevice": 1,
@@ -2682,7 +2682,7 @@
         "KktNumber": "00108124887437",
         "INN": "744717100106",
         "RegNumber": "0008264341007871",
-        "FnNumber": "7384440900686599",
+        "FnNumber": "7380441004048966",
         "InnOfd": "7605016030",
         "NameOrganization": "Индивидуальный предприниматель Новоселова Надежда Владимировна",
         "AddressSettle": "629305, Ямало-Ненецкий АО, г.Новый Уренгой, ул.Сибирская, д.26",
@@ -2693,7 +2693,7 @@
         "OFD_Error": "",
         "OFD_NumErrorDoc": 0,
         "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2026-11-03T00:00:00",
+        "FN_DateEnd": "2027-12-13T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -2776,7 +2776,7 @@
   },
   "obj_26": {
     "version": "2.3.16.38",
-    "uptime": "06 19:42:33",
+    "uptime": "01 03:48:19",
     "devices": [
       {
         "NumDevice": 1,
@@ -2887,7 +2887,7 @@
   },
   "obj_28": {
     "version": "2.3.16.38",
-    "uptime": "00 03:22:41",
+    "uptime": "00 01:08:52",
     "devices": [
       {
         "NumDevice": 1,
@@ -2896,7 +2896,7 @@
         "Active": true,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "5.17.0",
         "IP": "192.168.10.1",
         "Port": "5555",
         "NameDevice": "АТОЛ 25Ф",
@@ -2904,7 +2904,7 @@
         "KktNumber": "00105702649990",
         "INN": "312333777232",
         "RegNumber": "0009437545008392",
-        "FnNumber": "7380440902447327",
+        "FnNumber": "7384441001643926",
         "InnOfd": "7605016030",
         "NameOrganization": "ИП Остриков Александр Григорьевич",
         "AddressSettle": "443085, Самарская обл., г.Самара, ш. Южное, зд. 5",
@@ -2915,7 +2915,7 @@
         "OFD_Error": "",
         "OFD_NumErrorDoc": 0,
         "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2026-10-23T00:00:00",
+        "FN_DateEnd": "2027-12-05T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -2998,41 +2998,41 @@
   },
   "obj_29": {
     "version": "2.3.16.38",
-    "uptime": "01 19:36:00",
+    "uptime": "12 22:04:16",
     "devices": [
       {
         "NumDevice": 1,
         "IdDevice": "2734ade2-597d-4f56-9dc6-85e280e30eed",
         "OnOff": true,
-        "Active": true,
+        "Active": false,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "<Не определено>",
         "IP": "192.168.10.1",
         "Port": "5555",
-        "NameDevice": "АТОЛ 25Ф",
+        "NameDevice": "<Не определено>",
         "UnitName": "",
         "KktNumber": "00105727911767",
         "INN": "312333777232",
-        "RegNumber": "0009701380008571",
-        "FnNumber": "7380440902841848",
-        "InnOfd": "7605016030",
-        "NameOrganization": "ИП Остриков Александр Григорьевич",
-        "AddressSettle": "443085, г. Самара, Южное ш., зд. 5",
+        "RegNumber": "",
+        "FnNumber": "",
+        "InnOfd": "",
+        "NameOrganization": "<Не определено>",
+        "AddressSettle": "",
         "TaxVariant": "1",
         "AddDate": "2025-12-26T11:54:09",
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
         "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2027-01-24T00:00:00",
+        "OFD_DateErrorDoc": "0001-01-01T00:00:00",
+        "FN_DateEnd": "0001-01-01T00:00:00",
         "FN_MemOverflowl": false,
-        "FN_IsFiscal": true,
+        "FN_IsFiscal": false,
         "PaperOver": false,
-        "FFDVersion": null,
-        "FFDVersionFN": null,
-        "FFDVersionKKT": null,
+        "FFDVersion": "1.05",
+        "FFDVersionFN": "1.0",
+        "FFDVersionKKT": "1.1",
         "IsRegisterCheck": true
       },
       {
@@ -3109,7 +3109,7 @@
   },
   "obj_30": {
     "version": "2.3.16.38",
-    "uptime": "22 18:10:50",
+    "uptime": "06 01:10:23",
     "devices": [
       {
         "NumDevice": 1,
@@ -3220,7 +3220,7 @@
   },
   "obj_31": {
     "version": "2.3.16.38",
-    "uptime": "01 18:14:40",
+    "uptime": "00 14:17:20",
     "devices": [
       {
         "NumDevice": 1,
@@ -3331,7 +3331,7 @@
   },
   "obj_32": {
     "version": "2.3.16.38",
-    "uptime": "02 01:42:30",
+    "uptime": "03 02:50:23",
     "devices": [
       {
         "NumDevice": 1,
@@ -3442,7 +3442,7 @@
   },
   "obj_03": {
     "version": "2.3.16.38",
-    "uptime": "00 02:16:34",
+    "uptime": "00 00:00:06",
     "devices": [
       {
         "NumDevice": 1,
@@ -3553,7 +3553,7 @@
   },
   "obj_34": {
     "version": "2.3.16.38",
-    "uptime": "10 00:59:40",
+    "uptime": "01 15:54:51",
     "devices": [
       {
         "NumDevice": 1,
@@ -3664,7 +3664,7 @@
   },
   "obj_35": {
     "version": "2.3.16.38",
-    "uptime": "10 00:59:53",
+    "uptime": "05 22:34:47",
     "devices": [
       {
         "NumDevice": 1,
@@ -3690,8 +3690,8 @@
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
-        "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
+        "OFD_NumErrorDoc": 1,
+        "OFD_DateErrorDoc": "2026-12-22T08:09:00",
         "FN_DateEnd": "2027-07-30T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
@@ -3775,7 +3775,7 @@
   },
   "obj_36": {
     "version": "2.3.16.38",
-    "uptime": "00 02:28:58",
+    "uptime": "00 00:04:51",
     "devices": [
       {
         "NumDevice": 1,
@@ -3784,7 +3784,7 @@
         "Active": true,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "5.17.0",
         "IP": "192.168.10.1",
         "Port": "5555",
         "NameDevice": "АТОЛ 25Ф",
@@ -3792,7 +3792,7 @@
         "KktNumber": "00105729043061",
         "INN": "744717100106",
         "RegNumber": "0009390736034894",
-        "FnNumber": "7380440902555126",
+        "FnNumber": "7384441001821913",
         "InnOfd": "7605016030",
         "NameOrganization": "ИП Новоселова Надежда Владимировна",
         "AddressSettle": "167023, Республика Коми, г. Сыктывкар, ул. Коммунистическая, д. 50",
@@ -3803,7 +3803,7 @@
         "OFD_Error": "",
         "OFD_NumErrorDoc": 0,
         "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2026-10-06T00:00:00",
+        "FN_DateEnd": "2027-11-16T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -3885,8 +3885,8 @@
     ]
   },
   "obj_38": {
-    "version": "2.3.16.38",
-    "uptime": "23 06:30:52",
+    "version": "2.3.17.23",
+    "uptime": "06 03:35:16",
     "devices": [
       {
         "NumDevice": 1,
@@ -3908,12 +3908,12 @@
         "NameOrganization": "ИП Остриков Александр Григорьевич",
         "AddressSettle": "445004, Самарская обл., г.Тольятти, ш.Автозаводское, влд. 6",
         "TaxVariant": "1",
-        "AddDate": "2025-01-10T07:51:27",
+        "AddDate": "2025-01-10T08:51:27",
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
-        "OFD_NumErrorDoc": 0,
-        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
+        "OFD_NumErrorDoc": 1,
+        "OFD_DateErrorDoc": "2026-12-22T09:17:00",
         "FN_DateEnd": "2027-03-01T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
@@ -3943,7 +3943,7 @@
         "NameOrganization": "<Не определено>",
         "AddressSettle": "",
         "TaxVariant": "",
-        "AddDate": "2025-01-10T07:53:05",
+        "AddDate": "2025-01-10T08:53:05",
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
@@ -3978,7 +3978,7 @@
         "NameOrganization": "<Не определено>",
         "AddressSettle": "",
         "TaxVariant": "",
-        "AddDate": "2025-01-10T07:53:32",
+        "AddDate": "2025-01-10T08:53:32",
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
@@ -3997,7 +3997,7 @@
   },
   "obj_37": {
     "version": "2.3.16.38",
-    "uptime": "11 02:17:47",
+    "uptime": "03 11:53:12",
     "devices": [
       {
         "NumDevice": 1,
@@ -4006,7 +4006,7 @@
         "Active": true,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "5.17.0",
         "IP": "192.168.10.1",
         "Port": "5555",
         "NameDevice": "АТОЛ 25Ф",
@@ -4014,9 +4014,9 @@
         "KktNumber": "00105707290855",
         "INN": "290100812626",
         "RegNumber": "0009537225025065",
-        "FnNumber": "7380440902655545",
+        "FnNumber": "7380441004101389",
         "InnOfd": "7605016030",
-        "NameOrganization": "ИП ГАЛАКТИОНОВА ЖАННА ВЯЧЕСЛАВОВНА",
+        "NameOrganization": "ИНДИВИДУАЛЬНЫЙ ПРЕДПРИНИМАТЕЛЬ ГАЛАКТИОНОВА ЖАННА ВЯЧЕСЛАВОВНА",
         "AddressSettle": "392013, г. Тамбов, ул. Рылеева, д. 83",
         "TaxVariant": "1",
         "AddDate": "2025-10-24T17:20:00",
@@ -4025,7 +4025,7 @@
         "OFD_Error": "",
         "OFD_NumErrorDoc": 0,
         "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2026-11-27T00:00:00",
+        "FN_DateEnd": "2028-01-04T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -4036,7 +4036,7 @@
       },
       {
         "NumDevice": 2,
-        "IdDevice": "3b3bf922-b569-4ac6-a38f-cd35654779da",
+        "IdDevice": "5269e9a9-4e92-4695-a784-0d9625e60c16",
         "OnOff": true,
         "Active": true,
         "TypeDevice": "Принтер чеков",
@@ -4044,7 +4044,7 @@
         "Firmware_Version": "<Не определено>",
         "IP": "",
         "Port": "",
-        "NameDevice": "RONGTA 80mm Series Printer",
+        "NameDevice": "RONGTA 80mm Series Printer(2)",
         "UnitName": "",
         "KktNumber": "",
         "INN": "",
@@ -4054,7 +4054,7 @@
         "NameOrganization": "<Не определено>",
         "AddressSettle": "",
         "TaxVariant": "",
-        "AddDate": "2025-10-24T17:55:09",
+        "AddDate": "2026-09-21T13:31:51",
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
@@ -4107,8 +4107,8 @@
     ]
   },
   "obj_39": {
-    "version": "2.3.16.38",
-    "uptime": "00 03:15:15",
+    "version": "2.3.17.23",
+    "uptime": "02 14:40:19",
     "devices": [
       {
         "NumDevice": 1,
@@ -4219,7 +4219,7 @@
   },
   "obj_40": {
     "version": "2.3.16.38",
-    "uptime": "00 07:38:04",
+    "uptime": "00 05:31:09",
     "devices": [
       {
         "NumDevice": 1,
@@ -4330,7 +4330,7 @@
   },
   "obj_41": {
     "version": "2.3.16.38",
-    "uptime": "00 05:12:34",
+    "uptime": "00 02:53:10",
     "devices": [
       {
         "NumDevice": 1,
@@ -4441,7 +4441,7 @@
   },
   "obj_42": {
     "version": "2.3.16.38",
-    "uptime": "11 17:31:07",
+    "uptime": "26 22:32:41",
     "devices": [
       {
         "NumDevice": 1,
@@ -4552,7 +4552,7 @@
   },
   "obj_43": {
     "version": "2.3.16.38",
-    "uptime": "12 17:24:59",
+    "uptime": "01 20:32:52",
     "devices": [
       {
         "NumDevice": 1,
@@ -4561,18 +4561,18 @@
         "Active": true,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "5.17.0",
         "IP": "192.168.88.253",
         "Port": "5555",
         "NameDevice": "АТОЛ 25Ф",
         "UnitName": "",
-        "KktNumber": "00105700493493",
-        "INN": "312328928662",
-        "RegNumber": "0003265484050631",
-        "FnNumber": "7380440902844197",
+        "KktNumber": "00105724291383",
+        "INN": "312333777232",
+        "RegNumber": "0010762901058280",
+        "FnNumber": "7380441004102770",
         "InnOfd": "7605016030",
-        "NameOrganization": "Индивидуальный предприниматель Серебреников Евгений Викторович",
-        "AddressSettle": "150521, Ярославская обл., р-н Ярославский, п. Нагорный, ул. Дорожная, д.6А",
+        "NameOrganization": "Индивидуальный предприниматель Остриков Александр Григорьевич",
+        "AddressSettle": "150521, Ярославская область, м.о. Ярославский, п. Нагорный, ул. Дорожная, зд. 6а",
         "TaxVariant": "1",
         "AddDate": "2024-05-04T10:34:42",
         "BSOMode": false,
@@ -4580,7 +4580,7 @@
         "OFD_Error": "",
         "OFD_NumErrorDoc": 0,
         "OFD_DateErrorDoc": "1970-01-01T00:00:00",
-        "FN_DateEnd": "2027-02-26T00:00:00",
+        "FN_DateEnd": "2028-01-15T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -4663,7 +4663,7 @@
   },
   "obj_44": {
     "version": "2.3.16.38",
-    "uptime": "00 04:33:22",
+    "uptime": "00 01:57:36",
     "devices": [
       {
         "NumDevice": 1,
@@ -4774,7 +4774,7 @@
   },
   "obj_33": {
     "version": "2.3.16.38",
-    "uptime": "02 00:48:47",
+    "uptime": "05 15:55:35",
     "devices": [
       {
         "NumDevice": 1,
@@ -4783,7 +4783,7 @@
         "Active": true,
         "TypeDevice": "Фискальный регистратор",
         "IdTypeDevice": "KkmAtol_5",
-        "Firmware_Version": "5.16.0",
+        "Firmware_Version": "5.17.0",
         "IP": "192.168.10.1",
         "Port": "5555",
         "NameDevice": "АТОЛ 25Ф",
@@ -4791,18 +4791,18 @@
         "KktNumber": "00105729167447",
         "INN": "671403875671",
         "RegNumber": "0009399392061887",
-        "FnNumber": "7380440902554237",
+        "FnNumber": "7384441001817807",
         "InnOfd": "7605016030",
         "NameOrganization": "Индивидуальный предприниматель Криштопова Олеся Алексеевна",
-        "AddressSettle": "188693,Ленинградская область,Всеволожский р-н,г.Кудрово,12-й км.Мурманского шоссе,стр.1а",
+        "AddressSettle": "188693, Ленинградская область, м.р-н Всеволожский, г.п. Заневское, г. Кудрово, км Мурманское шоссе 12-й, стр. 1а",
         "TaxVariant": "1",
         "AddDate": "2021-12-09T16:27:46",
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",
         "OFD_NumErrorDoc": 1,
-        "OFD_DateErrorDoc": "2026-08-31T10:01:00",
-        "FN_DateEnd": "2026-10-10T00:00:00",
+        "OFD_DateErrorDoc": "2026-12-22T09:15:00",
+        "FN_DateEnd": "2027-11-22T00:00:00",
         "FN_MemOverflowl": false,
         "FN_IsFiscal": true,
         "PaperOver": false,
@@ -4867,6 +4867,117 @@
         "AddressSettle": "",
         "TaxVariant": "",
         "AddDate": "2021-12-09T16:29:00",
+        "BSOMode": false,
+        "ServiceMode": false,
+        "OFD_Error": "",
+        "OFD_NumErrorDoc": 0,
+        "OFD_DateErrorDoc": "0001-01-01T00:00:00",
+        "FN_DateEnd": "0001-01-01T00:00:00",
+        "FN_MemOverflowl": false,
+        "FN_IsFiscal": false,
+        "PaperOver": false,
+        "FFDVersion": "1.05",
+        "FFDVersionFN": "1.0",
+        "FFDVersionKKT": "1.1",
+        "IsRegisterCheck": false
+      }
+    ]
+  },
+  "obj_45": {
+    "version": "2.3.17.24",
+    "uptime": "12 11:14:11",
+    "devices": [
+      {
+        "NumDevice": 1,
+        "IdDevice": "004f2c31-d679-4e3a-b3a0-c6379e2097a0",
+        "OnOff": true,
+        "Active": true,
+        "TypeDevice": "Эквайринговый терминал",
+        "IdTypeDevice": "GateSbRf",
+        "Firmware_Version": "<Не определено>",
+        "IP": "",
+        "Port": "",
+        "NameDevice": "СБРФ: Платежный терминал",
+        "UnitName": "",
+        "KktNumber": "",
+        "INN": "",
+        "RegNumber": "",
+        "FnNumber": "",
+        "InnOfd": "",
+        "NameOrganization": "<Не определено>",
+        "AddressSettle": "",
+        "TaxVariant": "",
+        "AddDate": "2026-11-04T14:35:29",
+        "BSOMode": false,
+        "ServiceMode": false,
+        "OFD_Error": "",
+        "OFD_NumErrorDoc": 0,
+        "OFD_DateErrorDoc": "0001-01-01T00:00:00",
+        "FN_DateEnd": "0001-01-01T00:00:00",
+        "FN_MemOverflowl": false,
+        "FN_IsFiscal": false,
+        "PaperOver": false,
+        "FFDVersion": "1.05",
+        "FFDVersionFN": "1.0",
+        "FFDVersionKKT": "1.1",
+        "IsRegisterCheck": false
+      },
+      {
+        "NumDevice": 2,
+        "IdDevice": "081f127d-da4f-4cf3-aabb-0e807708d2d9",
+        "OnOff": true,
+        "Active": true,
+        "TypeDevice": "Фискальный регистратор",
+        "IdTypeDevice": "KkmAtol_5",
+        "Firmware_Version": "5.17.0",
+        "IP": "192.168.10.1",
+        "Port": "5555",
+        "NameDevice": "АТОЛ 25Ф",
+        "UnitName": "",
+        "KktNumber": "00105722147047",
+        "INN": "312333777232",
+        "RegNumber": "0010675877034598",
+        "FnNumber": "7384441001819730",
+        "InnOfd": "7605016030",
+        "NameOrganization": "ИП Остриков Александр Григорьевич",
+        "AddressSettle": "192102, г. Санкт-Петербург, ул. Фучика, д. 2 литера А",
+        "TaxVariant": "1",
+        "AddDate": "2026-11-04T14:35:42",
+        "BSOMode": false,
+        "ServiceMode": false,
+        "OFD_Error": "",
+        "OFD_NumErrorDoc": 0,
+        "OFD_DateErrorDoc": "1970-01-01T00:00:00",
+        "FN_DateEnd": "2027-12-13T00:00:00",
+        "FN_MemOverflowl": false,
+        "FN_IsFiscal": true,
+        "PaperOver": false,
+        "FFDVersion": null,
+        "FFDVersionFN": null,
+        "FFDVersionKKT": null,
+        "IsRegisterCheck": true
+      },
+      {
+        "NumDevice": 3,
+        "IdDevice": "b9d2ffb0-82c3-4eae-8dee-819c54de4466",
+        "OnOff": true,
+        "Active": true,
+        "TypeDevice": "Принтер чеков",
+        "IdTypeDevice": "PinterWin",
+        "Firmware_Version": "<Не определено>",
+        "IP": "",
+        "Port": "",
+        "NameDevice": "RONGTA 80mm Series Printer",
+        "UnitName": "",
+        "KktNumber": "",
+        "INN": "",
+        "RegNumber": "",
+        "FnNumber": "",
+        "InnOfd": "",
+        "NameOrganization": "<Не определено>",
+        "AddressSettle": "",
+        "TaxVariant": "",
+        "AddDate": "2026-11-04T16:41:26",
         "BSOMode": false,
         "ServiceMode": false,
         "OFD_Error": "",

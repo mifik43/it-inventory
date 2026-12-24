@@ -1,41 +1,24 @@
 {% extends "base/base.html" %}
 
 {% block content %}
-<div class="alert alert-info d-none">  <!-- d-none скроет блок после исправления -->
-    <strong>Отладочная информация:</strong><br>
-    show_completed: {{ show_completed }}<br>
-    Всего задач: {{ total_tasks }}<br>
-    Всего в БД: {{ all_tasks_total }}<br>
-    Выполнено в БД: {{ all_tasks_completed }}<br>
-    Количество задач в списке: {{ todos|length }}
-</div> 
-
 <div class="container-fluid">
     <div class="row">
         <div class="col-md-12">
             <!-- Заголовок и кнопки -->
-            <div class="d-flex justify-content-between align-items-center mb-4">
-                <div>
-                    <h1 class="h3 mb-1">Система управления задачами IT-отдела</h1>
-                    <p class="text-muted">Управление задачами по обслуживанию организаций</p>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+                <h1 class="h3 mb-1">Задачи IT-отдела</h1>
+                <div class="d-flex flex-wrap gap-2">
+                    {% if can_manage %}
+                    <a href="{{ url_for('todo.add_todo') }}" class="btn btn-primary">
+                        <i class="bi bi-plus-circle"></i> Добавить задачу
+                    </a>
+                    {% endif %}
+                    <a href="{{ url_for('todo.todo', show_completed='false' if show_completed else 'true', q=search_query) }}"
+                       class="btn btn-outline-secondary">
+                        <i class="bi {{ 'bi-eye-slash' if show_completed else 'bi-eye' }}"></i>
+                        {{ 'Скрыть выполненные' if show_completed else 'Показать выполненные' }}
+                    </a>
                 </div>
-                <div class="btn-group">
-    <a href="{{ url_for('todo.add_todo') }}" class="btn btn-primary">
-        <i class="bi bi-plus-circle"></i> Добавить задачу
-    </a>
-    
-    {% if show_completed %}
-        <a href="{{ url_for('todo.todo', show_completed='false') }}" 
-           class="btn btn-outline-secondary">
-            <i class="bi bi-eye-slash"></i> Скрыть выполненные
-        </a>
-    {% else %}
-        <a href="{{ url_for('todo.todo', show_completed='true') }}" 
-           class="btn btn-outline-secondary">
-            <i class="bi bi-eye"></i> Показать выполненные
-        </a>
-    {% endif %}
-</div>
             </div>
 
             <form method="get" action="{{ url_for('todo.todo') }}" class="row g-2 mb-4">
@@ -61,7 +44,7 @@
                                 <div class="col mr-2">
                                     <div class="text-xs font-weight-bold text-primary text-uppercase mb-1">
                                         Активные задачи</div>
-                                    <div class="h5 mb-0 font-weight-bold text-gray-800">{{ total_tasks }}</div>
+                                    <div class="h5 mb-0 font-weight-bold text-gray-800">{{ all_tasks_total - all_tasks_completed }}</div>
                                 </div>
                                 <div class="col-auto">
                                     <i class="bi bi-list-task fa-2x text-gray-300"></i>
@@ -156,7 +139,7 @@
                                     <th>Организация</th>
                                     <th>Срок выполнения</th>
                                     <th>Дата создания</th>
-                                    <th width="15%">Действия</th>
+                                    {% if can_manage %}<th>Действия</th>{% endif %}
                                 </tr>
                             </thead>
                             <tbody>
@@ -181,11 +164,7 @@
                                                 {% if task.is_completed and task.completed_at %}
                                                     <br><small class="text-success">
                                                         <i class="bi bi-check"></i> Выполнено: 
-                                                        {% if task.completed_at is string %}
-                                                            {{ task.completed_date }}
-                                                        {% else %}
-                                                            {{ task.completed_at.strftime('%d.%m.%Y %H:%M') }}
-                                                        {% endif %}
+                                                        {{ task.completed_at.strftime('%d.%m.%Y %H:%M') }}
                                                     </small>
                                                 {% endif %}
                                             </div>
@@ -209,69 +188,45 @@
                                             {{ task.priority }}
                                         </span>
                                     </td>
-                                    <td>{{ task.organization_name or 'Не указана' }}</td>
-<td>
-    {% if task.due_date %}
-        {% if task.is_overdue %}
-            <span class="text-danger" title="Просрочено">
-                <i class="bi bi-exclamation-triangle"></i>
-                {% if task.due_date is string %}
-                    {{ task.due_date }}
-                {% else %}
-                    {{ task.due_date.strftime('%d.%m.%Y') }}
-                {% endif %}
-            </span>
-        {% else %}
-            {% if task.due_date is string %}
-                {{ task.due_date }}
-            {% else %}
-                {{ task.due_date.strftime('%d.%m.%Y') }}
-            {% endif %}
-        {% endif %}
-    {% else %}
-        <span class="text-muted">Не указан</span>
-    {% endif %}
-</td>
-<td>
-    {% if task.created_at %}
-        {% if task.created_at is string %}
-            {{ task.created_at[:10] }}
-        {% else %}
-            {{ task.created_at.strftime('%d.%m.%Y') }}
-        {% endif %}
-    {% endif %}
-</td>
                                     <td>
-                                        <div class="btn-group btn-group-sm">
-                                            {% if not task.is_completed %}
-                                                <a href="{{ url_for('todo.complete_todo', todo_id=task.id) }}" 
-                                                   class="btn btn-outline-success" 
-                                                   title="Отметить как выполненную"
-                                                   onclick="return confirm('Отметить задачу \"{{ task.title }}\" как выполненную?')">
-                                                    <i class="bi bi-check-lg"></i>
-                                                </a>
+                                        {{ task.organization.name if task.organization else 'Не указана' }}
+                                        {% for site in sites_by_record.get(task.id, []) %}
+                                        <a class="d-block small" href="{{ url_for('sites.detail', site_id=site.id, _anchor='todo') }}">{{ site.name }}</a>
+                                        {% endfor %}
+                                    </td>
+                                    <td>
+                                        {% if task.due_date and task.due_date < today and not task.is_completed %}
+                                            <span class="text-danger" title="Просрочено">
+                                                <i class="bi bi-exclamation-triangle"></i> {{ task.due_date.strftime('%d.%m.%Y') }}
+                                            </span>
+                                        {% elif task.due_date %}
+                                            {{ task.due_date.strftime('%d.%m.%Y') }}
+                                        {% else %}
+                                            <span class="text-muted">Не указан</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>{{ task.created_at.strftime('%d.%m.%Y') if task.created_at else '—' }}</td>
+                                    {% if can_manage %}
+                                    <td>
+                                        <div class="d-flex gap-1">
+                                            {% if task.is_completed %}
+                                            <form method="post" action="{{ url_for('todo.reopen_todo', todo_id=task.id) }}">
+                                                <button class="btn btn-sm btn-outline-warning" title="Вернуть в работу"><i class="bi bi-arrow-counterclockwise"></i></button>
+                                            </form>
                                             {% else %}
-                                                <a href="{{ url_for('todo.reopen_todo', todo_id=task.id) }}" 
-                                                   class="btn btn-outline-warning" 
-                                                   title="Вернуть в работу"
-                                                   onclick="return confirm('Вернуть задачу \"{{ task.title }}\" в работу?')">
-                                                    <i class="bi bi-arrow-counterclockwise"></i>
-                                                </a>
+                                            <form method="post" action="{{ url_for('todo.complete_todo', todo_id=task.id) }}">
+                                                <button class="btn btn-sm btn-outline-success" title="Отметить как выполненную"><i class="bi bi-check-lg"></i></button>
+                                            </form>
                                             {% endif %}
-                                            
-                                            <a href="{{ url_for('todo.edit_todo', todo_id=task.id) }}" 
-                                               class="btn btn-outline-primary" 
-                                               title="Редактировать">
+                                            <a href="{{ url_for('todo.edit_todo', todo_id=task.id) }}" class="btn btn-sm btn-outline-primary" title="Редактировать">
                                                 <i class="bi bi-pencil"></i>
                                             </a>
-                                            <a href="{{ url_for('todo.delete_todo', todo_id=task.id) }}" 
-                                               class="btn btn-outline-danger" 
-                                               title="Удалить"
-                                               onclick="return confirm('Вы уверены, что хотите удалить задачу \"{{ task.title }}\"?')">
-                                                <i class="bi bi-trash"></i>
-                                            </a>
+                                            <form method="post" action="{{ url_for('todo.delete_todo', todo_id=task.id) }}" onsubmit="return confirm('Удалить задачу?')">
+                                                <button class="btn btn-sm btn-outline-danger" title="Удалить"><i class="bi bi-trash"></i></button>
+                                            </form>
                                         </div>
                                     </td>
+                                    {% endif %}
                                 </tr>
                                 {% endfor %}
                             </tbody>
@@ -287,36 +242,22 @@
                                 Активные задачи не найдены
                             {% endif %}
                         </h4>
-                        <p class="text-muted">
-                            {% if show_completed %}
-                                В системе пока нет задач
-                            {% else %}
-                                Все задачи выполнены или нет активных задач
-                            {% endif %}
-                        </p>
+                        {% if can_manage %}
                         <a href="{{ url_for('todo.add_todo') }}" class="btn btn-primary mt-3">
                             <i class="bi bi-plus-circle"></i> Создать задачу
                         </a>
-                        {% if not show_completed %}
-                            <a href="{{ url_for('todo.toggle_completed', show_completed=true) }}" class="btn btn-outline-secondary mt-3">
-                                <i class="bi bi-eye"></i> Показать выполненные задачи
-                            </a>
                         {% endif %}
                     </div>
                     {% endif %}
                     
                     <!-- Информация о выполненных задачах -->
-                    {% if not show_completed   > 0 %}
+                    {% if not show_completed and all_tasks_completed > 0 %}
                     <div class="alert alert-info mt-3">
-                        <div class="d-flex justify-content-between align-items-center">
-                            <div>
-                                <i class="bi bi-info-circle"></i>
-                                <strong>Есть выполненные задачи:</strong> 
-                                Сейчас скрыто {{ all_tasks_completed }} выполненных задач
-                            </div>
-<a href="{{ url_for('todo.todo', show_completed='true') }}" class="btn btn-sm btn-info">
-    Показать все задачи
-</a>
+                        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                            <span>Скрыто выполненных задач · {{ all_tasks_completed }}</span>
+                            <a href="{{ url_for('todo.todo', show_completed='true', q=search_query) }}" class="btn btn-sm btn-info">
+                                Показать все задачи
+                            </a>
                         </div>
                     </div>
                     {% endif %}

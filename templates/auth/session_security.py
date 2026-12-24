@@ -1,13 +1,39 @@
 import hmac
+import secrets
 from urllib.parse import urlsplit
 
 from flask import abort, current_app, redirect, request, session
+
+
+def _origin_key(value):
+    """Return a canonical (scheme, host, port) tuple for a browser origin."""
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname:
+            return None
+        if parsed.username is not None or parsed.password is not None:
+            return None
+        if parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+            return None
+        scheme = parsed.scheme.lower()
+        port = parsed.port or (443 if scheme == 'https' else 80)
+        return scheme, parsed.hostname.rstrip('.').lower(), port
+    except (TypeError, ValueError):
+        return None
 
 
 def credential_stamp(user):
     # Cookies are signed, not encrypted: never put the stored password hash in one.
     message = f'credential:{user.id}:{user.password_hash}'.encode()
     return hmac.digest(current_app.secret_key.encode(), message, 'sha256').hex()
+
+
+def browser_csrf_token():
+    token = session.get('browser_csrf_token')
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session['browser_csrf_token'] = token
+    return token
 
 
 def enforce_browser_security():
@@ -26,10 +52,13 @@ def enforce_browser_security():
         session.get('user_id') or request.blueprint == 'users'
     ):
         origin = request.headers.get('Origin')
-        if origin is None:
+        # Some browsers send the literal "null" for form posts from a page
+        # whose origin is opaque (for example, due to a restrictive referrer
+        # policy). In that case, validate the Referer origin instead.
+        if origin is None or origin == 'null':
             try:
                 ref = urlsplit(request.referrer or '')
-                origin = f'{ref.scheme}://{ref.netloc}'
+                origin = f'{ref.scheme}://{ref.netloc}' if ref.scheme and ref.netloc else None
             except ValueError:
                 abort(403)
         expected = configured or request.host_url
@@ -42,7 +71,23 @@ def enforce_browser_security():
             if ip != '127.0.0.1' and request.host_url.rstrip('/') in (
                     f'http://{ip}:{port}', f'http://{server_name}:{port}'):
                 expected = request.host_url
-        if origin != expected.rstrip('/'):
+        origin_matches = _origin_key(origin) == _origin_key(expected)
+        # A few browser/form configurations omit Origin and Referer entirely.
+        # Permit that case only for a form carrying this session's CSRF token.
+        # An explicit Origin (including "null") still has to match the site.
+        origin_missing = request.headers.get('Origin') is None and not request.referrer
+        csrf_expected = session.get('browser_csrf_token', '')
+        csrf_supplied = request.form.get('csrf_token', '')
+        csrf_valid = bool(csrf_expected and csrf_supplied and csrf_supplied.isascii() and hmac.compare_digest(
+            csrf_expected, csrf_supplied
+        ))
+        if not origin_matches and not (origin_missing and csrf_valid):
+            # Log only origin/host metadata (never cookies, form data, or passwords)
+            # so a misconfigured PUBLIC_ORIGIN can be diagnosed from the server log.
+            current_app.logger.warning(
+                'Rejected cross-origin request: method=%s path=%s origin=%r expected=%r host=%r',
+                request.method, request.path, origin, expected, request.host,
+            )
             abort(403, description='Адрес страницы не совпадает с разрешённым адресом сайта. '
                   'Пароль не проверялся. Откройте сайт по адресу, указанному в PUBLIC_ORIGIN, '
                   'или попросите администратора настроить адрес для вашей сети.')

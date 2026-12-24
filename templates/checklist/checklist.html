@@ -17,11 +17,48 @@
             <a href="{{ url_for('checklist.checklist_stats') }}" class="btn btn-outline-info">
                 <i class="bi bi-bar-chart"></i> Статистика
             </a>
-            <a href="{{ url_for('checklist.add_checklist_task') }}" class="btn btn-primary">
+            <a href="{{ url_for('checklist.add_checklist_task', stage=selected_stage or none) }}" class="btn btn-primary">
                 <i class="bi bi-plus-circle"></i> Добавить задачу
             </a>
         </div>
     </div>
+
+    <form method="get" class="d-flex align-items-center gap-2 mb-3">
+        <label for="stage" class="fw-semibold">Этап</label>
+        <select id="stage" class="form-select w-auto mw-100" name="stage" onchange="this.form.submit()">
+            <option value="">Все этапы</option>
+            {% for stage in stages %}
+            <option value="{{ stage }}" {% if stage == selected_stage %}selected{% endif %}>{{ stage }}</option>
+            {% endfor %}
+        </select>
+    </form>
+    {% if estimate_rows %}
+    <details class="card shadow-sm mb-3">
+        <summary class="card-header text-primary fw-semibold">
+            Исходная смета · {{ estimate_rows[0][1] }}
+        </summary>
+        <div class="table-responsive">
+            <table class="table table-sm table-bordered small align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                    {% for label in ['№', 'Наименование работ', 'Ед.', 'Кол-во', 'Цена, ₽', 'План, ₽', 'Примечание', 'Контрагент', '№ УПД', 'Факт, ₽', 'Остаток, ₽'] %}
+                        <th>{{ label }}</th>
+                    {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                {% for row in estimate_rows[3:] %}
+                    <tr {% if row[1].isdigit() or not row[2] and row[6] and row[6] != '-' %}class="table-light fw-semibold"{% endif %}>
+                    {% for value in row[1:12] %}
+                        <td {% if loop.index in (5,6,10,11) %}class="text-nowrap text-end"{% endif %}>{{ value }}</td>
+                    {% endfor %}
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </details>
+    {% endif %}
 
     <!-- ========== СТАТИСТИКА (обновляется через AJAX) ========== -->
     <div id="checklist-stats-block">
@@ -146,7 +183,7 @@
 
                             <td>
                                 {% if task.category %}
-                                <span class="badge bg-light text-dark border">
+                                <span class="badge bg-light text-dark border text-wrap">
                                     {{ task.category }}
                                 </span>
                                 {% else %}
@@ -155,7 +192,7 @@
                             </td>
 
                             <td>
-                                <div class="task-title"
+                                <div class="task-title text-break"
                                      {% if task.status == 'Выполнено' %}data-ui="text-decoration-line-through-opacity-0.7"{% endif %}>
                                     {{ task.task_description }}
                                 </div>
@@ -215,7 +252,7 @@
 
                             <td>
                                 <div class="btn-group btn-group-sm">
-                                    <a href="{{ url_for('checklist.edit_checklist_task', task_id=task.id) }}"
+                                    <a href="{{ url_for('checklist.edit_checklist_task', task_id=task.id, stage=selected_stage or none) }}"
                                        class="btn btn-outline-primary"
                                        title="Редактировать">
                                         <i class="bi bi-pencil"></i>
@@ -223,7 +260,8 @@
                                     <button type="button"
                                             class="btn btn-outline-danger"
                                             title="Удалить"
-                                            onclick="deleteTask({{ task.id }}, '{{ task.task_description|e }}')">
+                                            data-description="{{ task.task_description }}"
+                                            onclick="deleteTask({{ task.id }}, this.dataset.description)">
                                         <i class="bi bi-trash"></i>
                                     </button>
                                 </div>
@@ -244,7 +282,7 @@
                 <i class="bi bi-inbox display-1 text-muted"></i>
                 <h4 class="text-muted mt-3">Задач пока нет</h4>
                 <p class="text-muted">Добавьте первую задачу в чек-лист</p>
-                <a href="{{ url_for('checklist.add_checklist_task') }}"
+                <a href="{{ url_for('checklist.add_checklist_task', stage=selected_stage or none) }}"
                    class="btn btn-primary mt-3">
                     <i class="bi bi-plus-circle"></i> Добавить задачу
                 </a>
@@ -411,7 +449,7 @@ function filterTasks() {
 function deleteTask(taskId, taskName) {
     document.getElementById('deleteTaskName').textContent = taskName;
     const form = document.getElementById('deleteTaskForm');
-    form.action = `/checklist/${taskId}/delete`;
+    form.action = `/checklist/${taskId}/delete${window.location.search}`;
     new bootstrap.Modal(document.getElementById('deleteTaskModal')).show();
 }
 

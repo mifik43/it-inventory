@@ -38,7 +38,16 @@ def _ensure_permissions(db):
     existing_permissions = {name for (name,) in db.execute(select(ORMPermission.name)).all()}
     for p in permissions.Permissions:
         if p.value not in existing_permissions:
-            db.add(ORMPermission(name=p.value, description=permissions.Permissions.to_name(p)))
+            permission = ORMPermission(name=p.value, description=permissions.Permissions.to_name(p))
+            db.add(permission)
+            # Seed built-in roles once on upgrade. Later revocations must survive restarts.
+            if p in (permissions.Permissions.audit_view, permissions.Permissions.sites_read, permissions.Permissions.sites_manage,
+                     permissions.Permissions.helpdesk_submit, permissions.Permissions.helpdesk_manage,
+                     permissions.Permissions.inventory_read, permissions.Permissions.inventory_manage,
+                     permissions.Permissions.warehouse_read, permissions.Permissions.warehouse_manage):
+                names = ['SuperAdmin', 'Reader'] if p.value.endswith('_read') else ['SuperAdmin']
+                for role in db.scalars(select(ORMRole).where(ORMRole.name.in_(names))):
+                    role.permissions.append(permission)
     db.flush()
 
 
@@ -191,4 +200,15 @@ def create_roles_tables(db):
 
     flask_db.metadata.create_all(bind=bind)
     _ensure_permissions(db)
+    cross_org_permission = _permission_model_for(permissions.Permissions.chat_cross_org_members, db)
+    previous_permission = db.scalars(
+        select(ORMPermission).filter_by(name=permissions.Permissions.organizations_manage_all.value)
+    ).first()
+    if previous_permission is not None:
+        admin_roles = db.scalars(
+            select(ORMRole).join(ORMRole.permissions).where(ORMPermission.name == previous_permission.name)
+        ).all()
+        for admin_role in admin_roles:
+            if cross_org_permission not in admin_role.permissions:
+                admin_role.permissions.append(cross_org_permission)
     init_default_admin_role(db)

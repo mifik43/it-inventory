@@ -1,0 +1,50 @@
+{% extends 'base/base.html' %}
+{% block title %}Сроки и ТО{% endblock %}
+{% block content %}
+<header class="d-flex align-items-center justify-content-between mb-3">
+    <h1 class="h3 mb-0">Сроки и ТО</h1>
+    {% if manage %}<a class="btn btn-primary" href="{{ url_for('deadlines.create', **links) }}">Добавить срок</a>{% endif %}
+</header>
+<nav class="nav nav-pills mb-3">
+    {% for key, name in views.items() %}
+    <a class="nav-link {{ 'active' if key == view }}" href="{{ url_for('deadlines.index', view=key, kind=kind, q=term, **links) }}">{{ name }}</a>
+    {% endfor %}
+</nav>
+<form class="d-flex flex-wrap gap-2 mb-3">
+    <input type="hidden" name="view" value="{{ view }}">
+    {% for key, value in links.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    <select name="kind" class="form-select w-auto" aria-label="Тип">
+        <option value="">Все типы</option>
+        {% for key, name in kinds.items() %}<option value="{{ key }}" {{ 'selected' if kind == key }}>{{ name }}</option>{% endfor %}
+    </select>
+    <input type="search" class="form-control w-auto flex-grow-1" name="q" value="{{ term }}" placeholder="Название или ответственный" maxlength="100">
+    <button class="btn btn-outline-primary">Найти</button>
+    <a class="btn btn-link" href="{{ url_for('deadlines.index') }}">Сбросить фильтры</a>
+</form>
+<div class="card table-responsive">
+<table class="table table-hover align-middle mb-0">
+    <thead><tr><th>Срок</th><th>Тип</th><th>Название</th><th>Организация</th><th>Ответственный</th></tr></thead>
+    <tbody>
+    {% for row in page.items %}
+    <tr>
+        <td class="text-nowrap">{{ row.due_on.strftime('%d.%m.%Y') }}
+            {% if not row.archived and row.due_on <= today %}
+            <div class="small text-danger">{{ 'Сегодня' if row.due_on == today else 'Просрочено' }}</div>
+            {% endif %}
+        </td>
+        <td>{{ kinds[row.kind] }}</td>
+        <td><a href="{{ url_for('deadlines.detail', record_id=row.id) }}">{{ row.title }}</a></td>
+        <td>{{ row.organization.name }}</td><td>{{ row.owner or '—' }}</td>
+    </tr>
+    {% else %}<tr><td class="text-muted p-4 text-center" colspan="5">Нет записей по выбранным условиям</td></tr>{% endfor %}
+    </tbody>
+</table>
+</div>
+{% if page.pages > 1 %}
+<nav class="my-3">
+    {% for n in page.iter_pages() %}
+    {% if n %}<a class="btn {{ 'btn-primary' if n == page.page else 'btn-link' }}" href="{{ url_for('deadlines.index', page=n, q=term, kind=kind, view=view, **links) }}">{{ n }}</a>{% else %}…{% endif %}
+    {% endfor %}
+</nav>
+{% endif %}
+{% endblock %}

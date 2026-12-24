@@ -9,6 +9,7 @@ class Permissions(enum.Enum):
     # Дашборд / общее
     VIEW_DASHBOARD = "view_dashboard"
     EDIT_USERS = "edit_users"
+    audit_view = 'audit_view'
     expenses_view = 'expenses_view'  # Financial data is not granted to Reader by default.
     expenses_manage = 'expenses_manage'
 
@@ -19,6 +20,15 @@ class Permissions(enum.Enum):
     # Роли
     roles_read = 'roles_read'
     roles_manage = 'roles_manage'
+
+    inventory_read = 'inventory_read'
+    inventory_manage = 'inventory_manage'
+    warehouse_read = 'warehouse_read'
+    warehouse_manage = 'warehouse_manage'
+    helpdesk_submit = 'helpdesk_submit'
+    helpdesk_manage = 'helpdesk_manage'
+    sites_read = 'sites_read'
+    sites_manage = 'sites_manage'
 
     # Устройства
     devices_read = 'devices_read'
@@ -123,6 +133,7 @@ class Permissions(enum.Enum):
 
     #ЧАТ    
     chat = 'chat'
+    chat_cross_org_members = 'chat_cross_org_members'
 
 
 
@@ -133,6 +144,7 @@ class Permissions(enum.Enum):
     @staticmethod
     def to_name(p):
         names = {
+            Permissions.audit_view: 'Просмотр журнала действий пользователей',
             Permissions.expenses_view: 'Просмотр внутренних расходов',
             Permissions.expenses_manage: 'Учёт и сторнирование внутренних расходов',
             Permissions.VIEW_DASHBOARD: "Просмотр дашборда",
@@ -143,6 +155,14 @@ class Permissions(enum.Enum):
             Permissions.roles_read: "Чтение списка ролей и разрешений",
             Permissions.roles_manage: "Управление списком ролей и разрешений",
 
+            Permissions.inventory_read: "Просмотр инвентаризаций и выгрузка отчётов",
+            Permissions.inventory_manage: "Проведение и завершение инвентаризаций",
+            Permissions.warehouse_read: "Просмотр склада, остатков и истории движения",
+            Permissions.warehouse_manage: "Оформление складских операций и настройка минимальных остатков",
+            Permissions.helpdesk_submit: "Создание и обсуждение своих заявок HelpDesk",
+            Permissions.helpdesk_manage: "Обработка всех заявок HelpDesk в доступных организациях",
+            Permissions.sites_read: "Просмотр паспортов объектов",
+            Permissions.sites_manage: "Управление паспортами объектов и привязками",
             Permissions.devices_read: "Чтение списка устройств",
             Permissions.devices_manage: "Управление списком устройств",
             Permissions.providers_read: "Чтение списка провайдеров",
@@ -210,7 +230,8 @@ class Permissions(enum.Enum):
 
             Permissions.settings_manage: "Управление системными настройками и модулями",
             Permissions.help_manage: "Редактирование справки",
-            Permissions.chat: "ЧАТ"
+            Permissions.chat: "ЧАТ",
+            Permissions.chat_cross_org_members: "Добавление в чаты сотрудников других организаций"
         }
         return names.get(p, str(p))
 
@@ -230,10 +251,10 @@ class Permissions(enum.Enum):
 # ============================================================
 
 class Role:
-    def __init__(self, id, name, permissions=set(), description=str()):
+    def __init__(self, id, name, permissions=None, description=str()):
         self.id = id
         self.name = name
-        self.permissions: Permissions = permissions
+        self.permissions = set(permissions or ())
         self.description = description
         self.checked = ""
 

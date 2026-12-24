@@ -49,6 +49,25 @@
             <div class="main-content p-0 content-col {{ 'col-md-9 col-lg-10' if current_user else 'col-12' }}">
                 <!-- Верхняя панель (только для авторизованных) -->
                 <div class="bg-white border-bottom p-2 d-flex justify-content-end align-items-center {% if not current_user %}d-none{% endif %}">
+                        <form action="{{ url_for('global_search.index') }}" method="get" class="me-auto ms-2 {% if not current_user or not is_module_enabled('search') or not has_global_search_access %}d-none{% endif %}" role="search">
+                            <label class="visually-hidden" for="site-search">Поиск по сайту</label>
+                            <div class="input-group input-group-sm">
+                                <input id="site-search" class="form-control" type="search" name="q" maxlength="100" placeholder="Поиск по сайту…" aria-label="Поиск по сайту">
+                                <button class="btn btn-outline-secondary" type="submit" aria-label="Найти"><i class="bi bi-search"></i></button>
+                            </div>
+                        </form>
+                        {% if notification_center %}
+                        {% set unread_count = unread_tickets|default(0) + unread_documents|default(0) %}
+                        <a class="btn btn-sm btn-outline-primary me-2 text-nowrap" href="{{ url_for('notifications.index') }}"
+                           title="Центр уведомлений" aria-label="Центр уведомлений, непрочитанных {{ unread_count }}">
+                            <i class="bi bi-bell{{ '-fill' if unread_count }}"></i>{% if unread_count %} {{ unread_count }}{% endif %}
+                        </a>
+                        {% elif unread_tickets %}
+                        <a class="btn btn-sm btn-outline-primary me-2 text-nowrap" href="{{ url_for('helpdesk.index', view='unread') }}"
+                           title="Заявки с новыми событиями" aria-label="Заявки с новыми событиями ({{ unread_tickets }})">
+                            <i class="bi bi-bell-fill"></i> {{ unread_tickets }}
+                        </a>
+                        {% endif %}
                         <button type="button" class="theme-toggle me-2" id="themeToggle" title="Переключить тему">
     <i class="bi bi-moon-stars" id="themeIcon"></i>
 </button>
@@ -176,30 +195,41 @@ document.addEventListener('DOMContentLoaded', function() {
                     `;
                     return;
                 }
-                let sectionsHtml = '';
-                (data.sections || []).forEach(s => {
-                    sectionsHtml += `
-                        <div class="card mb-3">
-                            <div class="card-header py-2">
-                                <strong>${s.title}</strong>
-                            </div>
-                            <div class="card-body py-2">
-                                <p class="mb-0 small">${s.content}</p>
-                            </div>
-                        </div>
-                    `;
+                const heading = document.createElement('h4');
+                const icon = document.createElement('i');
+                icon.className = `bi ${data.icon || 'bi-question-circle'} me-2`;
+                heading.append(icon, document.createTextNode(data.title || 'Справка'));
+                const description = document.createElement('p');
+                description.className = 'text-muted';
+                description.textContent = data.description || '';
+                body.replaceChildren(heading, description, document.createElement('hr'));
+
+                (data.sections || []).forEach(section => {
+                    const card = document.createElement('div');
+                    card.className = 'card mb-3';
+                    const header = document.createElement('div');
+                    header.className = 'card-header py-2';
+                    const title = document.createElement('strong');
+                    title.textContent = section.title || '';
+                    header.appendChild(title);
+                    const cardBody = document.createElement('div');
+                    cardBody.className = 'card-body py-2';
+                    const content = document.createElement('p');
+                    content.className = 'mb-0 small';
+                    content.textContent = section.content || '';
+                    cardBody.appendChild(content);
+                    card.append(header, cardBody);
+                    body.appendChild(card);
                 });
-                body.innerHTML = `
-                    <h4><i class="bi ${data.icon} me-2"></i>${data.title}</h4>
-                    <p class="text-muted">${data.description}</p>
-                    <hr>
-                    ${sectionsHtml}
-                    <div class="mt-3 d-grid">
-                        <a href="/help/section/${data.key}" class="btn btn-outline-primary">
-                            <i class="bi bi-book"></i> Открыть полную статью
-                        </a>
-                    </div>
-                `;
+
+                const fullHelp = document.createElement('a');
+                fullHelp.className = 'btn btn-outline-primary';
+                fullHelp.href = `{{ url_for('help.section', key='__HELP_KEY__') }}`.replace('__HELP_KEY__', encodeURIComponent(data.key || ''));
+                fullHelp.innerHTML = '<i class="bi bi-book"></i> Открыть полную статью';
+                const fullHelpContainer = document.createElement('div');
+                fullHelpContainer.className = 'mt-3 d-grid';
+                fullHelpContainer.appendChild(fullHelp);
+                body.appendChild(fullHelpContainer);
             })
             .catch(err => {
                 body.innerHTML = `<div class="alert alert-danger">Ошибка загрузки справки: ${err}</div>`;
