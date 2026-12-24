@@ -192,17 +192,23 @@ def api_rooms():
 
     dm_ids = [r.id for r in visible if r.is_private and not r.is_group]
     names = {}
+    avatars = {}
+    avatar_ids = {}
     if dm_ids:
         name_rows = (
-            db.session.query(ChatRoomMember.room_id, User.username, User.full_name)
+            db.session.query(ChatRoomMember.room_id, User.username, User.full_name,
+                             User.id, User.avatar.is_not(None))
             .join(User, User.id == ChatRoomMember.user_id)
             .filter(ChatRoomMember.room_id.in_(dm_ids), User.id != user.id)
             .all()
         )
         names = {
             room_id: (full_name or '').strip() or username
-            for room_id, username, full_name in name_rows
+            for room_id, username, full_name, _, _ in name_rows
         }
+        avatars = {room_id: f"/users/avatar/{uid}" if has_avatar else None
+                   for room_id, _, _, uid, has_avatar in name_rows}
+        avatar_ids = {room_id: uid for room_id, _, _, uid, _ in name_rows}
     last_message_ids = {
         room_id: message_id
         for room_id, message_id in db.session.query(
@@ -210,6 +216,8 @@ def api_rooms():
         ).filter(ChatMessage.room_id.in_([r.id for r in visible] or [-1]))
          .group_by(ChatMessage.room_id).all()
     }
+    last_message_edits = dict(db.session.query(ChatMessage.id, ChatMessage.edited_at)
+                              .filter(ChatMessage.id.in_(list(last_message_ids.values()) or [-1])).all())
     unread_counts = {room.id: 0 for room in visible}
     if unread_counts:
         unread_rows = (
@@ -242,6 +250,8 @@ def api_rooms():
                 "is_broadcast": r.is_broadcast,
                 "member_count": ChatRoomMember.query.filter_by(room_id=r.id).count(),
                 "cover_url": f"/chat/api/rooms/{r.id}/cover?v={r.id}" if r.cover_image else None,
+                "avatar_url": avatars.get(r.id),
+                "avatar_id": avatar_ids.get(r.id, r.id),
                 "can_manage_room": r.creator_id == user.id,
                 "community_id": r.community_id,
                 "community_name": r.community.name if r.community_id and r.community else None,
@@ -251,12 +261,71 @@ def api_rooms():
                 "creator_id": r.creator_id,
                 "last_message_at": (db.session.query(db.func.max(ChatMessage.created_at)).filter_by(room_id=r.id).scalar() or r.created_at).isoformat(),
                 "last_message_id": last_message_ids.get(r.id, 0),
+                "last_message_edited_at": (last_message_edits[last_message_ids[r.id]].isoformat()
+                    if r.id in last_message_ids and last_message_edits.get(last_message_ids[r.id]) else None),
                 "unread_count": unread_counts.get(r.id, 0),
                 "can_manage_members": (r.is_group or not r.is_private) and r.creator_id == user.id,
             }
             for r in visible
         ]
     return jsonify(result)
+
+
+@bluprint_chat_routes.get("/api/rooms/previews")
+@login_required
+def api_room_previews():
+    """Return the latest bounded ciphertext only for joined, readable rooms.
+
+    The browser decrypts previews with its existing key. This endpoint neither
+    marks messages read nor returns another recipient's envelope or file key.
+    """
+    raw_ids = request.args.get("ids", "").split(",")
+    if len(raw_ids) > 30 or any(not item.isascii() or not item.isdigit() for item in raw_ids):
+        return jsonify(error="Укажите не более 30 идентификаторов чатов"), 400
+    try:
+        room_ids = {int(item) for item in raw_ids}
+    except ValueError:
+        return jsonify(error="Некорректный идентификатор чата"), 400
+    if not room_ids or any(not 0 < item <= 2**31 - 1 for item in room_ids):
+        return jsonify(error="Некорректный идентификатор чата"), 400
+
+    user = get_current_user()
+    rooms = ChatRoom.query.join(ChatRoomMember, ChatRoomMember.room_id == ChatRoom.id).filter(
+        ChatRoom.id.in_(room_ids), ChatRoomMember.user_id == user.id
+    ).all()
+    allowed = [room.id for room in rooms if user_can_access_room(user, room)]
+    latest_ids = [message_id for (message_id,) in db.session.query(db.func.max(ChatMessage.id))
+                  .filter(ChatMessage.room_id.in_(allowed or [-1]))
+                  .group_by(ChatMessage.room_id).all()]
+
+    # Large inline files and legacy messages get a generic label, not a huge
+    # ciphertext or historical-key lookup when the sidebar refreshes.
+    from templates.chat.delivery import serialize
+    metadata = db.session.query(
+        ChatMessage.id, ChatMessage.room_id, ChatMessage.sender_id,
+        ChatMessage.message_type, ChatMessage.edited_at, ChatMessage.key_version,
+        db.func.length(ChatMessage.ciphertext)
+    ).filter(ChatMessage.id.in_(latest_ids or [-1])).all()
+    small_ids = [row[0] for row in metadata if row[5] in (-1, -2) and row[6] <= 64 * 1024]
+    small = {message.id: message for message in ChatMessage.query.filter(
+        ChatMessage.id.in_(small_ids or [-1])
+    ).all()}
+    result = []
+    for mid, rid, sender, kind, edited_at, _, _ in metadata:
+        item = {"id": mid, "room_id": rid, "sender_id": sender, "message_type": kind,
+                "edited_at": edited_at.isoformat() if edited_at else None}
+        if mid in small:
+            try:
+                encrypted = serialize(small[mid], user.id)
+                item.update({key: value for key, value in encrypted.items()
+                             if key not in ("file_envelope", "attachment_id")})
+            except (ValueError, KeyError, TypeError):
+                # Old malformed records should not make all previews disappear.
+                pass
+        result.append(item)
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bluprint_chat_routes.route("/api/rooms/<int:room_id>/read-cursor", methods=["GET", "PUT"])

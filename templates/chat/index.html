@@ -8,34 +8,41 @@
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=34) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=35) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
 <body>
   <div id="sidebar">
-    <a href="/">← В инвентаризацию</a>
-  <details data-ui="padding-0-12px"><summary>Ключ чата и резервная копия</summary><p>Сообщения и вложения шифруются на устройствах. Сервер хранит зашифрованную копию закрытого ключа и автоматически восстанавливает её после входа. Поэтому это защищает данные в базе без секрета сервера, но не от оператора, у которого есть и база, и CHAT_KEY_ENCRYPTION_KEY. Сохраните резервную копию ключа в защищённом месте; пароль к ней храните отдельно. Потеря ключа означает потерю доступа к старой истории.</p><button id="backup">Экспорт ключа</button><label>Импорт ключа <input id="restore" type="file" accept=".json" data-ui="max-width-110px"></label></details>
-    <section>Чаты <button onclick="openCreateRoomDialog()" title="новый чат">＋</button></section>
+    <div class="sidebar-top"><div class="sidebar-heading"><a href="/" title="Вернуться в IT Inventory" aria-label="Вернуться в IT Inventory">←</a><div><strong>Сообщения</strong><small>IT Inventory</small></div><button type="button" class="new-chat-button" onclick="openCreateRoomDialog()" title="Новый чат" aria-label="Новый чат">＋</button></div>
+    <label class="chat-search-label" for="room-search">Поиск по чатам</label>
+    <input id="room-search" type="search" placeholder="Найти чат…" autocomplete="off">
+    <div id="room-filters" role="group" aria-label="Фильтр чатов">
+      <button type="button" data-filter="all" aria-pressed="true">Все</button>
+      <button type="button" data-filter="unread" aria-pressed="false">Непрочитанные</button>
+      <button type="button" data-filter="direct" aria-pressed="false">Личные</button>
+      <button type="button" data-filter="group" aria-pressed="false">Группы</button>
+    </div></div>
+    <div id="rooms-list"></div>
+    <p id="room-list-empty" class="muted" hidden>Подходящих чатов нет</p>
     <section>Сообщества <button type="button" onclick="createCommunity()" title="создать сообщество">＋</button></section>
     {% if can_broadcast %}<button id="broadcast-open">Рассылка</button>{% endif %}
-    <label class="chat-search-label" for="room-search">Поиск по чатам</label>
-    <input id="room-search" type="search" placeholder="Название чата…" autocomplete="off">
-    <div id="rooms-list"></div>
     <section>Контакты</section>
     <div id="contacts-list"></div>
     <section>
       <button onclick="addContactPrompt()">＋ контакт</button>
       <button onclick="doSync()">Синхронизация</button>
     </section>
+  <details data-ui="padding-0-12px"><summary>Ключ чата и резервная копия</summary><p>Сообщения и вложения шифруются на устройствах. Сервер хранит зашифрованную копию закрытого ключа и автоматически восстанавливает её после входа. Поэтому это защищает данные в базе без секрета сервера, но не от оператора, у которого есть и база, и CHAT_KEY_ENCRYPTION_KEY. Сохраните резервную копию ключа в защищённом месте; пароль к ней храните отдельно. Потеря ключа означает потерю доступа к старой истории.</p><button id="backup">Экспорт ключа</button><label>Импорт ключа <input id="restore" type="file" accept=".json" data-ui="max-width-110px"></label></details>
     <div role="status" id="sync-label" class="muted" data-ui="padding-0-16px-10px"></div>
     <button id="create-device-key" type="button" hidden data-ui="margin-8px-12px">Создать ключ на этом ПК</button>
   </div>
   <div id="main">
     <div id="chat-header"><button id="back" onclick="showRoom(null)">← Чаты</button>
       <button id="room-info" type="button" aria-label="Информация о чате">
-        <div id="chat-title"></div>
-        <div id="room-subtitle"><span id="room-member-count"></span><span id="typing-label"></span></div>
+        <span id="room-avatar" aria-hidden="true"></span>
+        <span class="room-header-text"><span id="chat-title"></span>
+        <span id="room-subtitle"><span id="room-member-count"></span><span id="typing-label"></span></span></span>
       </button>
       <details id="room-header-menu" class="room-header-menu">
         <summary aria-label="Действия с чатом" title="Действия с чатом">⋮</summary>
@@ -51,7 +58,7 @@
     </div>
     <div id="pinned-banner" hidden aria-live="polite"></div>
     <div id="members-panel" data-ui="display-none"></div>
-    <div><button hidden id="older">← Более ранние</button> <button hidden id="latest">К последним</button></div>
+    <div><button hidden id="older">← Более ранние</button></div>
     <details id="chat-tools"><summary>Поиск и избранное</summary><label>Поиск по текущему чату: <input type="search" id="message-search" placeholder="Текст или название файла"></label>
       <label><input type="checkbox" id="only-favorites"> Только избранное</label>
       <button id="show-favorites" type="button">Быстро найти избранное</button>
@@ -59,7 +66,8 @@
       <button id="create-poll" type="button">📊 Создать опрос</button>
       <button id="room-history-search" type="button">Искать по всему чату</button><button id="history-search">Искать по всей истории</button><button hidden id="stop-search">Остановить</button>
       <span id="history-status" role="status"></span><div id="history-results" data-ui="max-height-20dvh-overflow-auto"></div></details>
-    <div id="messages"></div>
+    <div id="messages"><div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div></div>
+    <div class="history-bottom-action"><button hidden id="latest" type="button" aria-label="К последним сообщениям" title="К последним сообщениям">↓</button></div>
     <div id="reply-bar" hidden><span id="reply-preview"></span> <button id="reply-cancel">Отменить ответ</button></div>
     <div id="composer-hint" role="status">Откройте чат, чтобы написать сообщение.</div>
     <div id="input-bar">
@@ -70,7 +78,7 @@
         <label id="image-display-choice" title="Как показывать выбранные изображения"><input type="checkbox" id="show-images-inline" checked> Показывать изображения в чате</label>
         <button type="button" id="send-attachments" disabled>Отправить файлы</button>
       </div>
-      <textarea rows="2" id="msg-input" maxlength="8000" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
+      <textarea rows="1" id="msg-input" maxlength="8000" aria-label="Текст сообщения" placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка"
              onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendFromInput()}"></textarea>
       <div id="composer-meta"><span id="message-counter" aria-live="polite">0 / 8000</span><span>Enter — отправить · Shift+Enter — перенос</span></div>
       <button disabled class="send" onclick="sendFromInput()" title="отправить">➤</button>
@@ -105,6 +113,6 @@
   <script src="/static/js/socket.io.js"></script>
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
-  <script src="/static/chat/chat.js?v=39"></script>
+  <script src="/static/chat/chat.js?v=40"></script>
 </body>
 </html>
