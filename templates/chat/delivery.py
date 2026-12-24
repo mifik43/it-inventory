@@ -37,24 +37,23 @@ def roster(room):
         .filter_by(room_id=room.id)
         .all()
     )
-    users = (
-        db.session.query(User, ChatIdentity.public_key)
-        .outerjoin(ChatIdentity, ChatIdentity.user_id == User.id)
-        .filter(
-            User.is_active.is_(True),
-            (User.organization_id == room.organization_id)
-            | User.id.in_(members),
-        )
-    )
-    if room.is_private:
-        users = users.filter(User.id.in_(members))
+    users = (db.session.query(User, ChatIdentity.public_key)
+             .outerjoin(ChatIdentity, ChatIdentity.user_id == User.id)
+             .filter(User.is_active.is_(True)))
+    if room.saved_owner_id is not None:
+        # Even a stray membership row cannot expand the self-chat roster.
+        users = users.filter(User.id == room.saved_owner_id)
+    else:
+        users = users.filter((User.organization_id == room.organization_id) | User.id.in_(members))
+        if room.is_private:
+            users = users.filter(User.id.in_(members))
     return [
         dict(
             user_id=u.id,
             username=u.username,
             display_name=u.display_name,
             avatar=f"/users/avatar/{u.id}" if u.avatar else None,
-            role=members.get(u.id, "virtual"),
+            role="owner" if room.saved_owner_id == u.id else members.get(u.id, "virtual"),
             public_key=k,
         )
         for u, k in users.order_by(User.id)
@@ -238,7 +237,7 @@ def register_delivery(bp):
         room = ChatRoom.query.filter_by(id=rid).with_for_update().first()
         if not user_can_access_room(user, room):
             abort(403)
-        if room.is_private and not room.is_group:
+        if room.is_private and not room.is_group and room.saved_owner_id is None:
             peer_ids = [uid for (uid,) in db.session.query(ChatRoomMember.user_id)
                         .filter_by(room_id=rid).all() if uid != user.id]
             blocked = any(
@@ -250,6 +249,8 @@ def register_delivery(bp):
                 return jsonify(error='Отправка в этот личный чат невозможна: один из участников заблокировал другого.'), 403
         packet = request.get_json()
         if "broadcast" in packet:
+            if room.saved_owner_id is not None:
+                abort(403)
             from .broadcast import verify_target
 
             verify_target(user, room, packet["broadcast"])

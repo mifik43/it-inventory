@@ -27,7 +27,8 @@ def accessible_joined_rooms(user_id):
     communities = db.select(ChatCommunityMember.community_id).where(ChatCommunityMember.user_id == user_id)
     return db.select(ChatRoom.id).where(
         ((ChatRoom.community_id.is_(None)) & ChatRoom.id.in_(members))
-        | ChatRoom.community_id.in_(communities)
+        | ChatRoom.community_id.in_(communities),
+        (ChatRoom.saved_owner_id.is_(None)) | (ChatRoom.saved_owner_id == user_id),
     )
 
 
@@ -49,7 +50,7 @@ def parse_folder():
 
 
 def verify_rooms(user_id, ids):
-    if ids and set(db.session.scalars(accessible_joined_rooms(user_id).where(ChatRoom.id.in_(ids)))) != set(ids):
+    if ids and set(db.session.scalars(accessible_joined_rooms(user_id).where(ChatRoom.id.in_(ids), ChatRoom.saved_owner_id.is_(None)))) != set(ids):
         abort(403, description='Один из чатов недоступен или вы не вступили в него.')
 
 
@@ -73,7 +74,7 @@ def register_folders(bp):
     def chat_folders():
         uid = get_current_user().id
         folders = ChatFolder.query.filter_by(user_id=uid).order_by(ChatFolder.id).all()
-        allowed = accessible_joined_rooms(uid)
+        allowed = accessible_joined_rooms(uid).where(ChatRoom.saved_owner_id.is_(None))
         entries = db.session.query(ChatFolderRoom.folder_id, ChatFolderRoom.room_id).join(
             ChatFolder, ChatFolder.id == ChatFolderRoom.folder_id
         ).filter(ChatFolder.user_id == uid, ChatFolderRoom.room_id.in_(allowed)).all()

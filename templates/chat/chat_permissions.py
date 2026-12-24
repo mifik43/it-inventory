@@ -36,6 +36,8 @@ def get_default_creation_org_id(user, requested_org_id=None):
 def user_can_access_room(user, room):
     if not room or not user or not user.is_active:
         return False
+    if room.saved_owner_id is not None:
+        return room.saved_owner_id == user.id
     if room.community_id:
         return ChatCommunityMember.query.filter_by(
             community_id=room.community_id, user_id=user.id
@@ -51,11 +53,11 @@ def user_can_access_room(user, room):
 
 def user_can_manage_room_members(user, room):
     from .broadcast import can_broadcast
-    return user_can_access_room(user, room) and (room.creator_id == user.id or (room.is_group and can_broadcast()))
+    return user_can_access_room(user, room) and room.saved_owner_id is None and (room.creator_id == user.id or (room.is_group and can_broadcast()))
 
 
 def user_can_delete_room(user, room):
-    return user_can_access_room(user, room) and room.creator_id == user.id
+    return user_can_access_room(user, room) and room.saved_owner_id is None and room.creator_id == user.id
 
 
 def user_can_manage_community(user, community):

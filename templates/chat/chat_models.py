@@ -40,11 +40,16 @@ class ChatRoom(db.Model):
     cover_mime = db.Column(db.String(40), nullable=True)
     community_id = db.Column(db.Integer, db.ForeignKey('chat_community.id', ondelete='SET NULL'), nullable=True, index=True)
     creator_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    saved_owner_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     organization = db.relationship('Organization')
-    creator = db.relationship('User')
+    creator = db.relationship('User', foreign_keys=[creator_id])
     community = db.relationship('ChatCommunity', backref='rooms')
+    __table_args__ = (
+        db.Index('uq_chat_room_saved_owner', 'saved_owner_id', unique=True),
+        db.CheckConstraint('saved_owner_id IS NULL OR (saved_owner_id = creator_id AND is_private IS TRUE AND is_group IS FALSE AND is_broadcast IS FALSE AND community_id IS NULL)', name='ck_chat_room_saved_private'),
+    )
 
 
 class ChatCommunity(db.Model):
@@ -256,4 +261,18 @@ class Contact(db.Model):
 
     __table_args__ = (
         db.UniqueConstraint('user_id', 'contact_id', name='uq_contact_pair'),
+    )
+
+
+class ChatDraft(db.Model):
+    """Private, client-encrypted draft with a revisioned tombstone."""
+    __tablename__ = 'chat_draft'
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    room_id = db.Column(db.Integer, db.ForeignKey('chat_room.id', ondelete='CASCADE'), primary_key=True, index=True)
+    revision = db.Column(db.BigInteger, nullable=False, default=1)
+    ciphertext = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    __table_args__ = (
+        db.CheckConstraint('revision > 0 AND revision <= 9007199254740991', name='ck_chat_draft_revision'),
+        db.CheckConstraint('ciphertext IS NULL OR length(ciphertext) <= 66668', name='ck_chat_draft_size'),
     )

@@ -150,6 +150,7 @@
         await api('/api/me/key', {method:'POST', body:JSON.stringify({public_key:id.pub, private_key:id.priv, replace_existing:replacing})});
         localStorage.setItem(slot, JSON.stringify(id));
         identity=id; myPriv=b64decode(id.priv);
+        await draftSync.start();
         createKeyButton.hidden=true;
         status(replacing ? 'Создан новый ключ. Старая история не расшифруется; можно отправлять новые сообщения.' : 'Ключ создан на этом ПК. Можно отправлять сообщения.');
         updateComposer();
@@ -498,7 +499,7 @@
       }
       await loadFavorites(); await loadRooms();
       if(currentRoom===0) await refresh(); else renderMessages();
-    } catch (e) { alert('Ошибка избранного: ' + e.message); }
+    } catch (e) { alert('Ошибка отметок: ' + e.message); }
   }
   async function togglePinnedMessage(messageId) {
     const message = currentMessages.find(item => item.id === messageId);
@@ -756,7 +757,8 @@
     }
   }
   function roomPreview(room) {
-    const draft = room.id !== currentRoom ? drafts.get(room.id)?.text?.trim() : '';
+    const savedDraft=room.id!==currentRoom?drafts.get(room.id):null;
+    const draft=savedDraft?.text?.trim()||(savedDraft?.reply?'Ответ':'');
     if (draft) return {text:'Черновик: '+draft.replace(/\s+/g,' ').slice(0,160),draft:true};
     const cached = roomPreviews.get(room.id);
     if (cached?.signature === previewSignature(room.last_message_id,room.last_message_edited_at)) return cached;
@@ -778,6 +780,39 @@
     if (event.target.matches('.avatar-wrap img')) event.target.hidden = true;
   }, true);
 
+  // The permanent Saved Messages entry exists even before its private room
+  // is created. Creation is lazy and idempotent on an explicit open/forward.
+  const savedRoomEntry=document.getElementById('saved-room-entry');
+  let savedRoomOpening=null;
+  function savedRoomIcon(){return '<span class="saved-room-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4V4z"/></svg></span>';}
+  function paintSavedRoom(){
+    const saved=rooms.find(room=>room.is_saved);
+    savedRoomEntry.setAttribute('aria-current',String(Boolean(saved&&currentRoom===saved.id)));
+    document.getElementById('saved-room-preview').textContent=saved?.last_message_id||drafts.get(saved?.id)?.text||drafts.get(saved?.id)?.reply
+      ? roomPreview(saved).text : 'Личные заметки и файлы';
+  }
+  async function ensureSavedRoom(){
+    const existing=rooms.find(room=>room.is_saved);
+    if(existing)return existing.id;
+    if(savedRoomOpening)return savedRoomOpening;
+    savedRoomOpening=(async()=>{
+      const saved=await api('/api/me/saved-room',{method:'POST',body:JSON.stringify({})});
+      await loadRooms();
+      if(!rooms.some(room=>room.id===saved.id)){
+        rooms.push({...saved,is_private:true,is_group:false,joined:true,creator_id:ME,member_count:1,can_manage_room:false});
+      }
+      paintSavedRoom();
+      return saved.id;
+    })();
+    try{return await savedRoomOpening;}finally{savedRoomOpening=null;}
+  }
+  savedRoomEntry.onclick=async()=>{
+    if(savedRoomEntry.disabled)return;
+    savedRoomEntry.disabled=true;
+    try{await openRoom(await ensureSavedRoom());}
+    catch(error){showActionToast('Не удалось открыть Избранное: '+error.message);}
+    finally{savedRoomEntry.disabled=false;paintSavedRoom();}
+  };
   const search=document.getElementById('message-search'), starredOnly=document.getElementById('only-favorites');
   const roomSearch=document.getElementById('room-search');
   let reply=null;
@@ -822,7 +857,7 @@
     selectCopy.disabled=selectionBusy||!chosen.length||!chosen.every(m=>plainOf(m)?.type==='text');
     selectFavorite.disabled=selectionBusy||!chosen.length;
     const allSaved=chosen.length>0&&chosen.every(m=>favorites.has(m.id));
-    selectFavorite.querySelector('.selection-label').textContent=allSaved?'Убрать из избранного':'В избранное';
+    selectFavorite.querySelector('.selection-label').textContent=allSaved?'Снять отметки':'Отметить';
     selectFavorite.classList.toggle('is-saved',allSaved);
     selectDelete.disabled=selectionBusy||!chosen.length||!chosen.every(m=>m.sender_id===ME);
     for(const row of document.querySelectorAll('#messages .msg[data-message-id]')){
@@ -928,8 +963,8 @@
       const data=await api(`/api/rooms/${rid}/favorites/bulk`,{method:'POST',body:JSON.stringify({message_ids:chosen.map(m=>m.id),favorite})});
       for(const id of data.message_ids){if(favorite)favorites.add(id);else favorites.delete(id);}
       if(currentRoom===rid){resetSelection();renderMessages();}
-      await loadFavorites();await loadRooms();showActionToast(favorite?'Добавлено в избранное':'Удалено из избранного');
-    }catch(error){showActionToast('Не удалось изменить избранное: '+error.message);}
+      await loadFavorites();await loadRooms();showActionToast(favorite?'Сообщения отмечены':'Отметки сняты');
+    }catch(error){showActionToast('Не удалось изменить отметки: '+error.message);}
     finally{selectionBusy=false;updateSelectionUI();}
   };
   selectDelete.onclick=async()=>{
@@ -959,12 +994,14 @@
     if(!forwardJob)return;
     const job=forwardJob,query=forwardSearch.value.trim().toLocaleLowerCase();
     forwardList.replaceChildren();
-    const available=rooms.filter(room=>room.id>0&&room.joined&&!room.is_favorites&&room.id!==job.source&&room.name.toLocaleLowerCase().includes(query));
+    const saved=rooms.find(room=>room.is_saved);
+    const candidates=[...(saved?[saved]:[{id:'saved',name:'Избранное',is_saved:true,joined:true}]),...rooms.filter(room=>!room.is_saved&&room.id>0)];
+    const available=candidates.filter(room=>room.joined&&!room.is_favorites&&room.id!==job.source&&room.name.toLocaleLowerCase().includes(query));
     for(const room of available){
       const button=document.createElement('button');button.type='button';button.className='forward-room-choice';
       button.setAttribute('aria-pressed',String(room.id===job.target));button.disabled=job.busy||job.sent>0;
       const name=document.createElement('span');name.textContent=room.name;
-      button.innerHTML=avatarMarkup(room.avatar_url||room.cover_url,room.avatar_id||room.id,room.name);button.append(name);
+      button.innerHTML=room.is_saved?savedRoomIcon():avatarMarkup(room.avatar_url||room.cover_url,room.avatar_id||room.id,room.name);button.append(name);
       button.onclick=()=>{job.target=room.id;paintForward();};forwardList.append(button);
     }
     if(!available.length){const empty=document.createElement('p');empty.className='muted';empty.textContent='Нет подходящих чатов';forwardList.append(empty);}
@@ -993,6 +1030,7 @@
     job.busy=true;paintForward();
     const hideAuthor=forwardHide.checked;
     try{
+      if(job.target==='saved')job.target=await ensureSavedRoom();
       while(job.remaining.length){
         const id=job.remaining[0];
         forwardProgress.textContent=`Переслано: ${job.sent}. Отправка следующего сообщения…`;
@@ -1133,7 +1171,7 @@
     stopScan();
     const criteria=historyCriteria();
     if(criteria.invalid){historyStatus.textContent='Начальная дата должна быть не позже конечной.';return;}
-    if(!criteria.any){historyStatus.textContent='Укажите текст, отправителя, тип, дату или избранное.';return;}
+    if(!criteria.any){historyStatus.textContent='Укажите текст, отправителя, тип, дату или отмеченные сообщения.';return;}
     if(!identity){historyStatus.textContent='Для поиска требуется ключ чата.';return;}
     let targets=rooms.filter(joinedForFolder);
     if(scope==='room'){targets=rooms.filter(r=>r.id===currentRoom&&r.id>0);}
@@ -1221,6 +1259,7 @@
   const folderClose=document.getElementById('folder-close');
   let folderDraft=null,folderBusy=false,folderPreselect=null;
   const joinedForFolder=room=>Boolean(room.id>0&&(room.joined||room.community_id)&&!room.is_favorites);
+  const folderAssignable=room=>joinedForFolder(room)&&!room.is_saved;
   const activeFolder=()=>roomFilter.startsWith('folder:')?folders.find(f=>f.id===Number(roomFilter.slice(7))):null;
   function paintFolderTabs(){
     if(roomFilter.startsWith('folder:')&&!activeFolder())roomFilter='all';
@@ -1268,7 +1307,7 @@
   function selectFolderDraft(folder){
     const initialIds=[...(folder?.room_ids||[])].sort((a,b)=>a-b);
     folderDraft={id:folder?.id||null,revision:folder?.revision||null,initialName:folder?.name||'',initialIds,roomIds:new Set(initialIds)};
-    if(folderPreselect&&rooms.some(r=>r.id===folderPreselect&&joinedForFolder(r)))folderDraft.roomIds.add(folderPreselect);
+    if(folderPreselect&&rooms.some(r=>r.id===folderPreselect&&folderAssignable(r)))folderDraft.roomIds.add(folderPreselect);
     folderName.value=folderDraft.initialName;folderRoomSearch.value='';folderStatus.textContent='';
     paintFolderDialog();
   }
@@ -1296,7 +1335,7 @@
     folderRoomList.replaceChildren();
     if(!folderDraft)return;
     const query=folderRoomSearch.value.trim().toLocaleLowerCase();
-    const available=rooms.filter(joinedForFolder).filter(r=>r.name.toLocaleLowerCase().includes(query));
+    const available=rooms.filter(folderAssignable).filter(r=>r.name.toLocaleLowerCase().includes(query));
     for(const room of available){
       const label=document.createElement('label');label.className='folder-room-choice';label.dataset.folderRoom=String(room.id);
       const input=document.createElement('input');input.type='checkbox';input.checked=folderDraft.roomIds.has(room.id);input.disabled=folderBusy||Boolean(folderLoadError);
@@ -1390,7 +1429,7 @@
     });
     const empty = document.getElementById('room-list-empty');
     empty.textContent = folder&&!needle ? 'Папка пока пуста' : roomFilter === 'archive' && !needle ? 'Архив пока пуст' :
-      needle || roomFilter !== 'all' ? 'Подходящих чатов нет' : 'Чатов пока нет';
+      needle || roomFilter !== 'all' ? 'Подходящих чатов нет' : rooms.some(r=>r.is_saved)?'Других чатов пока нет':'Чатов пока нет';
     empty.hidden = items.some(item=>!item.hidden) ||
       [...document.querySelectorAll('#rooms-list .community-item')].some(item=>!item.hidden);
     const archiveUnread=rooms.filter(room=>room.preference_state==='archived').reduce((n,room)=>n+Number(room.unread_count||0),0);
@@ -1448,7 +1487,7 @@
     if (!event.target.closest('.room-more-menu')) document.querySelectorAll('.room-more-menu[open]').forEach(menu=>{menu.open=false;});
   });
   roomSearch.oninput = filterRoomList;
-  document.getElementById('reply-cancel').onclick=()=>setReply(null);
+  document.getElementById('reply-cancel').onclick=()=>{setReply(null);saveNormalDraft(currentRoom);};
   document.getElementById('create-poll').onclick=async()=>{
     const question=prompt('Вопрос опроса:')?.trim();
     if(!question)return;
@@ -1473,6 +1512,7 @@
     if(!plain||msg.pending)return;
     setReply({id:msg.id,author:msg.sender_display_name || msg.sender_username,
       quote:String(plain.type==='file'?fileLabel(plain):plain.text || plain.name || '').slice(0,160)});
+    saveNormalDraft(currentRoom);
     document.getElementById('msg-input').focus();
   }
   document.getElementById('messages').addEventListener('click',e=>{
@@ -1865,7 +1905,7 @@
             ${plain?.reply ? `<button type="button" class="reply-quote" data-jump-message="${Number(plain.reply.id)||0}" ${Number(plain.reply.id)>0?'':'disabled'} aria-label="Перейти к исходному сообщению">${esc(plain.reply.author)}: ${esc(plain.reply.quote)}</button>` : ''}
             ${forwarded ? `<div class="forward-label">↗ ${forwarded.author ? `Переслано от ${esc(forwarded.author)}` : 'Пересланное сообщение'}</div>` : ''}
             ${!m.pending && plain && currentRoom ? `<button type="button" class="quick-reply" data-reply="${m.id}" title="Ответить" aria-label="Быстрый ответ">↩︎</button>` : ''}
-            ${!m.pending ? `<details class="message-menu"><summary title="Действия с сообщением" aria-label="Действия с сообщением">⋯</summary><div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${forwardable(m) ? `<button type="button" class="msg-btn" onclick="forwardOwn(${m.id})">Переслать</button>` : ''}${selectable(m) ? `<button type="button" class="msg-btn" data-select-message="${m.id}">Выбрать</button>` : ''}${plain?.type==='text' ? `<button type="button" class="msg-btn" data-copy-message="${m.id}">Копировать текст</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из избранного" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div></details>` : ''}
+            ${!m.pending ? `<details class="message-menu"><summary title="Действия с сообщением" aria-label="Действия с сообщением">⋯</summary><div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${forwardable(m) ? `<button type="button" class="msg-btn" onclick="forwardOwn(${m.id})">Переслать</button>` : ''}${selectable(m) ? `<button type="button" class="msg-btn" data-select-message="${m.id}">Выбрать</button>` : ''}${plain?.type==='text' ? `<button type="button" class="msg-btn" data-copy-message="${m.id}">Копировать текст</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из отмеченных" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div></details>` : ''}
             ${currentRoom===0 && m.source_room_name ? `<button type="button" class="favorite-source" onclick="openRoom(${m.source_room_id})">↗ ${esc(m.source_room_name)}</button>` : ''}
             <div class="msg-text">${body}</div>
             ${(m.reactions || []).length ? `<div class="msg-reactions">${m.reactions.map(reaction=>`<button type="button" class="msg-reaction ${reaction.mine?'mine':''}" aria-label="${esc(reaction.emoji)} ${reaction.count}" onclick="toggleReaction(${m.id},${JSON.stringify(reaction.emoji)},${reaction.mine})">${esc(reaction.emoji)} ${reaction.count}</button>`).join('')}</div>` : ''}
@@ -1953,7 +1993,8 @@
             <summary><span>${esc(community.name)}</span>${community.joined && community.creator_id===ME ? `<button type="button" title="Создать чат в сообществе" onclick="event.stopPropagation();createCommunityRoom(${community.id})">＋</button><button type="button" title="Удалить сообщество" onclick="event.stopPropagation();deleteCommunity(${community.id})">🗑</button>` : ''}${community.joined && community.creator_id!==ME ? `<button type="button" title="Выйти из сообщества" onclick="event.stopPropagation();leaveCommunity(${community.id})">⎋</button>` : ''}</summary>
             ${community.joined ? (community.rooms.map(room=>`<div class="community-room" data-room-id="${room.id}" data-kind="group" data-preference="${esc(rooms.find(item=>item.id===room.id)?.preference_state || 'normal')}" data-unread="${rooms.find(item=>item.id===room.id)?.unread_count ? 1:0}" onclick="openRoom(${room.id})"># ${esc(room.name)}</div>`).join('') || '<div class="muted community-empty">Нет чатов</div>') : `<button type="button" onclick="joinCommunity(${community.id})">Вступить в сообщество</button>`}
           </details>`).join('');
-        const markup = rooms.length ? rooms.map(r => {
+        paintSavedRoom();
+        const markup = rooms.length ? rooms.filter(r=>!r.is_saved).map(r => {
           const unreadCount = (r.unread_count ?? 0);
           const preference = r.preference_state || 'normal';
           const colors = roomColors[r.id] || {};
@@ -2101,14 +2142,49 @@
   };
   window.addEventListener('error', event => console.error('[chat] client error', event.error || event.message));
 
-  // Drafts stay in this tab's memory; no plaintext is written to storage.
+  // Plaintext exists only in this tab's memory; cross-device draft storage is encrypted.
   const drafts=new Map(), editSessions=new Map();
+  let sendingDraftRoom=null;
   const composerInput=document.getElementById('msg-input');
   const editBar=document.getElementById('edit-bar');
   const editPreview=document.getElementById('edit-preview');
   const editCancel=document.getElementById('edit-cancel');
   const sendMessageButton=document.getElementById('send-message');
   const emojiPicker=document.getElementById('emoji-picker');
+  const draftState=document.getElementById('draft-sync-state');
+  const draftStatusText=document.getElementById('draft-sync-text');
+  const draftConflictActions=document.getElementById('draft-conflict-actions');
+  const draftKeepLocal=document.getElementById('draft-keep-local');
+  const draftUseRemote=document.getElementById('draft-use-remote');
+  const draftSync=window.createChatDraftSync({
+    S,me:ME,api,encode:b64encode,decode:b64decode,privateKey:()=>myPriv,
+    canApply:rid=>sendingDraftRoom!==rid,
+    apply:(rid,draft)=>{
+      if(draft)drafts.set(rid,draft);else drafts.delete(rid);
+      if(currentRoom===rid&&!activeEdit()&&sendingDraftRoom!==rid){
+        composerInput.value=draft?.text||'';
+        setReply(draft?.reply||null);
+        updateComposer();
+      }
+    },
+    onStatus:rid=>{if(rid===currentRoom)renderDraftStatus();}
+  });
+  function renderDraftStatus(){
+    const state=currentRoom&&identity?draftSync.report(currentRoom):{kind:'idle',text:''};
+    draftState.hidden=!state.text;draftState.dataset.state=state.kind;
+    draftStatusText.textContent=state.text;draftConflictActions.hidden=state.kind!=='conflict';
+    draftUseRemote.disabled=state.remoteReadable===false;
+  }
+  draftKeepLocal.onclick=()=>{
+    if(currentRoom&&sendingDraftRoom!==currentRoom&&confirm('Заменить черновик с другого устройства этой версией?'))draftSync.resolve(currentRoom,true);
+  };
+  draftUseRemote.onclick=()=>{
+    if(currentRoom&&sendingDraftRoom!==currentRoom&&confirm('Отказаться от локальных изменений и открыть черновик с другого устройства?'))draftSync.resolve(currentRoom,false);
+  };
+  window.addEventListener('pagehide',()=>{
+    if(!activeEdit())saveNormalDraft(currentRoom);
+    draftSync.pagehide();
+  });
   let toastTimer=0;
   function showActionToast(text){
     const toast=document.getElementById('chat-action-toast');
@@ -2117,9 +2193,10 @@
   }
   function activeEdit(){return editSessions.get(currentRoom)||null;}
   function saveNormalDraft(roomId){
-    if(!roomId)return;
+    if(!roomId||activeEdit())return;
     if(composerInput.value||reply)drafts.set(roomId,{text:composerInput.value,reply});
     else drafts.delete(roomId);
+    draftSync.stage(roomId,drafts.get(roomId)||null);
   }
   function restoreNormalDraft(roomId){
     const draft=drafts.get(roomId);
@@ -2262,7 +2339,7 @@
     if(activeEdit())activeEdit().text=composerInput.value;
     renderComposerMode();
   }
-  composerInput.addEventListener('input', updateComposerTextState);
+  composerInput.addEventListener('input',()=>{updateComposerTextState();if(!activeEdit())saveNormalDraft(currentRoom);});
   composerInput.addEventListener('keydown', event=>{
     if(event.key!=='ArrowUp'||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||
        event.isComposing||composerInput.value||reply||activeEdit()||!currentRoom||!identity)return;
@@ -2279,7 +2356,7 @@
     document.querySelectorAll('#input-bar button').forEach(b=>b.disabled=!currentRoom || !identity);
     renderVoiceComposer();
     renderAttachmentQueue();
-    updateComposerTextState();
+    updateComposerTextState();renderDraftStatus();
   }
   function switchComposer(nextRoom){
     document.body.classList.remove('global-search-open');
@@ -2305,7 +2382,7 @@
       switchComposer(roomId); beforeId=null; currentRoom=roomId;
       activePinnedMessageId = null;
       keepMessagesAtBottom = true; updateComposer();
-      document.getElementById('chat-title').textContent='Избранное';
+      document.getElementById('chat-title').textContent='Отмеченные сообщения';
       currentMessages=[]; document.body.classList.add('in-room');
       document.getElementById('members-panel').style.display='none'; membersPanelVisible=false;
       document.getElementById('input-bar').hidden=true;
@@ -2374,15 +2451,18 @@
     header.classList.toggle('has-room-cover', Boolean(room?.cover_url));
     const transfer=document.getElementById('transfer-room'), cover=document.getElementById('room-cover-control');
     const removeCover=document.getElementById('remove-room-cover');
-    transfer.hidden=!(room && room.creator_id===ME && room.is_private && !room.community_id);
-    cover.hidden=!(room && room.can_manage_room && room.is_private && !room.community_id);
+    transfer.hidden=!(room && !room.is_saved && room.creator_id===ME && room.is_private && !room.community_id);
+    cover.hidden=!(room && !room.is_saved && room.can_manage_room && room.is_private && !room.community_id);
     removeCover.hidden=cover.hidden || !room?.cover_url;
     document.getElementById('room-header-menu').hidden=!room || room.is_favorites;
-    document.getElementById('room-info').disabled=!room || room.is_favorites;
+    document.getElementById('room-info').disabled=!room || room.is_favorites || room.is_saved;
+    document.getElementById('room-menu-members').hidden=Boolean(room?.is_saved);
     document.body.classList.toggle('chat-direct',Boolean(room && !room.is_group && room.is_private));
-    document.getElementById('room-avatar').innerHTML=room ? avatarMarkup(room.avatar_url || room.cover_url,room.avatar_id || room.id,room.name) : '';
-    document.getElementById('room-member-count').textContent=room && !room.is_group && room.is_private ? 'Личный чат' :
+    document.getElementById('room-avatar').innerHTML=room ? (room.is_saved?savedRoomIcon():avatarMarkup(room.avatar_url || room.cover_url,room.avatar_id || room.id,room.name)) : '';
+    document.getElementById('room-member-count').textContent=room?.is_saved?'Личные заметки и файлы':room && !room.is_group && room.is_private ? 'Личный чат' :
       (room?.member_count ? `${room.member_count} участников` : (room?.is_group ? 'Группа' : room ? 'Чат' : ''));
+    if(room?.is_saved)document.getElementById('typing-label').textContent='';
+    paintSavedRoom();
     transfer.onclick=async()=>{
       try {
         const members=await api(`/api/rooms/${room.id}/members`);
@@ -2620,8 +2700,9 @@
     if(activeEdit()){await saveEdit();return;}
     const input = document.getElementById('msg-input'), text = input.value.trim(), rid = currentRoom;
     if (!text || busy || !rid || !identity) return;
-    busy = true;
+    busy = true;sendingDraftRoom=rid;
     const quoted=reply;
+    saveNormalDraft(rid);
     keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
     try {
       beforeId=null;await send(rid,{type:'text',text,...(quoted?{reply:quoted}:{})});
@@ -2629,9 +2710,10 @@
       if(currentRoom===rid&&!activeEdit()){
         if(reply===quoted)setReply(null);
         if(input.value.trim()===text){input.value='';updateComposerTextState();}
-      }else if(drafts.get(rid)?.text.trim()===text&&drafts.get(rid)?.reply===quoted)drafts.delete(rid);
+        saveNormalDraft(rid);
+      }else if(drafts.get(rid)?.text.trim()===text&&drafts.get(rid)?.reply===quoted){drafts.delete(rid);draftSync.stage(rid,null);}
     }
-    catch(e){alert(e.message);} finally {busy=false;}
+    catch(e){alert(e.message);} finally {busy=false;sendingDraftRoom=null;}
   };
   async function sendFile(file,options={}){
     const rid=options.roomId || currentRoom;
@@ -2649,7 +2731,7 @@
     if(file.size>512*1024 || file.type==='image/gif' || file.name.toLocaleLowerCase().endsWith('.gif'))await sendLargeAttachment(rid,file,quoted,displayMode,extra);
     else await send(rid,{type:'file',name:file.name,mime:file.type||'application/octet-stream',display_mode:displayMode,size:file.size,data_b64:b64encode(new Uint8Array(await file.arrayBuffer())),...extra,...(quoted?{reply:quoted}:{})});
     if (currentRoom===rid && keepMessagesAtBottom) stickToBottomSoon();
-    if(currentRoom===rid && reply===quoted)setReply(null);
+    if(currentRoom===rid && reply===quoted){setReply(null);if(!activeEdit())saveNormalDraft(rid);}
   }
   // Microphone permission is requested only by the explicit Record button.
   // Draft audio is kept in this tab, and no bytes are uploaded before Send.
@@ -2862,6 +2944,7 @@
   dropTarget.addEventListener('drop',e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;dropTarget.classList.remove('chat-drop-active');if(activeEdit()){showActionToast('Сначала завершите редактирование.');return;}for(const file of e.dataTransfer.files)if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);renderAttachmentQueue();});
   window.setupBroadcast({api,send,refresh,ready:()=>Boolean(identity)});
   try {await initIdentity();} catch(e) {offerNewDeviceKey('Не удалось загрузить ключ: '+e.message+' Нажмите «Сгенерировать ключ», чтобы создать ключ на этом устройстве.');}
+  await draftSync.start();
   updateComposer();
   await Promise.all([loadRooms(),loadContacts(),loadFavorites()]);
   const query=new URLSearchParams(location.search);
@@ -2879,8 +2962,9 @@
   if(socket){
     socket.on('chat_refresh',async(data={})=>{
       if (data.room_id) pendingRoomNotifications.set(Number(data.room_id), data.sender_id == null ? null : Number(data.sender_id));
+      else await draftSync.pull();
       await loadRooms();
-      if(data.sender_id!==ME&&Number(data.room_id)===currentRoom)await refresh();
+      if(Number(data.room_id)===currentRoom&&(data.sender_id!==ME||rooms.some(room=>room.id===currentRoom&&room.is_saved)))await refresh();
       const newUnread=rooms.some(r=>r.id!==currentRoom&&Number(r.unread_count||0)>0);
       if(newUnread)document.title='🟢 Новое сообщение · Чаты';
     });
@@ -2888,10 +2972,10 @@
       if(!document.hidden && Number(data?.room_id)===currentRoom)refresh();
       else loadRooms();
     });
-    socket.on('connect',()=>{audioUnlocked=false;refresh();});
+    socket.on('connect',()=>{audioUnlocked=false;refresh();draftSync.pull().then(loadRooms);});
   }
   document.addEventListener('visibilitychange',()=>{
-    if(!document.hidden){document.title='Чаты · IT Inventory';refresh();}
+    if(!document.hidden){document.title='Чаты · IT Inventory';refresh();draftSync.pull().then(loadRooms);}
   });
-  setInterval(()=>{if(!document.hidden){refresh();loadRooms();}},15000);
+  setInterval(()=>{if(!document.hidden){refresh();draftSync.pull().then(loadRooms);}},15000);
 })().catch(e=>{document.getElementById('sync-label').textContent='Чат: '+e.message;});

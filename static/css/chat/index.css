@@ -875,3 +875,24 @@ body.global-search-open:not(.in-room) #room-history-search,body.global-search-op
 body.global-search-open:not(.in-room) #messages{display:none;}
 body.global-search-open:not(.in-room) #chat-tools{flex:1;max-height:none;overflow:auto;}
 body.global-search-open:not(.in-room) #history-results{max-height:none;}
+
+/* Saved Messages is a self-chat, separate from bookmarked messages. */
+.saved-room-entry{display:flex;align-items:center;gap:12px;margin:6px 6px 2px;padding:10px 12px;border:1px solid transparent;border-radius:13px;background:var(--panel);color:var(--text);text-align:left;cursor:pointer;min-width:0;flex:none;}
+.saved-room-entry:hover,.saved-room-entry[aria-current="true"]{background:var(--chat-row-selected);}
+.saved-room-entry[aria-current="true"]{border-color:color-mix(in srgb,var(--accent) 45%,transparent);}
+.saved-room-icon{display:inline-grid;place-items:center;flex:none;background:var(--accent);color:white;width:44px;height:44px;border-radius:50%;}
+.saved-room-icon svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round;}
+.saved-room-lines{display:grid;gap:4px;flex:1;min-width:0;}
+.saved-room-lines strong{font-size:14px;}
+.saved-room-lines small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px;}
+.saved-room-arrow{color:var(--muted);font-size:22px;}
+.saved-room-entry:disabled{opacity:.6;cursor:wait;}
+#room-avatar .saved-room-icon,.forward-room-choice .saved-room-icon{width:36px;height:36px;}
+#room-avatar .saved-room-icon svg,.forward-room-choice .saved-room-icon svg{width:21px;height:21px;}
+/* Private draft status and explicit conflict choices. */
+#draft-sync-state:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 12px;color:var(--muted);font-size:12px;background:var(--panel)}
+#draft-sync-state[data-state=conflict],#draft-sync-state[data-state=unreadable],#draft-sync-state[data-state=error]{color:#a16207;border-top:1px solid var(--border)}
+#draft-conflict-actions:not([hidden]){display:flex;gap:6px;flex-wrap:wrap}
+#draft-conflict-actions button{padding:5px 8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);color:var(--text);font:inherit;cursor:pointer}
+#draft-conflict-actions button:disabled{opacity:.5;cursor:not-allowed}
+body:not(.in-room) #draft-sync-state,body.message-selecting #draft-sync-state{display:none!important}
