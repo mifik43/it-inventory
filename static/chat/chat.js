@@ -53,6 +53,9 @@
   let communitiesCache = [];
   const knownRoomMessageIds = new Map();
   const pendingRoomNotifications = new Map();
+  const roomPreviews = new Map();
+  let roomFilter = 'all';
+  let lastRoomMarkup = null;
   let identity, myPriv, legacy = [], sequence = 0;
   const slot = 'chat.identity.' + ME;
   const soundSettingsKey = 'chat.sound.' + ME;
@@ -336,19 +339,25 @@
   let suppressScrollUpdates = false;
   let suppressScrollTimer = 0;
   const messagesBox = document.getElementById('messages');
+  function updateLatestButton() {
+    const awayFromBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight > 120;
+    document.getElementById('latest').hidden = currentRoom === null || (!beforeId && !awayFromBottom);
+  }
   messagesBox?.addEventListener('scroll', () => {
     if (suppressScrollUpdates) return;
     keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+    updateLatestButton();
   }, {passive: true});
   function appendLiveMessage(message) {
     if (!message || message.room_id !== currentRoom || currentMessages.some(item => item.id === message.id)) return;
+    // A paginated older page must not mix in messages from the newest page.
+    if (beforeId) { updateLatestButton(); return; }
     const wasAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
-    const previousHeight = messagesBox.scrollHeight;
     currentMessages.push({...message, plaintext:tryDecrypt(message, legacy)});
     keepMessagesAtBottom = wasAtBottom;
     renderMessages();
     if (wasAtBottom) stickToBottomSoon();
-    else messagesBox.scrollTop += messagesBox.scrollHeight - previousHeight;
+    else updateLatestButton();
   }
   socket?.on('new_message', appendLiveMessage);
   socket?.on('connect_error', error => console.error('[chat] Socket.IO:', error.message));
@@ -388,6 +397,7 @@
     suppressScrollUpdates = true;
     clearTimeout(suppressScrollTimer);
     box.scrollTop = box.scrollHeight;
+    updateLatestButton();
     requestAnimationFrame(() => {
       box.scrollTop = box.scrollHeight;
       requestAnimationFrame(() => {
@@ -408,7 +418,10 @@
   document.getElementById('older').onclick=()=>{
     if(currentMessages.length){beforeId=currentMessages[0].id;refresh();}
   };
-  document.getElementById('latest').onclick=()=>{beforeId=null;refresh();};
+  document.getElementById('latest').onclick=async()=>{
+    if(beforeId){beforeId=null;await refresh();}
+    scrollMessagesToBottom();
+  };
   async function refresh(){
     if (refreshInFlight) { refreshPending = true; return; }
     refreshInFlight = true;
@@ -459,7 +472,7 @@
         }
       }
       document.getElementById('older').hidden=list.length<40;
-      document.getElementById('latest').hidden=!beforeId;
+      updateLatestButton();
     }catch(e){if(sequence===seq)status(e.message);}
     finally {
       refreshInFlight = false;
@@ -701,6 +714,73 @@
     d.textContent = String(s ?? '');
     return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
+  function chatDate(value) {
+    if (!value) return null;
+    const raw = String(value);
+    const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : raw + 'Z');
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  function timeLabel(value) {
+    const date = chatDate(value);
+    return date ? date.toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : '';
+  }
+  function dayKey(date) {
+    return date ? [date.getFullYear(), date.getMonth(), date.getDate()].join('-') : '';
+  }
+  function dayLabel(date) {
+    if (!date) return '';
+    const now = new Date(), yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    if (dayKey(date) === dayKey(now)) return 'Сегодня';
+    if (dayKey(date) === dayKey(yesterday)) return 'Вчера';
+    return date.toLocaleDateString('ru-RU', {day:'numeric', month:'long', ...(date.getFullYear() !== now.getFullYear() ? {year:'numeric'} : {})});
+  }
+  function roomTimeLabel(room) {
+    if (!room.last_message_id) return '';
+    const date = chatDate(room.last_message_at), now = new Date();
+    if (!date) return '';
+    return dayKey(date) === dayKey(now) ? timeLabel(room.last_message_at)
+      : date.toLocaleDateString('ru-RU', {day:'2-digit', month:'2-digit', ...(date.getFullYear()!==now.getFullYear()?{year:'2-digit'}:{})});
+  }
+  function previewSignature(id, edited) { return String(id || 0) + ':' + (edited || ''); }
+  function summarizePreview(message) {
+    const plain = message.ciphertext ? tryDecrypt(message, []) : null;
+    let text;
+    if (plain?.type === 'text') text = plain.text || 'Сообщение';
+    else if (plain?.type === 'file') text = '📎 ' + (plain.name || 'Вложение');
+    else if (plain?.type === 'poll') text = '📊 ' + (plain.poll?.question || 'Опрос');
+    else if (plain?.type === 'contact') text = '👤 ' + (plain.contact?.name || 'Контакт');
+    else if (message.message_type === 'file') text = '📎 Вложение';
+    else if (message.message_type === 'poll') text = '📊 Опрос';
+    else text = 'Зашифрованное сообщение';
+    const prefix = message.sender_id === ME ? 'Вы: ' : '';
+    return prefix + String(text).replace(/\s+/g,' ').trim().slice(0,160);
+  }
+  async function syncRoomPreviews(list) {
+    const joined = new Set(list.filter(room=>room.joined && room.last_message_id).map(room=>room.id));
+    for (const id of roomPreviews.keys()) if (!joined.has(id)) roomPreviews.delete(id);
+    if (!identity) { roomPreviews.clear(); return; }
+    const pending = list.filter(room=>joined.has(room.id) &&
+      roomPreviews.get(room.id)?.signature !== previewSignature(room.last_message_id, room.last_message_edited_at)).slice(0,30);
+    if (!pending.length) return;
+    try {
+      const items = await api('/api/rooms/previews?ids=' + pending.map(room=>room.id).join(','));
+      for (const item of items) {
+        if (!joined.has(item.room_id)) continue;
+        roomPreviews.set(item.room_id, {signature:previewSignature(item.id,item.edited_at),text:summarizePreview(item)});
+      }
+    } catch (error) {
+      // The room list remains usable on an older server or interrupted network.
+      console.warn('[chat] room previews unavailable',error.status || '');
+    }
+  }
+  function roomPreview(room) {
+    const draft = room.id !== currentRoom ? drafts.get(room.id)?.text?.trim() : '';
+    if (draft) return {text:'Черновик: '+draft.replace(/\s+/g,' ').slice(0,160),draft:true};
+    const cached = roomPreviews.get(room.id);
+    if (cached?.signature === previewSignature(room.last_message_id,room.last_message_edited_at)) return cached;
+    return {text:!room.joined ? 'Открытый чат' : room.last_message_id ? 'Зашифрованное сообщение' : 'Нет сообщений'};
+  }
   function firstLetter(s) {
     s = String(s || '?').trim();
     return s ? s[0].toUpperCase() : '?';
@@ -742,16 +822,37 @@
   function resetTools(){stopScan();setReply(null);search.value='';starredOnly.checked=false;}
   function filterRoomList() {
     const needle = roomSearch.value.trim().toLocaleLowerCase();
-    document.querySelectorAll('#rooms-list .room-item, #rooms-list .community-room').forEach(item => {
-      item.hidden = !item.textContent.toLocaleLowerCase().includes(needle);
+    const matchesKind = item => roomFilter === 'all' ||
+      (roomFilter === 'unread' && item.dataset.unread === '1') ||
+      roomFilter === item.dataset.kind;
+    const items = [...document.querySelectorAll('#rooms-list .room-item')];
+    items.forEach(item => {
+      item.hidden = !matchesKind(item) || !String(item.dataset.roomName||'').toLocaleLowerCase().includes(needle);
     });
     document.querySelectorAll('#rooms-list .community-item').forEach(group => {
       const matchesGroup = (group.querySelector(':scope > summary')?.textContent || '').toLocaleLowerCase().includes(needle);
-      const visibleRooms = [...group.querySelectorAll('.community-room')].some(room => !room.hidden);
-      group.hidden = Boolean(needle) && !matchesGroup && !visibleRooms;
+      const children = [...group.querySelectorAll('.community-room')];
+      children.forEach(item => {
+        item.hidden = !matchesKind(item) || !(matchesGroup || item.textContent.toLocaleLowerCase().includes(needle));
+      });
+      const visibleRooms = children.some(room => !room.hidden);
+      group.hidden = !visibleRooms && !(roomFilter === 'all' && matchesGroup);
       if (needle && !group.hidden) group.open = true;
     });
+    const empty = document.getElementById('room-list-empty');
+    empty.textContent = needle || roomFilter !== 'all' ? 'Подходящих чатов нет' : 'Чатов пока нет';
+    empty.hidden = items.some(item=>!item.hidden) ||
+      [...document.querySelectorAll('#rooms-list .community-item')].some(item=>!item.hidden);
   }
+  document.getElementById('room-filters').addEventListener('click', event => {
+    const filter = event.target.closest('[data-filter]');
+    if (!filter) return;
+    roomFilter = filter.dataset.filter;
+    document.querySelectorAll('#room-filters [data-filter]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(button===filter));
+    });
+    filterRoomList();
+  });
   function applyRoomColors(roomId, colors) {
     for (const key of ['text', 'background']) {
       if (colors[key] && !/^#[0-9a-f]{6}$/i.test(colors[key])) return;
@@ -919,11 +1020,13 @@
     const anchorId = anchor?.id;
     const anchorOffset = anchor ? anchor.getBoundingClientRect().top - box.getBoundingClientRect().top : 0;
     blobUrls.forEach(url => URL.revokeObjectURL(url)); blobUrls = [];
-    if (!currentRoom){box.textContent='Выберите чат';return;}
+    if (currentRoom===null){box.innerHTML='<div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div>';updateLatestButton();return;}
     if (!currentMessages.length) {
       box.innerHTML = '<div class="empty-chat">Сообщений пока нет</div>';
+      updateLatestButton();
       return;
     }
+    let previousDay = null, previousMessage = null;
     box.innerHTML = currentMessages.map(m => {
       const plain = m.plaintext || tryDecrypt(m);
       const mine = m.sender_id === ME;
@@ -963,18 +1066,23 @@
         body = '<i class="muted">🔒 Нет подходящего ключа для этого сообщения</i>';
       }
       const forwarded=plain?.forward;
-      return `
-        <div id="message-${m.id}" class="msg ${mine ? 'mine' : ''}">
+      const date=chatDate(m.created_at), day=dayKey(date);
+      const newDay=day && day!==previousDay;
+      const grouped=!newDay && previousMessage && previousMessage.sender_id===m.sender_id &&
+        date && previousMessage.date && Math.abs(date-previousMessage.date)<5*60*1000;
+      previousDay=day; previousMessage={sender_id:m.sender_id,date};
+      return `${newDay ? `<div class="message-date"><span>${esc(dayLabel(date))}</span></div>` : ''}
+        <div id="message-${m.id}" class="msg ${mine ? 'mine' : ''} ${grouped?'grouped':''}">
           ${avatarMarkup(m.sender_avatar, m.sender_id, mine ? 'Я' : (m.sender_display_name || m.sender_username || m.sender_id))}
           <div class="msg-body">
             <div class="msg-head">
               <b>${esc(mine ? 'Вы' : (m.sender_display_name || m.sender_username || m.sender_id))}</b>
-              <span class="muted">${(m.created_at || '').slice(11, 16)}</span>${m.edited_at ? '<span class="muted">изменено</span>' : ''}
-              ${m.pending ? '<span class="muted">⏳</span>' : ''}
+              <span class="muted">${esc(timeLabel(m.created_at))}</span>${m.edited_at ? '<span class="muted">изменено</span>' : ''}
+              ${m.pending ? '<span class="muted" title="Отправляется">⏳</span>' : mine ? '<span class="message-sent" title="Сохранено в чате" aria-label="Отправлено">✓</span>' : ''}
             </div>
             ${plain?.reply ? `<button type="button" class="reply-quote" data-jump-message="${Number(plain.reply.id)||0}" ${Number(plain.reply.id)>0?'':'disabled'} aria-label="Перейти к исходному сообщению">${esc(plain.reply.author)}: ${esc(plain.reply.quote)}</button>` : ''}
             ${forwarded ? `<div class="forward-label">↗ Переслано от ${esc(forwarded.author)} · ${esc(forwarded.room)}</div>` : ''}
-            ${!m.pending ? `<div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${plain?.type==='text' && currentRoom!==0 ? `<button type="button" class="msg-btn" onclick="forwardOwn(${m.id})">Переслать</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из избранного" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div>` : ''}
+            ${!m.pending ? `<details class="message-menu"><summary title="Действия с сообщением" aria-label="Действия с сообщением">⋯</summary><div class="msg-actions">${plain ? `<button class="msg-btn" data-reply="${m.id}">Ответить</button>` : ''}${plain?.type==='text' && currentRoom!==0 ? `<button type="button" class="msg-btn" onclick="forwardOwn(${m.id})">Переслать</button>` : ''}${['👍','❤️','😂','😮','😢','🎉'].map(emoji=>`<button type="button" class="msg-btn" aria-label="Поставить реакцию ${emoji}" onclick="toggleReaction(${m.id},${JSON.stringify(emoji)},false)">${emoji}</button>`).join('')}<button class="msg-btn ${starred ? 'on' : ''}" title="Добавить/убрать из избранного" onclick="toggleFavorite(${m.id})">★</button><button type="button" class="msg-btn" aria-label="${m.pinned ? 'Открепить' : 'Закрепить'} сообщение" onclick="togglePinnedMessage(${m.id})">${m.pinned ? '📌 Открепить' : '📌 Закрепить'}</button>${mine ? `<button class="msg-btn del" title="Удалить у всех" onclick="window.deleteOwn(${m.id})">Удалить у всех</button>${plain?.type === 'text' ? `<button class="msg-btn" onclick="window.editOwn(${m.id})">Изменить</button>` : ''}` : ''}</div></details>` : ''}
             ${currentRoom===0 && m.source_room_name ? `<button type="button" class="favorite-source" onclick="openRoom(${m.source_room_id})">↗ ${esc(m.source_room_name)}</button>` : ''}
             <div class="msg-text">${body}</div>
             ${(m.reactions || []).length ? `<div class="msg-reactions">${m.reactions.map(reaction=>`<button type="button" class="msg-reaction ${reaction.mine?'mine':''}" aria-label="${esc(reaction.emoji)} ${reaction.count}" onclick="toggleReaction(${m.id},${JSON.stringify(reaction.emoji)},${reaction.mine})">${esc(reaction.emoji)} ${reaction.count}</button>`).join('')}</div>` : ''}
@@ -989,7 +1097,23 @@
         box.scrollTop += restored.getBoundingClientRect().top - box.getBoundingClientRect().top - anchorOffset;
       }
     }
+    updateLatestButton();
   }
+
+  document.getElementById('messages').addEventListener('toggle', event => {
+    if (event.target.matches('.message-menu[open]')) {
+      document.querySelectorAll('.message-menu[open]').forEach(menu=>{if(menu!==event.target)menu.open=false;});
+    }
+  }, true);
+  document.getElementById('messages').addEventListener('click', event=>{
+    if(event.target.closest('.message-menu .msg-btn')) event.target.closest('.message-menu').open=false;
+  });
+  document.addEventListener('click', event=>{
+    if(!event.target.closest('.message-menu'))document.querySelectorAll('.message-menu[open]').forEach(menu=>menu.open=false);
+  });
+  document.addEventListener('keydown', event=>{
+    if(event.key==='Escape')document.querySelectorAll('.message-menu[open]').forEach(menu=>menu.open=false);
+  });
 
   async function deleteOwn(id) {
     if (!confirm('Удалить сообщение у всех участников? Это действие необратимо.')) return;
@@ -1026,21 +1150,26 @@
           knownRoomMessageIds.set(room.id, lastMessageId);
         }
         rooms.sort((a,b) => Number(b.is_broadcast)-Number(a.is_broadcast) || Number(b.last_message_id||0)-Number(a.last_message_id||0) || b.id-a.id);
+        await syncRoomPreviews(rooms);
         const communityMarkup = communities.map(community => `
           <details class="community-item" open>
             <summary><span>${esc(community.name)}</span>${community.joined && community.creator_id===ME ? `<button type="button" title="Создать чат в сообществе" onclick="event.stopPropagation();createCommunityRoom(${community.id})">＋</button><button type="button" title="Удалить сообщество" onclick="event.stopPropagation();deleteCommunity(${community.id})">🗑</button>` : ''}${community.joined && community.creator_id!==ME ? `<button type="button" title="Выйти из сообщества" onclick="event.stopPropagation();leaveCommunity(${community.id})">⎋</button>` : ''}</summary>
-            ${community.joined ? (community.rooms.map(room=>`<div class="community-room" onclick="openRoom(${room.id})"># ${esc(room.name)}</div>`).join('') || '<div class="muted community-empty">Нет чатов</div>') : `<button type="button" onclick="joinCommunity(${community.id})">Вступить в сообщество</button>`}
+            ${community.joined ? (community.rooms.map(room=>`<div class="community-room" data-kind="group" data-unread="${rooms.find(item=>item.id===room.id)?.unread_count ? 1:0}" onclick="openRoom(${room.id})"># ${esc(room.name)}</div>`).join('') || '<div class="muted community-empty">Нет чатов</div>') : `<button type="button" onclick="joinCommunity(${community.id})">Вступить в сообщество</button>`}
           </details>`).join('');
         const markup = rooms.length ? rooms.map(r => {
           const unreadCount = r.id === currentRoom && !document.hidden ? 0 : (r.unread_count ?? 0);
           const colors = roomColors[r.id] || {};
           const roomStyle = [colors.text ? `--room-text:${colors.text}` : '', colors.background ? `--room-bg:${colors.background}` : ''].filter(Boolean).join(';');
           const presetIndex = colorPresets.findIndex(p=>p.text===colors.text && p.background===colors.background);
+          const preview = roomPreview(r);
+          const kind = r.is_group || r.is_broadcast || !r.is_private ? 'group' : 'direct';
           return `
-      <div class="room-item ${r.id === currentRoom ? 'active' : ''} ${r.is_broadcast ? 'broadcast-room' : ''} ${unreadCount ? 'has-unread' : ''}" data-room-id="${r.id}" style="${roomStyle}">
-        <span class="room-name" onclick="openRoom(${r.id})">
-          ${r.is_broadcast ? '📣 ' : ''}${r.is_group ? '👥' : '💬'} ${esc(r.name)}${r.is_private ? ' 🔒' : ''}${unreadCount ? ` <b class="unread-badge" aria-label="${unreadCount} непрочитанных сообщений">${unreadCount}</b>` : ''}
-        </span>
+      <div class="room-item ${r.id === currentRoom ? 'active' : ''} ${r.is_broadcast ? 'broadcast-room' : ''} ${unreadCount ? 'has-unread' : ''}" data-room-id="${r.id}" data-room-name="${esc(r.name)}" data-kind="${kind}" data-unread="${unreadCount ? 1:0}" style="${roomStyle}">
+        <button type="button" id="room-open-${r.id}" class="room-open" onclick="openRoom(${r.id})" aria-label="Открыть чат ${esc(r.name)}">
+          <span class="room-avatar">${avatarMarkup(r.avatar_url || r.cover_url, r.avatar_id || r.id, r.name)}</span>
+          <span class="room-lines"><span class="room-top"><span class="room-name">${r.is_broadcast ? '📣 ' : ''}${esc(r.name)}${r.is_private ? ' <span class="room-lock" aria-label="Приватный">🔒</span>' : ''}</span><span class="room-time">${esc(roomTimeLabel(r))}</span></span>
+          <span class="room-bottom"><span class="room-preview ${preview.draft?'draft':''}">${esc(preview.text)}</span>${unreadCount ? `<b class="unread-badge" aria-label="${unreadCount} непрочитанных сообщений">${unreadCount>99?'99+':unreadCount}</b>` : ''}</span></span>
+        </button>
         <span class="room-actions">
           <details class="room-more-menu" onclick="event.stopPropagation()">
             <summary title="Действия с чатом" aria-label="Действия с чатом">⋮</summary>
@@ -1048,7 +1177,7 @@
               <button type="button" role="menuitem" onclick="event.stopPropagation();toggleRoomSound(${r.id})">${soundEnabled(r.id) ? '🔔 Выключить звук' : '🔕 Включить звук'}</button>
               ${unreadCount ? `<button type="button" role="menuitem" onclick="event.stopPropagation();markRoomRead(${r.id})">✓ Отметить прочитанным</button>` : ''}
               <button type="button" role="menuitem" onclick="event.stopPropagation();showRoomColors(${r.id})">🎨 Изменить цвета</button>
-              <button type="button" role="menuitem" onclick="event.stopPropagation();showPinnedMessages()">📌 Закреплённые сообщения</button>
+              <button type="button" role="menuitem" onclick="event.stopPropagation();openRoomPinned(${r.id})">📌 Закреплённые сообщения</button>
               ${r.creator_id === ME ? `<button type="button" role="menuitem" onclick="event.stopPropagation();deleteRoom(${r.id})">🗑 Удалить чат</button>` : `<button type="button" role="menuitem" onclick="event.stopPropagation();leaveRoom(${r.id})">⎋ Выйти из чата</button>`}
             </div>
           </details>
@@ -1067,18 +1196,19 @@
           </details>
         </span>
       </div>`;
-        }).join('') : '<div class="muted" data-ui="padding-12px-16px">Чатов пока нет</div>';
-        const fullMarkup = '<div class="communities-list">'+communityMarkup+'</div>'+markup;
+        }).join('') : '';
+        const fullMarkup = markup+'<div class="communities-list">'+communityMarkup+'</div>';
         const openedColorControls = [...el.querySelectorAll('.room-color-control[open]')].map(item => item.id);
-        if (el.innerHTML !== fullMarkup) {
+        const openedRoomMenus = [...el.querySelectorAll('.room-more-menu[open]')].map(item => item.closest('.room-item').dataset.roomId);
+        if (lastRoomMarkup !== fullMarkup) {
           const active = document.activeElement;
           const hadFocus = el.contains(active);
           const focusId = hadFocus ? active.id : '';
           const selectionStart = hadFocus && typeof active.selectionStart === 'number' ? active.selectionStart : null;
           const selectionEnd = hadFocus && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
           if (renderVersion !== roomListVersion) return;
-          if (renderVersion !== roomListVersion) return;
           el.innerHTML = fullMarkup;
+          lastRoomMarkup = fullMarkup;
           filterRoomList();
           if (focusId) {
             const replacement = document.getElementById(focusId);
@@ -1088,6 +1218,10 @@
           for (const id of openedColorControls) {
             const control = document.getElementById(id);
             if (control) control.open = true;
+          }
+          for (const id of openedRoomMenus) {
+            const menu = el.querySelector(`.room-item[data-room-id="${Number(id)}"] .room-more-menu`);
+            if (menu) menu.open = true;
           }
         }
       } catch (error) {
@@ -1195,7 +1329,7 @@
     sessionStorage.setItem('chat.room.'+ME, String(roomId));
     switchComposer(roomId); beforeId=null; currentRoom = roomId;
     activePinnedMessageId = null;
-    keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
+    keepMessagesAtBottom = true;
     updateComposer();
     document.getElementById('input-bar').hidden=false;
     document.getElementById('chat-title').textContent = room ? room.name : '';
@@ -1209,6 +1343,10 @@
     localStorage.setItem(readKey,String(Math.max(newest,Number(localStorage.getItem(readKey)||0))));
     await loadRooms();
   }
+  window.openRoomPinned = async function(roomId) {
+    if(currentRoom!==roomId) await openRoom(roomId);
+    if(currentRoom===roomId) showPinnedMessages();
+  };
   function showRoom(id) {
     if(!id) sessionStorage.removeItem('chat.room.'+ME);
     switchComposer(id); currentRoom = id; ++sequence; currentMessages = []; legacy = []; document.body.classList.remove('in-room');
@@ -1254,8 +1392,10 @@
     removeCover.hidden=cover.hidden || !room?.cover_url;
     document.getElementById('room-header-menu').hidden=!room || room.is_favorites;
     document.getElementById('room-info').disabled=!room || room.is_favorites;
-    document.getElementById('room-member-count').textContent=room?.member_count
-      ? `${room.member_count} участников` : (room?.is_group ? 'Группа' : room ? 'Личный чат' : '');
+    document.body.classList.toggle('chat-direct',Boolean(room && !room.is_group && room.is_private));
+    document.getElementById('room-avatar').innerHTML=room ? avatarMarkup(room.avatar_url || room.cover_url,room.avatar_id || room.id,room.name) : '';
+    document.getElementById('room-member-count').textContent=room && !room.is_group && room.is_private ? 'Личный чат' :
+      (room?.member_count ? `${room.member_count} участников` : (room?.is_group ? 'Группа' : room ? 'Чат' : ''));
     transfer.onclick=async()=>{
       try {
         const members=await api(`/api/rooms/${room.id}/members`);

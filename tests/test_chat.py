@@ -164,6 +164,15 @@ def test_encrypted_delivery(chat):
             base64.b64decode(msg["envelope"])
         )
         assert SecretBox(unwrapped).decrypt(base64.b64decode(msg["ciphertext"])) == text
+        response = c.get(f"/chat/api/rooms/previews?ids={rid}")
+        assert response.status_code == 200 and response.cache_control.no_store
+        preview = response.json[0]
+        assert preview["id"] == stored_message_id and "file_envelope" not in preview
+        assert text.decode() not in response.get_data(as_text=True)
+        preview_key = Box(k, keys[0].public_key).decrypt(base64.b64decode(preview["envelope"]))
+        assert SecretBox(preview_key).decrypt(base64.b64decode(preview["ciphertext"])) == text
+    assert b.get("/chat/api/rooms").json[0]["unread_count"] == 1
+    assert signed_in(app, 3).get(f"/chat/api/rooms/previews?ids={rid}").json == []
     with app.app_context():
         db.session.remove()
         stored_message = db.session.get(ChatMessage, stored_message_id)
@@ -172,6 +181,7 @@ def test_encrypted_delivery(chat):
         assert a.get(url).json[0]["id"] == stored_message_id
     assert a.delete(f"/chat/api/rooms/{rid}/members/2").status_code == 200
     assert b.get(url).status_code == 403
+    assert b.get(f"/chat/api/rooms/previews?ids={rid}").json == []
     assert a.post(url, json=packet).status_code == 409
 
 
@@ -581,6 +591,25 @@ def test_room_list_is_ordered_by_latest_message(chat):
     assert response.json[0]['last_message_id'] > response.json[1]['last_message_id']
 
 
+def test_room_previews_are_bounded_and_require_joined_room(chat):
+    app, _ = chat
+    owner, outsider = signed_in(app, 1), signed_in(app, 3)
+    room = owner.post('/chat/api/rooms', json={'name':'Общий','is_group':True,'is_private':False}).json['id']
+    with app.app_context():
+        large = ChatMessage(room_id=room, sender_id=1, ciphertext='x' * 70000,
+                            message_type='file', counter=1, key_version=-1)
+        db.session.add(large)
+        db.session.commit()
+        message_id = large.id
+    assert outsider.get(f'/chat/api/rooms/previews?ids={room}').json == []
+    preview = owner.get(f'/chat/api/rooms/previews?ids={room}').json[0]
+    assert preview['id'] == message_id and preview['message_type'] == 'file'
+    assert 'ciphertext' not in preview and 'envelope' not in preview
+    assert owner.get('/chat/api/rooms/previews?ids=' + ','.join(map(str, range(1,32)))).status_code == 400
+    assert owner.get('/chat/api/rooms/previews?ids=bad').status_code == 400
+    assert app.test_client().get(f'/chat/api/rooms/previews?ids={room}').status_code == 401
+
+
 def test_room_read_cursor_syncs_across_requests_and_reports_unread_counts(chat):
     app, _ = chat
     owner, recipient = signed_in(app, 1), signed_in(app, 2)
@@ -749,7 +778,11 @@ def test_message_edit_is_author_only_and_keeps_ciphertext_opaque(chat):
         'keys': keys, 'envelopes': {'1': base64.b64encode(b'C' * 72).decode(), '2': base64.b64encode(b'D' * 72).decode()}, 'ciphertext': base64.b64encode(b'E' * 60).decode(),
     })
     assert updated.status_code == 200
-    assert recipient.get(f'/chat/api/rooms/{room_id}/messages').json[0]['edited_at'] is not None
+    edited_at = recipient.get(f'/chat/api/rooms/{room_id}/messages').json[0]['edited_at']
+    assert edited_at is not None
+    listed = next(room for room in recipient.get('/chat/api/rooms').json if room['id'] == room_id)
+    assert listed['last_message_edited_at'] == edited_at
+    assert recipient.get(f'/chat/api/rooms/previews?ids={room_id}').json[0]['edited_at'] == edited_at
     assert recipient.patch(f'/chat/api/messages/{message_id}', json={
         'keys': keys, 'envelopes': {'1': base64.b64encode(b'C' * 72).decode(), '2': base64.b64encode(b'D' * 72).decode()}, 'ciphertext': base64.b64encode(b'F' * 60).decode(),
     }).status_code == 404
@@ -970,6 +1003,8 @@ def test_avatar_upload_is_validated_private_and_keeps_account_active(chat, tmp_p
     assert client.get('/users/avatar/1').status_code == 200
     dm = client.post('/chat/api/dm/2').json['id']
     assert client.get(f'/chat/api/rooms/{dm}/members').json[0]['avatar'] == '/users/avatar/1'
+    recipient_room = next(room for room in signed_in(app, 2).get('/chat/api/rooms').json if room['id'] == dm)
+    assert recipient_room['avatar_url'] == '/users/avatar/1'
     assert client.get(f'/chat/api/rooms/{dm}/messages').status_code == 200
     assert app.test_client().get('/users/avatar/1').status_code == 401
 
