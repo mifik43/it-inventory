@@ -8,7 +8,9 @@ import socket
 import time
 from datetime import timedelta
 import os
-from sqlalchemy import func
+from sqlalchemy import func, text
+from sqlalchemy.exc import SQLAlchemyError
+from contextlib import suppress
 
 from flask_socketio import SocketIO
 
@@ -386,6 +388,18 @@ def _collect_kkm_stats():
                     stats['terminal_ok'] += 1
 
     return stats
+
+@app.get('/healthz')
+def healthz():
+    # Minimal readiness for Compose, with no credentials or diagnostics exposed.
+    try:
+        db.session.execute(text('SELECT 1'))
+    except SQLAlchemyError:
+        with suppress(SQLAlchemyError):
+            db.session.rollback()
+        return {'status': 'unavailable'}, 503
+    return {'status': 'ok'}
+
 
 @app.route('/')
 def index():

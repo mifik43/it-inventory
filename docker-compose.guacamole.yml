@@ -1,7 +1,6 @@
 services:
   guac-init:
     image: guacamole/guacamole:1.6.0
-    container_name: it_inventory_guac_init
     user: "0:0"
     entrypoint: ["/bin/sh"]
     command: ["-c", "/opt/guacamole/bin/initdb.sh --postgresql > /initdb/001-guacamole.sql"]
@@ -11,7 +10,6 @@ services:
 
   guac-db:
     image: postgres:15
-    container_name: it_inventory_guac_db
     environment:
       POSTGRES_DB: guacamole_db
       POSTGRES_USER: guacamole_user
@@ -34,14 +32,12 @@ services:
 
   guacd:
     image: guacamole/guacd:1.6.0
-    container_name: it_inventory_guacd
     networks:
       - guac_backend_network
     restart: unless-stopped
 
   guacamole:
     image: guacamole/guacamole:1.6.0
-    container_name: it_inventory_guacamole
     depends_on:
       guac-db:
         condition: service_healthy
@@ -56,6 +52,13 @@ services:
       REMOTE_IP_VALVE_ENABLED: "true"
       JSON_ENABLED: "true"
       JSON_SECRET_KEY: ${GUACAMOLE_JSON_SECRET_KEY:?Set a random 32-character hexadecimal JSON auth key}
+    volumes:
+      - type: bind
+        source: ./docker/guacamole-access-log.sh
+        target: /opt/guacamole/entrypoint.d/850-redact-access-log.sh
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "127.0.0.1:8081:8080"
     healthcheck:

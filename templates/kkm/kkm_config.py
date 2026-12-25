@@ -4,8 +4,8 @@ import tempfile
 
 # Все данные ККМ хранятся в отдельной папке
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, "kkm_data")
-LOG_DIR = os.path.join(BASE_DIR, "logs")
+DATA_DIR = os.environ.get("KKM_DATA_DIR") or os.path.join(BASE_DIR, "kkm_data")
+LOG_DIR = os.environ.get("KKM_LOG_DIR") or os.path.join(BASE_DIR, "logs")
 
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)

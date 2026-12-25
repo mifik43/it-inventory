@@ -42,7 +42,7 @@ HTTP_CLIENT = httpx.Client(
 # --- РАБОТА С JSON-КЭШЕМ ТОПОЛОГИИ ОБОРУДОВАНИЯ ---
 def load_devices_cache():
     path = DEVICES_CACHE_FILE
-    if not os.path.exists(path):
+    if not os.path.exists(path) and not os.getenv('KKM_DATA_DIR'):
         path = os.path.join(BASE_DIR, 'devices_cache.json')
     try:
         with open(path, "r", encoding="utf-8") as f:

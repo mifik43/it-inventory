@@ -14,10 +14,13 @@ SIZE=0
 # Expose only timestamps, size and fixed stage names to the web application.
 write_status() {
     local file="$1" tmp
-    mkdir -p "$STATUS_DIR" || return 1
+    # Metadata only (no credentials or DB bytes); the non-root app reads it.
+    if [[ ! -d "$STATUS_DIR" ]]; then
+        mkdir -p -m 755 "$STATUS_DIR" || return 1
+    fi
     tmp="$(mktemp "$STATUS_DIR/.status.XXXXXXXX")" || return 1
     printf '{"time":%s,"stage":"%s","bytes":%s}\n' "$(date -u +%s)" "$STAGE" "$SIZE" > "$tmp" &&
-        mv -- "$tmp" "$STATUS_DIR/$file.json"
+        chmod 644 "$tmp" && mv -- "$tmp" "$STATUS_DIR/$file.json"
 }
 
 finish_backup() {
