@@ -256,7 +256,8 @@ def test_launch_from_passport_only_reads_vault_on_valid_post(app, remote_site):
     assert client.post(path, data={'csrf_token': 'ошибка'}).status_code == 400
     with app.app_context():
         assert VaultReadEvent.query.count() == 0
-    response = client.post(path, data={'csrf_token': token})
+    from tests.test_password_equipment import _launch_version
+    response = client.post(path, data={'csrf_token': token, 'profile_version': _launch_version(html, 1, 1)})
     assert response.status_code == 303 and response.location.startswith('https://gateway.example/guacamole/?data=')
     with app.app_context():
         assert VaultReadEvent.query.one().entry_id == 1

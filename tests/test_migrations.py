@@ -8,7 +8,7 @@ from flask import Flask
 from sqlalchemy import text
 
 from migrate_database import apply_sql_migrations
-from models import Organization, User, db
+from models import Device, DeviceEquipment, Organization, User, db
 
 
 @pytest.fixture()
@@ -41,7 +41,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         assert db.session.execute(text("SELECT to_regclass('public.users')")).scalar() is None
         apply_sql_migrations(app)
         # Simulate the original device_equipment table in this disposable database.
-        db.session.execute(text('ALTER TABLE device_equipment DROP COLUMN port, DROP COLUMN server_identity'))
+        db.session.execute(text('ALTER TABLE device_equipment DROP COLUMN port, DROP COLUMN server_identity, DROP COLUMN remote_options'))
         db.session.execute(text('DROP TABLE device_outages, device_monitors, device_profiles'))
         db.session.execute(text('DROP TABLE ip_reservations, ip_subnets'))
         db.session.execute(text('DROP TABLE deadline_events, service_deadlines'))
@@ -54,12 +54,18 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.add_all([
             Organization(id=1, name='Миграционный тест'),
             User(id=1, username='migration-test', password_hash='unused', organization_id=1),
+            Device(id=1, name='Legacy server', type='server', location='Fixture', organization_id=1),
         ])
+        db.session.flush()
+        db.session.execute(text("INSERT INTO device_equipment (device_id, kind, name, address) "
+                                "VALUES (1, 'SSH', 'Legacy SSH', 'legacy.example')"))
         db.session.commit()
 
         apply_sql_migrations(app)
         assert db.session.get(User, 1).username == 'migration-test'
-        db.session.execute(text('SELECT port, server_identity FROM device_equipment LIMIT 1'))
+        db.session.execute(text('SELECT port, server_identity, remote_options FROM device_equipment LIMIT 1'))
+        equipment = DeviceEquipment.query.one()
+        assert equipment.address == 'legacy.example' and equipment.kind == 'SSH' and equipment.remote_options is None
         db.session.execute(text('SELECT source FROM helpdesk_events LIMIT 1'))
         db.session.execute(text('SELECT push_muted FROM chat_room_preference LIMIT 1'))
         columns = set(db.session.execute(text("""

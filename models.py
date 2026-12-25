@@ -148,6 +148,7 @@ class DeviceEquipment(db.Model):
     address = Column(String(255))
     port = Column(Integer)
     server_identity = Column(String(2048))
+    remote_options = Column(db.JSON, nullable=True)  # Nonsecret, allowlisted profile settings.
     entry_id = Column(Integer, ForeignKey('password_entries.id', ondelete='SET NULL'), index=True)
     device = relationship('Device', backref=backref('equipment', cascade='all, delete-orphan'))
     entry = relationship('PasswordEntry', backref='equipment_links')

@@ -3,9 +3,8 @@ import hashlib
 import hmac
 import json
 import re
-import secrets
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -34,6 +33,7 @@ from models import (
     PrinterEvent,
     VaultReadEvent,
 )
+from templates.auth.session_security import browser_csrf_token
 from templates.base.database_helper import db
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import (
@@ -47,11 +47,15 @@ from templates.base.requirements import (
     permissions_required,
 )
 from templates.devices.remote import (
+    MAX_LAUNCH_URL,
     PORTS,
     connection_parameters,
     connection_summary,
+    credential_parameters,
+    form_options,
     gateway_settings,
     identity_options,
+    profile_version,
     target,
 )
 from templates.password_manager.access import visible_entries
@@ -85,12 +89,13 @@ def require_org(value, organizations):
     return int(value)
 
 
-def search_devices(query, term, *, extra_columns=()):
+def search_devices(query, term, *, extra_columns=(), extra_filters=()):
     pattern = f'%{term}%'
     filters = [column.ilike(pattern) for column in (
         Device.name, Device.model, Device.serial_number, Device.assigned_to,
         Device.ip_address, Device.location, Device.type, Device.mac_address, *extra_columns,
     )]
+    filters.extend(extra_filters)
     label = re.fullmatch(r'IT-([0-9]{1,10})', term, re.IGNORECASE)
     if label:
         filters.append(Device.id == int(label[1]))
@@ -259,8 +264,8 @@ def equipment_entries(device):
 
 
 def ensure_equipment_csrf():
-    if not session.get('equipment_connect_csrf'):
-        session['equipment_connect_csrf'] = secrets.token_urlsafe(32)
+    # Match the global same-origin fallback for browsers omitting Referer/Origin.
+    session['equipment_connect_csrf'] = browser_csrf_token()
 
 
 def require_equipment_csrf():
@@ -280,9 +285,9 @@ def equipment_context(device, *, card=False):
         if card:
             query = query.filter(PasswordEntry.id.in_([item.entry_id for item in device.equipment if item.entry_id]))
         entries = query.with_entities(PasswordEntry.id, PasswordEntry.name, PasswordEntry.username).order_by(PasswordEntry.name).all()
-    gateway_error = None
+    gateway_error, gateway_url = None, None
     try:
-        gateway_settings()
+        gateway_url, _ = gateway_settings()
     except ValueError as exc:
         gateway_error = str(exc)
     endpoints = {}
@@ -297,6 +302,7 @@ def equipment_context(device, *, card=False):
         "by_id": {e.id: e for e in entries},
         "endpoints": endpoints,
         "gateway_error": gateway_error,
+        "gateway_url": gateway_url if allowed else None,
         "ports": PORTS,
         "vault_access": allowed,
         "manage_equipment": Permissions.devices_manage in perms,
@@ -308,56 +314,132 @@ def equipment_context(device, *, card=False):
 @permissions_required([Permissions.devices_read, Permissions.devices_manage])
 def equipment(device_id):
     device = scoped_devices().filter(Device.id == device_id).first_or_404()
-    return render_template('devices/equipment.html', device=device, **equipment_context(device))
+    context = equipment_context(device)
+    prefill = {}
+    if 'start_protocol' in request.args or 'source_equipment' in request.args:
+        if not context['manage_equipment'] or not context['vault_access']:
+            abort(403)
+        protocol = request.args.get('start_protocol', 'ssh').lower()
+        if protocol not in PORTS:
+            abort(400)
+        prefill['kind'] = protocol
+        if 'source_equipment' in request.args:
+            source_id = request.args.get('source_equipment', type=int)
+            if source_id is None:
+                abort(400)
+            source = DeviceEquipment.query.filter_by(device_id=device.id, id=source_id).first_or_404()
+            if source.kind.strip().lower() in PORTS:
+                abort(400, description='Выберите отдельное оборудование для создания профиля.')
+            # The operator explicitly picked a link. Copy only its safe host;
+            # never guess the port or reuse a credential outside its ACL.
+            try:
+                prefill['address'], _ = target(source.address, None, protocol)
+            except ValueError:
+                pass
+            if source.entry_id in context['by_id']:
+                prefill['entry_id'] = source.entry_id
+                if not prefill.get('address') and not device.ip_address:
+                    entry_url = equipment_entries(device).filter(PasswordEntry.id == source.entry_id).with_entities(
+                        PasswordEntry.url).scalar()
+                    hostname = safe_source_hostname(entry_url)
+                    if hostname:
+                        prefill['address'] = hostname
+            prefill['name'] = source.name
+    return render_template('devices/equipment.html', device=device, prefill=prefill, **context)
+
+
+def equipment_values(device, form, *, remote_only=False):
+    """Validate form data once for new and existing equipment profiles."""
+    kind, name, address = (form.get(k, '').strip() for k in ('kind', 'name', 'address'))
+    if not device.organization_id or not 0 < len(kind) <= 80 or not 0 < len(name) <= 200 or len(address) > 255:
+        abort(400, description='Укажите название, тип и организацию устройства.')
+    port = form.get('port', '').strip()
+    identity = form.get('server_identity', '').strip()
+    protocol = kind.lower()
+    options = None
+    if protocol in PORTS:
+        try:
+            host, number = target(address or device.ip_address, port, protocol)
+            pinned = identity_options(protocol, identity)
+            options = form_options(protocol, form)
+        except ValueError as exc:
+            abort(400, description=str(exc))
+        # Blank address follows a future change to the inventory device IP.
+        # If the inventory address embeds a port it remains authoritative.
+        if address:
+            port = number if port or number != PORTS[protocol] else None
+            address = host
+        else:
+            port = number if port else None
+        identity = pinned.get('host-key') or pinned.get('cert-fingerprints')
+        kind = protocol.upper()
+    elif remote_only or port or identity or any(k.startswith('opt_') and form.get(k) for k in form):
+        abort(400, description='Параметры подключения доступны только для SSH, RDP и VNC.')
+    entry_id = form.get('entry_id')
+    if entry_id == 'none':
+        entry_id = None
+    if entry_id:
+        if not vault_access():
+            abort(403)
+        if not entry_id.isascii() or not entry_id.isdigit() or len(entry_id) > 10:
+            abort(400)
+        entry_id = equipment_entries(device).filter(PasswordEntry.id == int(entry_id)).first_or_404().id
+    else:
+        entry_id = None
+    return {'kind': kind, 'name': name, 'address': address, 'port': port or None,
+            'server_identity': identity or None, 'entry_id': entry_id, 'remote_options': options}
+
+
+def require_profile_version(item, device):
+    submitted = request.form.get('profile_version', '')
+    expected = profile_version(item, device)
+    if len(submitted) != 64 or not submitted.isascii() or not hmac.compare_digest(expected, submitted):
+        abort(409, description='Подключение изменилось или форма устарела. Обновите страницу и повторите попытку.')
 
 
 @bluprint_devices_routes.post('/devices/<int:device_id>/equipment')
 @permissions_required([Permissions.devices_manage])
 def add_equipment(device_id):
     require_equipment_csrf()
-    device = scoped_devices().filter(Device.id == device_id).first_or_404()
-    kind, name, address = (request.form.get(k, '').strip() for k in ('kind', 'name', 'address'))
-    if not device.organization_id or not 0 < len(kind) <= 80 or not 0 < len(name) <= 200 or len(address) > 255:
-        abort(400)
-    port = request.form.get('port', '').strip()
-    identity = request.form.get('server_identity', '').strip()
-    protocol = kind.lower()
-    if protocol in PORTS:
-        try:
-            host, number = target(address or device.ip_address, port, protocol)
-            identity_options(protocol, identity)
-        except ValueError as exc:
-            abort(400, description=str(exc))
-        if address:
-            port = number if port or number != PORTS[protocol] else None
-            address = host
-        else:
-            port = number if port else None
-        kind = protocol.upper()
-    elif port or identity:
-        abort(400, description='Порт доступен только для SSH, RDP и VNC.')
-    entry_id = request.form.get('entry_id')
-    if entry_id:
-        if not vault_access():
-            abort(403)
-        if not entry_id.isascii() or not entry_id.isdigit() or len(entry_id) > 10:
-            abort(400)
-    if entry_id:
-        entry_id = equipment_entries(device).filter(PasswordEntry.id == int(entry_id)).first_or_404().id
-    else:
-        entry_id = None
-    db.session.add(DeviceEquipment(device=device, kind=kind, name=name, address=address,
-                                   port=port or None, server_identity=identity or None, entry_id=entry_id))
+    device = scoped_devices().filter(Device.id == device_id).with_for_update().first_or_404()
+    # Generic equipment can still be registered without a credential.
+    db.session.add(DeviceEquipment(device=device, **equipment_values(device, request.form)))
     db.session.commit()
     return redirect(url_for('devices.equipment', device_id=device.id))
+
+
+@bluprint_devices_routes.route('/devices/<int:device_id>/equipment/<int:item_id>/edit', methods=['GET', 'POST'])
+@permissions_required([Permissions.devices_manage])
+def edit_equipment(device_id, item_id):
+    if not vault_access():
+        abort(403)
+    device_query = scoped_devices().filter(Device.id == device_id)
+    if request.method == 'POST':
+        require_equipment_csrf()
+        device_query = device_query.with_for_update()
+    device = device_query.first_or_404()
+    query = DeviceEquipment.query.filter_by(device_id=device.id, id=item_id)
+    item = (query.with_for_update() if request.method == 'POST' else query).first_or_404()
+    if not device.organization_id or item.kind.strip().lower() not in PORTS:
+        abort(404)
+    if request.method == 'POST':
+        require_profile_version(item, device)
+        for key, value in equipment_values(device, request.form, remote_only=True).items():
+            setattr(item, key, value)
+        db.session.commit()
+        flash('Подключение обновлено', 'success')
+        return redirect(url_for('devices.equipment', device_id=device.id, _anchor='remote'))
+    context = equipment_context(device)
+    return render_template('devices/edit_connection.html', device=device, item=item,
+                           profile_token=profile_version(item, device), **context)
 
 
 @bluprint_devices_routes.post('/devices/<int:device_id>/equipment/<int:item_id>/delete')
 @permissions_required([Permissions.devices_manage])
 def remove_equipment(device_id, item_id):
     require_equipment_csrf()
-    device = scoped_devices().filter(Device.id == device_id).first_or_404()
-    item = DeviceEquipment.query.filter_by(device_id=device.id, id=item_id).first_or_404()
+    device = scoped_devices().filter(Device.id == device_id).with_for_update().first_or_404()
+    item = DeviceEquipment.query.filter_by(device_id=device.id, id=item_id).with_for_update().first_or_404()
     db.session.delete(item)
     db.session.commit()
     return redirect(url_for('devices.equipment', device_id=device.id))
@@ -384,10 +466,10 @@ def connect_equipment(device_id, item_id):
     require_equipment_csrf()
     if not vault_access():
         abort(403)
-    device = scoped_devices().filter(Device.id == device_id).first_or_404()
+    device = scoped_devices().filter(Device.id == device_id).with_for_update().first_or_404()
     if not device.organization_id:
         abort(404)
-    item = DeviceEquipment.query.filter_by(device_id=device.id, id=item_id).first_or_404()
+    item = DeviceEquipment.query.filter_by(device_id=device.id, id=item_id).with_for_update().first_or_404()
     entry = equipment_entries(device).filter(PasswordEntry.id == item.entry_id).first_or_404()
 
     try:
@@ -399,14 +481,18 @@ def connect_equipment(device_id, item_id):
     except ValueError as exc:
         abort(400, description=str(exc))
 
+    require_profile_version(item, device)
+
     try:
-        if entry.username:
-            parameters['username'] = entry.username
-            if protocol == 'rdp' and '\\' in entry.username:
-                parameters['domain'], parameters['username'] = entry.username.split('\\', 1)
-        password = decrypt_password(entry.password_encrypted)
-        if password:
-            parameters['password'] = password
+        secret_value = decrypt_password(entry.password_encrypted)
+    except ValueError:
+        current_app.logger.warning('Vault decryption unavailable for equipment %s', item.id)
+        abort(503, description='Не удалось открыть учётные данные. Проверьте ключ хранилища.')
+    try:
+        parameters.update(credential_parameters(protocol, item.remote_options, entry.username, secret_value))
+    except ValueError as exc:
+        abort(400, description=str(exc))
+    try:
         payload = {
             'username': f'it-inventory-{user.id}',
             'expires': int((time.time() + 60) * 1000),
@@ -417,15 +503,97 @@ def connect_equipment(device_id, item_id):
         }
         encrypted = encrypt_guacamole_payload(payload, secret)
     except ValueError:
-        current_app.logger.exception('Failed to prepare Guacamole credentials for equipment %s', item.id)
+        current_app.logger.warning('Failed to prepare Guacamole credentials for equipment %s', item.id)
         abort(503, description='Не удалось подготовить безопасную конфигурацию подключения.')
 
+    location = f'{public_url}?{urlencode({"data": encrypted})}'
+    if len(location.encode('utf-8')) > MAX_LAUNCH_URL:
+        abort(400, description='Конфигурация слишком велика для безопасного запуска по ссылке Guacamole. '
+                               'Проверьте размер SSH-ключа или настройте сеанс непосредственно на шлюзе.')
     db.session.add(VaultReadEvent(user_id=user.id, entry_id=entry.id))
     db.session.commit()
-    response = redirect(f'{public_url}?{urlencode({"data": encrypted})}', code=303)
+    response = redirect(location, code=303)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['Referrer-Policy'] = 'no-referrer'
     return response
+
+
+def safe_source_hostname(value):
+    """For an explicitly selected generic link, use a host, never a URL secret."""
+    try:
+        return target(value, None, 'ssh')[0]
+    except ValueError:
+        pass
+    try:
+        parts = urlsplit(value or '')
+        if parts.scheme in ('ssh', 'rdp', 'vnc', 'http', 'https') and (
+                parts.hostname and parts.username is None and parts.password is None):
+            return target(parts.hostname, None, 'ssh')[0]
+    except ValueError:
+        pass
+    return None
+
+
+def vault_address_matches(term):
+    """Match only linked vault URLs the operator is already allowed to view."""
+    if not term or not vault_access():
+        return ()
+    visible = visible_entries(get_current_user()).filter(PasswordEntry.url.ilike(f'%{term}%')).with_entities(
+        PasswordEntry.id.label('entry_id'), PasswordFolder.organization_id.label('organization_id')).subquery()
+    matched = DeviceEquipment.query.join(Device).join(visible,
+        (visible.c.entry_id == DeviceEquipment.entry_id) & (visible.c.organization_id == Device.organization_id)
+    ).with_entities(DeviceEquipment.id).statement.correlate(None)
+    return (DeviceEquipment.id.in_(matched),)
+
+
+def connection_candidates(device_query, profile_query, term, show_unconfigured, vault_matches):
+
+    """Find visible inventory devices even without a matching remote profile.
+
+    A generic equipment link (camera/router/etc.) may hold the relevant IP
+    and vault reference. It is not a remote connection until an operator
+    explicitly chooses its protocol and saves a validated profile.
+    """
+    if not term and not show_unconfigured:
+        return None, {}
+    candidates = device_query
+    if term:
+        matching_devices = search_devices(device_query, term).with_entities(Device.id)
+        matching_equipment = search_devices(
+            DeviceEquipment.query.join(Device).filter(Device.id.in_(device_query.with_entities(Device.id).statement)),
+            term, extra_columns=(DeviceEquipment.name, DeviceEquipment.address), extra_filters=vault_matches,
+        ).with_entities(DeviceEquipment.device_id)
+        candidates = candidates.filter(or_(Device.id.in_(matching_devices.statement),
+                                           Device.id.in_(matching_equipment.statement)))
+    candidates = candidates.filter(~Device.id.in_(profile_query.with_entities(DeviceEquipment.device_id).statement))
+    page = candidates.order_by(Device.name, Device.id).paginate(
+        page=max(1, request.args.get('candidate_page', 1, type=int)), per_page=30, error_out=False)
+    sources = {}
+    if not page.items:
+        return page, sources
+    devices = {d.id: d for d in page.items}
+    linked = DeviceEquipment.query.filter(DeviceEquipment.device_id.in_(devices),
+        ~func.lower(func.trim(DeviceEquipment.kind)).in_(list(PORTS))).order_by(DeviceEquipment.id).all()
+    visible = {}
+    if vault_access():
+        visible = {(entry_id, org_id): url for entry_id, org_id, url in visible_entries(get_current_user()).filter(
+            PasswordEntry.id.in_([item.entry_id for item in linked if item.entry_id])
+        ).with_entities(PasswordEntry.id, PasswordFolder.organization_id, PasswordEntry.url).all()}
+    for item in linked:
+        device = devices[item.device_id]
+        ready = (item.entry_id, device.organization_id) in visible
+        url = visible.get((item.entry_id, device.organization_id))
+        hostname = (safe_source_hostname(item.address) or safe_source_hostname(device.ip_address)
+                    or safe_source_hostname(url))
+        sources.setdefault(device.id, []).append({
+            'id': item.id, 'name': item.name, 'hostname': hostname,
+            'credential_ready': ready, 'match': bool(term and term.casefold() in
+                      ((item.address or '') + ' ' + item.name + ' ' + (url or '')).casefold()),
+        })
+    for choices in sources.values():
+        choices.sort(key=lambda item: (not item['match'], not item['credential_ready'], item['id']))
+        del choices[5:]
+    return page, sources
 
 
 @bluprint_devices_routes.get('/devices/connections')
@@ -434,27 +602,35 @@ def connections():
     protocol = request.args.get('protocol', '').lower()
     if protocol and protocol not in PORTS:
         abort(400)
+    scope = request.args.get('scope', 'selected')
+    if scope not in ('selected', 'all'):
+        abort(400)
     term = request.args.get('q', '').strip()[:100]
+    show_unconfigured = request.args.get('unconfigured', '0') == '1'
+    device_query = scoped_devices() if scope == 'all' else selected_devices()
     kinds = func.lower(func.trim(DeviceEquipment.kind))
     query = DeviceEquipment.query.join(Device).filter(
-        Device.id.in_(selected_devices().with_entities(Device.id).statement),
+        Device.id.in_(device_query.with_entities(Device.id).statement),
         kinds.in_([protocol] if protocol else list(PORTS)),
     )
+    matches = vault_address_matches(term)
     if term:
-        query = search_devices(query, term, extra_columns=(DeviceEquipment.name, DeviceEquipment.address))
+        query = search_devices(query, term, extra_columns=(DeviceEquipment.name, DeviceEquipment.address),
+                               extra_filters=matches)
+    candidates, sources = connection_candidates(device_query, query, term, show_unconfigured, matches)
     page = query.options(contains_eager(DeviceEquipment.device).joinedload(Device.organization)).order_by(
         Device.name, DeviceEquipment.id).paginate(
         page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
 
     ensure_equipment_csrf()
     available = set()
-    error = None
+    error, gateway_url = None, None
     if vault_access():
         ids = [item.entry_id for item in page.items if item.entry_id]
         available = set(visible_entries(get_current_user()).filter(PasswordEntry.id.in_(ids)).with_entities(
             PasswordEntry.id, PasswordFolder.organization_id).all())
         try:
-            gateway_settings()
+            gateway_url, _ = gateway_settings()
         except ValueError as exc:
             error = str(exc)
     else:
@@ -469,5 +645,6 @@ def connections():
         ready = bool(device.organization_id and (item.entry_id, device.organization_id) in available)
         rows.append((item, summary, ready))
     return render_template('devices/connections.html', rows=rows, page=page, term=term,
-                           protocol=protocol, protocols=PORTS, error=error,
-                           manage=Permissions.devices_manage in get_current_user_permissions())
+                           protocol=protocol, protocols=PORTS, error=error, gateway_url=gateway_url,
+                           candidates=candidates, sources=sources, scope=scope, show_unconfigured=show_unconfigured,
+                           vault_ready=vault_access(), manage=Permissions.devices_manage in get_current_user_permissions())

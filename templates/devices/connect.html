@@ -2,6 +2,7 @@
 <form method="post" class="d-inline" target="_blank" rel="noopener"
       action="{{ url_for('devices.connect_equipment', device_id=device.id, item_id=endpoint.id) }}">
     <input type="hidden" name="csrf_token" value="{{ session['equipment_connect_csrf'] }}">
+    <input type="hidden" name="profile_version" value="{{ endpoint.version }}">
     <button class="btn btn-success btn-sm" type="submit"
             aria-label="Подключиться к {{ device.name }} · {{ endpoint.name }} · {{ endpoint.protocol }}"
             title="Открыть в новой вкладке · {{ endpoint.hostname }} · порт {{ endpoint.port }}">
