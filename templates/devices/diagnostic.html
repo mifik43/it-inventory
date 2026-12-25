@@ -1,0 +1,27 @@
+{% macro diagnostics(device, endpoint, checks, config_error, labels, can_check) %}
+    {% set result = checks.get(endpoint.id) %}
+    <div class="d-flex flex-column align-items-start gap-1">
+        {% if result and result.profile_version == endpoint.version and result.organization_id == device.organization_id %}
+        <span class="badge {{ 'bg-success' if result.outcome == 'tcp_open' else 'bg-warning text-dark' }}">{{ labels.get(result.outcome, 'Неизвестный результат') }}</span>
+        <small class="text-muted">{{ result.created_at.strftime('%d.%m %H:%M:%S') }} UTC{% if result.duration_ms is not none %} · {{ result.duration_ms }} мс{% endif %}</small>
+        {% elif result %}
+        <small class="text-muted">Профиль изменён; требуется повторная проверка.</small>
+        {% else %}
+        <small class="text-muted">TCP ещё не проверялся</small>
+        {% endif %}
+        {% if can_check %}
+            {% if config_error %}
+            <small class="text-muted">{{ labels[config_error] }}</small>
+            {% endif %}
+            <form method="post" class="d-inline" action="{{ url_for('devices.diagnose_equipment', device_id=device.id, item_id=endpoint.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ session['equipment_connect_csrf'] }}">
+                <input type="hidden" name="profile_version" value="{{ endpoint.version }}">
+                <button class="btn btn-outline-secondary btn-sm" type="submit"
+                        {% if config_error %}disabled{% endif %}
+                        title="TCP-проверка с сервера IT Inventory без передачи учётных данных">
+                    <i class="bi bi-activity"></i> Проверить TCP
+                </button>
+            </form>
+        {% endif %}
+    </div>
+{% endmacro %}
