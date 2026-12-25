@@ -501,3 +501,162 @@ def test_remote_validation_and_vault_module(vault):
     assert _post_equipment_connect(client, 1, 1).status_code == 403
     with app.app_context():
         assert VaultReadEvent.query.count() == 0
+
+
+def _grant_folder_admin(app, *, global_scope=False):
+    with app.app_context():
+        permissions = {Permissions.password_manager_read, Permissions.password_manager_manage}
+        if global_scope:
+            permissions.add(Permissions.organizations_manage_all)
+        role = Role(None, 'admin', permissions=permissions)
+        save_role(role, db=db.session)
+        db.session.add(UserRole(user_id=1, role_id=role.id))
+        db.session.commit()
+
+
+def _folder_csrf(client):
+    response = client.get('/passwords/folders')
+    assert response.status_code == 200
+    with client.session_transaction() as state:
+        return state['browser_csrf_token']
+
+
+def test_assign_unassigned_folder_enables_existing_ssh_profile(vault):
+    app, client = vault
+    _grant_folder_admin(app, global_scope=True)
+    app.config.update(GUACAMOLE_PUBLIC_URL='https://gateway.example/guacamole/',
+                      GUACAMOLE_JSON_SECRET_KEY='0123456789abcdef0123456789abcdef')
+    with app.app_context():
+        folder = db.session.get(PasswordFolder, 1)
+        folder.organization_id = None
+        db.session.add(DeviceEquipment(device_id=1, kind='SSH', name='Remote host',
+                                      address='server.example', entry_id=1))
+        db.session.commit()
+        original_ciphertext = db.session.get(PasswordEntry, 1).password_encrypted
+    token = _folder_csrf(client)
+    assert 'Изменить организацию' in client.get('/passwords/folders').text
+    assert 'Подключиться · SSH' not in client.get('/devices/connections').text
+    assert _post_equipment_connect(client, 1, 1).status_code == 404
+    response = client.post('/passwords/folder/1/move', data={
+        'organization_id': '1', 'csrf_token': token,
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 1).organization_id == 1
+        assert db.session.get(PasswordEntry, 1).password_encrypted == original_ciphertext
+        assert db.session.get(DeviceEquipment, 1).entry_id == 1
+    assert 'Подключиться · SSH' in client.get('/devices/connections').text
+    assert _post_equipment_connect(client, 1, 1).status_code == 303
+
+
+def test_move_requires_live_role_scope_and_csrf(vault):
+    app, client = vault
+    token = _folder_csrf(client)
+    path = '/passwords/folder/1/move'
+    data = {'organization_id': '1', 'csrf_token': token}
+    # A legacy signed session role must not authorize the mutation.
+    with client.session_transaction() as state:
+        state['role'] = 'superadmin'
+    assert client.post(path, data=data).status_code == 403
+    _grant_folder_admin(app)
+    assert client.post(path, data={'organization_id': '1'}).status_code == 400
+    assert client.post(path, data={**data, 'csrf_token': 'bad'}).status_code == 400
+    assert client.post(path, data={**data, 'organization_id': 'invalid'}).status_code == 403
+    assert client.post(path, data={'csrf_token': token}).status_code == 400
+    assert client.post(path, data={**data, 'organization_id': '2'}).status_code == 403
+    assert client.post('/passwords/folder/2/move', data=data).status_code == 403
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 1).organization_id == 1
+        assert db.session.get(PasswordFolder, 2).organization_id == 2
+
+
+def test_recursive_assignment_is_atomic_and_optional(vault):
+    app, client = vault
+    _grant_folder_admin(app)
+    with app.app_context():
+        db.session.get(PasswordFolder, 2).parent_id = 1
+        db.session.get(PasswordFolder, 1).organization_id = None
+        db.session.commit()
+    data = {'organization_id': '1', 'csrf_token': _folder_csrf(client)}
+    path = '/passwords/folder/1/move'
+    assert client.post(path, data={**data, 'move_children': '1'}).status_code == 403
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 1).organization_id is None
+        assert db.session.get(PasswordFolder, 2).organization_id == 2
+    assert client.post(path, data=data).status_code == 302
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 1).organization_id == 1
+        assert db.session.get(PasswordFolder, 2).organization_id == 2
+        role = Role(None, 'global scope', permissions={Permissions.organizations_manage_all})
+        save_role(role, db=db.session)
+        db.session.add(UserRole(user_id=1, role_id=role.id))
+        db.session.commit()
+    # Parent already assigned; children still need to move.
+    assert client.post(path, data={**data, 'move_children': '1'}).status_code == 302
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 2).organization_id == 1
+        assert db.session.get(PasswordFolder, 2).parent_id == 1
+
+
+def test_create_and_import_choose_explicit_organization(vault):
+    app, client = vault
+    _grant_folder_admin(app, global_scope=True)
+    token = _folder_csrf(client)
+    data = {'name': 'New folder', 'csrf_token': token}
+    assert client.post('/passwords/folder/add', data=data).status_code == 400
+    assert client.post('/passwords/folder/add', data={**data, 'organization_id': '999'}).status_code == 403
+    assert client.post('/passwords/folder/add', data={**data, 'organization_id': '2'}).status_code == 302
+    payload = {'type': 'folder', 'name': 'Imported folder',
+               'entries': [{'type': 'password', 'name': 'Test login', 'password': 'synthetic-only'}]}
+    result = client.post('/passwords/import/bearpass', data={
+        'organization_id': '2', 'csrf_token': token,
+        'file': (BytesIO(json.dumps(payload).encode()), 'test.json'),
+    })
+    assert result.status_code == 302
+    with app.app_context():
+        assert PasswordFolder.query.filter_by(name='New folder').one().organization_id == 2
+        folder = PasswordFolder.query.filter_by(name='Imported folder').one()
+        assert folder.organization_id == 2
+        assert decrypt_password(folder.entries.one().password_encrypted) == 'synthetic-only'
+
+
+def test_reassign_changes_org_view_access_but_preserves_explicit_grants(vault):
+    from models import PasswordAccess
+
+    app, client = vault
+    _grant_folder_admin(app, global_scope=True)
+    with app.app_context():
+        # User 1 can see the folder as administrator but is not the entry's author.
+        entry = db.session.get(PasswordEntry, 1)
+        entry.created_by = 2
+        db.session.add(PasswordAccess(entry_id=1, user_id=1, can_view=True))
+        db.session.commit()
+    assert client.post('/passwords/folder/1/move', data={
+        'organization_id': '2', 'csrf_token': _folder_csrf(client),
+    }).status_code == 302
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 1).organization_id == 2
+        assert PasswordAccess.query.filter_by(entry_id=1, user_id=1, can_view=True).count() == 1
+        db.session.delete(PasswordAccess.query.filter_by(entry_id=1, user_id=1).one())
+        db.session.commit()
+    assert client.post('/passwords/entry/1/reveal', headers={'X-Vault-Action': 'reveal'}).status_code == 404
+    with app.app_context(), client.session_transaction() as state:
+        state.clear()
+        state['user_id'] = 2
+        state['credential_stamp'] = credential_stamp(db.session.get(User, 2))
+    assert client.get('/passwords/entry/1').status_code == 200
+
+
+def test_local_admin_cannot_claim_another_users_unassigned_folder(vault):
+    app, client = vault
+    _grant_folder_admin(app)
+    with app.app_context():
+        db.session.get(PasswordFolder, 2).organization_id = None
+        db.session.commit()
+    token = _folder_csrf(client)
+    assert 'id="moveFolderModal2"' not in client.get('/passwords/folders').text
+    assert client.post('/passwords/folder/2/move', data={
+        'organization_id': '1', 'csrf_token': token,
+    }).status_code == 403
+    with app.app_context():
+        assert db.session.get(PasswordFolder, 2).organization_id is None

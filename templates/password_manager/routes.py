@@ -9,8 +9,8 @@ from werkzeug.utils import secure_filename
 
 from templates.base.database_helper import db
 from templates.base.requirements import (login_required, permissions_required,
-                                         get_current_user)
-from templates.base.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS
+                                         get_current_user, get_current_user_permissions)
+from templates.base.organization_utils import get_user_visible_organizations
 from templates.roles.permissions import Permissions
 from models import (PasswordFolder, PasswordEntry,
                     PasswordHistory, PasswordAttachment,
@@ -43,19 +43,29 @@ def vault_orgs():
 
 
 def folder_in_scope(folder):
-    if folder.organization_id is None:
-        return True
+    return folder.organization_id is None or folder.organization_id in {o.id for o in vault_orgs()}
 
-    for organization in vault_orgs():
-        if isinstance(organization, dict):
-            if organization.get('id') == ALL_ORGANIZATIONS:
-                return True
-            organization_id = organization.get('id')
-        else:
-            organization_id = getattr(organization, 'id', None)
-        if organization_id == folder.organization_id:
-            return True
-    return False
+
+def can_reassign_unassigned():
+    return Permissions.organizations_manage_all in get_current_user_permissions()
+
+
+def requested_organization(organizations, field='organization_id'):
+    """Only an explicitly blank choice means unassigned; reject malformed IDs."""
+    raw = request.form.get(field)
+    if raw is None:
+        abort(400, description='Выберите организацию.')
+    if raw in ('', 'unassigned'):
+        return None
+    ids = {str(o.id): o.id for o in organizations}
+    if raw not in ids:
+        abort(403, description='Нет доступа к выбранной организации.')
+    return ids[raw]
+
+
+def default_vault_org(user, organizations):
+    selected = session.get('current_org_id', user.organization_id)
+    return next((o.id for o in organizations if str(o.id) == str(selected)), None)
 
 
 def is_super_admin(user):
@@ -120,14 +130,26 @@ def allowed_attachment(filename):
 @permissions_required([Permissions.password_manager_read])
 def folders():
     user = get_current_user()
-    organizations = vault_orgs()
-    folders_list = PasswordFolder.query.filter(or_(PasswordFolder.organization_id.in_([o.id for o in organizations]),
+    organizations = sorted(vault_orgs(), key=lambda o: o.name.casefold())
+    organization_ids = {o.id for o in organizations}
+    folders_list = PasswordFolder.query.filter(or_(PasswordFolder.organization_id.in_(organization_ids),
         PasswordFolder.organization_id.is_(None), PasswordFolder.id.in_(visible_entries(user).with_entities(PasswordEntry.folder_id).statement))).order_by(PasswordFolder.name).all()
 
+    manageable = {f.id for f in folders_list if f.organization_id is None or f.organization_id in organization_ids}
+    movable = set(manageable)
+    if not can_reassign_unassigned():
+        foreign = db.session.query(PasswordEntry.folder_id).join(PasswordFolder).filter(
+            PasswordFolder.organization_id.is_(None), PasswordEntry.created_by != user.id,
+            PasswordEntry.folder_id.in_(manageable),
+        ).distinct()
+        movable.difference_update(fid for (fid,) in foreign)
     return render_template(
         'password_manager/folders.html',
         folders=folders_list,
         organizations=organizations,
+        default_org_id=default_vault_org(user, organizations),
+        manageable_folder_ids=manageable,
+        movable_folder_ids=movable,
         is_super_admin=is_super_admin(user),
         browser_csrf_token=browser_csrf_token(),
     )
@@ -142,11 +164,7 @@ def add_folder():
         flash('Название обязательно', 'error')
         return redirect(url_for('password_manager.folders'))
 
-    org_id = request.form.get('organization_id')
-    organization_id = int(org_id) if org_id and org_id.isdigit() else None
-
-    if org_id and (not organization_id or organization_id not in {o.id for o in vault_orgs()}):
-        abort(403)
+    organization_id = requested_organization(vault_orgs())
     folder = PasswordFolder(name=name, organization_id=organization_id)
     db.session.add(folder)
     db.session.commit()
@@ -518,12 +536,7 @@ def import_bearpass():
         return redirect(url_for('password_manager.folders'))
 
     user = get_current_user()
-    org_id = session.get('current_org_id')
-    if org_id == 'all':
-        org_id = None
-
-    if org_id is not None and str(org_id) not in {str(o.id) for o in vault_orgs()}:
-        abort(403)
+    org_id = requested_organization(vault_orgs())
     stats = import_bearpass_json(data, user_id=user.id,
                                  organization_id=org_id)
 
@@ -585,46 +598,60 @@ def delete_folder(folder_id):
 @login_required
 @permissions_required([Permissions.password_manager_manage])
 def move_folder(folder_id):
-    """Перенос папки в другую организацию."""
-    folder = PasswordFolder.query.get_or_404(folder_id)
+    """Change folder ownership without changing secrets or explicit entry grants."""
     user = get_current_user()
-    role = session.get('role')
+    if not is_super_admin(user):
+        abort(403)
+    expected = session.get('browser_csrf_token', '')
+    supplied = request.form.get('csrf_token', '')
+    if not expected or not supplied or not supplied.isascii() or not hmac.compare_digest(expected, supplied):
+        abort(400, description='Обновите страницу папок и повторите действие.')
 
-    if role not in ('admin', 'superadmin'):
-        flash('Нет прав на перенос папок', 'error')
-        return redirect(url_for('password_manager.folders'))
-
-    org_id = request.form.get('organization_id')
-    new_org_id = int(org_id) if org_id and org_id.isdigit() else None
-
-    old_org_id = folder.organization_id
-    if old_org_id == new_org_id:
-        flash('Папка уже в этой организации', 'info')
-        return redirect(url_for('password_manager.folders'))
-
-    # Опция: переносить ли дочерние папки
+    organizations = vault_orgs()
+    allowed = {o.id for o in organizations}
+    global_admin = can_reassign_unassigned()
+    new_org_id = requested_organization(organizations)
+    folder = PasswordFolder.query.filter_by(id=folder_id).with_for_update().first_or_404()
     move_children = request.form.get('move_children') == '1'
+    # Validate the entire requested subtree before altering any row. This also
+    # handles legacy nested folders owned by different organizations.
+    pending = [folder]
+    seen = set()
+    affected = []
+    while pending:
+        current = pending.pop()
+        if current.id in seen:
+            abort(409, description='Обнаружена циклическая вложенность папок.')
+        seen.add(current.id)
+        if current.organization_id is not None and current.organization_id not in allowed:
+            abort(403)
+        # NULL is not shared access: local admins cannot claim another user's
+        # unassigned credentials by reclassifying the containing folder.
+        if current.organization_id is None and not global_admin and current.entries.filter(
+                PasswordEntry.created_by != user.id).with_entities(PasswordEntry.id).first() is not None:
+            abort(403, description='Назначить организацию этой папке может глобальный администратор.')
+        affected.append(current)
+        if move_children:
+            pending.extend(PasswordFolder.query.filter_by(parent_id=current.id)
+                           .order_by(PasswordFolder.id).with_for_update().all())
+
+    changes = [f for f in affected if f.organization_id != new_org_id]
+    if not changes:
+        flash('Выбранные папки уже в этой организации', 'info')
+        return redirect(url_for('password_manager.folders'))
 
     try:
-        folder.organization_id = new_org_id
-
-        if move_children:
-            def move_recursive(fid):
-                for child in PasswordFolder.query.filter_by(parent_id=fid).all():
-                    child.organization_id = new_org_id
-                    move_recursive(child.id)
-            move_recursive(folder.id)
-
+        for item in changes:
+            item.organization_id = new_org_id
         db.session.commit()
-        flash(
-            f'Папка перенесена'
-            f'{" вместе с вложенными" if move_children else ""}',
-            'success'
-        )
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        flash(f'Ошибка при переносе: {str(e)}', 'error')
-
+        current_app.logger.exception('Failed to change password folder organization')
+        flash('Не удалось изменить организацию папки. Изменения не сохранены.', 'error')
+        return redirect(url_for('password_manager.folders'))
+    current_app.logger.info('Vault folders reassigned: actor=%s folder=%s destination=%s count=%s',
+                            user.id, folder_id, new_org_id, len(changes))
+    flash(f'Организация изменена. Папок: {len(changes)}.', 'success')
     return redirect(url_for('password_manager.folders'))
 
 # ============================================================

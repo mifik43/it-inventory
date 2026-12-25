@@ -47,7 +47,10 @@
             <div class="d-flex flex-wrap gap-1 mt-1">{{ profile_badges(endpoint) }}</div>
         </div>
         {% if not error and ready %}<span class="badge text-bg-success">Готов к запуску</span>{{ connect(device, endpoint) }}
-        {% elif not ready %}<span class="badge text-bg-warning">Нет доступной учётной записи</span>
+        {% elif not ready %}<div class="small">
+            <span class="badge text-bg-warning">Нет доступной учётной записи</span>
+            {% if vault_ready and manage %}<div class="mt-1">Проверьте привязку записи и совпадение организации устройства и <a href="{{ url_for('password_manager.folders') }}">папки паролей</a>.</div>{% endif %}
+        </div>
         {% else %}<span class="badge text-bg-secondary">Шлюз не настроен</span>{% endif %}
         {% endif %}
         {% if manage and vault_ready %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('devices.edit_equipment', device_id=device.id, item_id=item.id) }}">Редактировать</a>{% endif %}
