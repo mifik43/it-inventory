@@ -470,7 +470,7 @@ def connect_equipment(device_id, item_id):
     if not device.organization_id:
         abort(404)
     item = DeviceEquipment.query.filter_by(device_id=device.id, id=item_id).with_for_update().first_or_404()
-    entry = equipment_entries(device).filter(PasswordEntry.id == item.entry_id).first_or_404()
+    entry = equipment_entries(device).filter(PasswordEntry.id == item.entry_id).with_for_update().first_or_404()
 
     try:
         public_url, secret = gateway_settings()

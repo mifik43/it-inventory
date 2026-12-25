@@ -19,12 +19,21 @@
     {% include 'password_manager/search_form.html' %}
     <!-- Панель поиска и массовых операций -->
     <div class="row mb-3">
-        <div class="col-md-5">
+        <div class="col-md-4">
             <input type="text" class="form-control" id="folderSearch"
                    placeholder="Поиск папок..." oninput="filterFolders()">
         </div>
+        <div class="col-md-3">
+            <select class="form-select" id="folderOrgFilter" aria-label="Фильтр по организации" onchange="filterFolders()">
+                <option value="all">Все организации</option>
+                <option value="unassigned">Без организации</option>
+                {% for org in organizations %}
+                <option value="{{ org.id }}">{{ org.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
         {% if is_super_admin %}
-        <div class="col-md-7 d-flex gap-2 justify-content-end">
+        <div class="col-md-5 d-flex gap-2 justify-content-end">
             <div class="form-check form-check-inline align-self-center">
                 <input class="form-check-input" type="checkbox" id="selectAll"
                        onchange="toggleSelectAll(this)">
@@ -51,9 +60,9 @@
     <!-- Сетка папок -->
     <div class="row" id="folderList">
         {% for folder in folders %}
-        <div class="col-md-4 col-lg-3 mb-3 folder-card" data-name="{{ folder.name.lower() }}">
+        <div class="col-md-4 col-lg-3 mb-3 folder-card" data-name="{{ folder.name.lower() }}" data-org="{{ folder.organization_id if folder.organization_id is not none else 'unassigned' }}">
             <div class="card shadow-sm h-100">
-                {% if is_super_admin %}
+                {% if is_super_admin and folder.id in manageable_folder_ids %}
                 <div class="card-header py-1 d-flex justify-content-between align-items-center bg-light">
                     <div class="form-check">
                         <input class="form-check-input folder-checkbox" type="checkbox"
@@ -74,7 +83,7 @@
                         {% if folder.organization %}
                             <span class="badge bg-info text-dark">{{ folder.organization.name }}</span>
                         {% else %}
-                            <span class="badge bg-secondary">Общая</span>
+                            <span class="badge bg-secondary">Без организации</span>
                         {% endif %}
                         {% if folder.parent %}
                         <br><small class="text-muted">
@@ -90,7 +99,7 @@
                         <span class="badge bg-secondary">{{ folder.entries.count() }} записей</span>
                     </div>
 
-                    {% if is_super_admin %}
+                    {% if is_super_admin and folder.id in manageable_folder_ids %}
                     <hr class="my-2">
                     <div class="btn-group btn-group-sm w-100">
                         <button type="button" class="btn btn-outline-info"
@@ -99,12 +108,14 @@
                                 title="Переименовать">
                             <i class="bi bi-pencil"></i> Переименовать
                         </button>
+                        {% if folder.id in movable_folder_ids %}
                         <button type="button" class="btn btn-outline-warning"
                                 data-bs-toggle="modal"
                                 data-bs-target="#moveFolderModal{{ folder.id }}"
-                                title="Перенести">
-                            <i class="bi bi-arrow-left-right"></i>
+                                title="Изменить организацию">
+                            <i class="bi bi-arrow-left-right"></i> Организация
                         </button>
+                        {% endif %}
                         <button type="button" class="btn btn-outline-danger"
                                 data-bs-toggle="modal"
                                 data-bs-target="#deleteFolderModal{{ folder.id }}"
@@ -117,7 +128,7 @@
             </div>
         </div>
 
-        {% if is_super_admin %}
+        {% if is_super_admin and folder.id in manageable_folder_ids %}
         <!-- Модалка переименования -->
         <div class="modal fade" id="renameFolderModal{{ folder.id }}" tabindex="-1">
             <div class="modal-dialog">
@@ -199,24 +210,26 @@
             </div>
         </div>
 
+        {% if folder.id in movable_folder_ids %}
         <!-- Модалка переноса -->
         <div class="modal fade" id="moveFolderModal{{ folder.id }}" tabindex="-1">
             <div class="modal-dialog">
                 <div class="modal-content">
                     <form method="POST"
                           action="{{ url_for('password_manager.move_folder', folder_id=folder.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ browser_csrf_token }}">
                         <div class="modal-header bg-primary text-white">
                             <h5 class="modal-title">
                                 <i class="bi bi-arrow-left-right me-2"></i>
-                                Перенести папку «{{ folder.name }}»
+                                Изменить организацию папки «{{ folder.name }}»
                             </h5>
                             <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                         </div>
                         <div class="modal-body">
                             <div class="mb-3">
-                                <label class="form-label">Новая организация</label>
-                                <select name="organization_id" class="form-select">
-                                    <option value="">Без организации (общая)</option>
+                                <label class="form-label" for="moveOrg{{ folder.id }}">Новая организация</label>
+                                <select name="organization_id" id="moveOrg{{ folder.id }}" class="form-select" required>
+                                    <option value="unassigned" {% if folder.organization_id is none %}selected{% endif %}>Без организации</option>
                                     {% for org in organizations %}
                                     <option value="{{ org.id }}"
                                             {% if folder.organization_id == org.id %}selected{% endif %}>
@@ -228,22 +241,28 @@
                             <div class="form-check">
                                 <input type="checkbox" class="form-check-input"
                                        id="moveChildren{{ folder.id }}"
-                                       name="move_children" value="1" checked>
+                                       name="move_children" value="1">
                                 <label class="form-check-label" for="moveChildren{{ folder.id }}">
-                                    Перенести и вложенные папки
+                                    Назначить ту же организацию и вложенным папкам
                                 </label>
+                            </div>
+                            <div class="border rounded p-2 mt-3 small">
+                                Сотрудники выбранной организации с доступом к менеджеру паролей смогут просматривать записи папки.
+                                Авторские и индивидуально выданные права сохранятся.
+                                SSH/RDP/VNC доступны только при совпадении организации папки и устройства.
                             </div>
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Отмена</button>
                             <button type="submit" class="btn btn-primary">
-                                <i class="bi bi-arrow-left-right"></i> Перенести
+                                <i class="bi bi-check-circle"></i> Сохранить организацию
                             </button>
                         </div>
                     </form>
                 </div>
             </div>
         </div>
+        {% endif %}
         {% endif %}
         {% endfor %}
     </div>
@@ -254,6 +273,7 @@
     <div class="modal-dialog">
         <div class="modal-content">
             <form method="POST" action="{{ url_for('password_manager.add_folder') }}">
+                <input type="hidden" name="csrf_token" value="{{ browser_csrf_token }}">
                 <div class="modal-header">
                     <h5 class="modal-title">Новая папка</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -265,12 +285,14 @@
                     </div>
                     <div class="mb-3">
                         <label for="organization_id" class="form-label">Организация</label>
-                        <select class="form-select" id="organization_id" name="organization_id">
-                            <option value="">Общая папка</option>
+                        <select class="form-select" id="organization_id" name="organization_id" required>
+                            <option value="" disabled {% if default_org_id is none %}selected{% endif %}>Выберите организацию</option>
+                            <option value="unassigned">Без организации</option>
                             {% for org in organizations %}
-                            <option value="{{ org.id }}">{{ org.name }}</option>
+                            <option value="{{ org.id }}" {% if default_org_id == org.id %}selected{% endif %}>{{ org.name }}</option>
                             {% endfor %}
                         </select>
+                        <div class="form-text">Для удалённого подключения организация должна совпадать с организацией устройства.</div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -288,6 +310,7 @@
         <div class="modal-content">
             <form method="POST" action="{{ url_for('password_manager.import_bearpass') }}"
                   enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="{{ browser_csrf_token }}">
                 <div class="modal-header bg-primary text-white">
                     <h5 class="modal-title"><i class="bi bi-shield-lock me-2"></i>Импорт из BearPass</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
@@ -297,6 +320,16 @@
                         <i class="bi bi-info-circle me-1"></i>
                         В BearPass: <strong>Экспорт → Выгрузить в JSON</strong>.
                         Загрузите полученный файл.
+                    </div>
+                    <div class="mb-3">
+                        <label for="import_organization_id" class="form-label">Организация импортируемых папок</label>
+                        <select class="form-select" id="import_organization_id" name="organization_id" required>
+                            <option value="" disabled {% if default_org_id is none %}selected{% endif %}>Выберите организацию</option>
+                            <option value="unassigned">Без организации</option>
+                            {% for org in organizations %}
+                            <option value="{{ org.id }}" {% if default_org_id == org.id %}selected{% endif %}>{{ org.name }}</option>
+                            {% endfor %}
+                        </select>
                     </div>
                     <div class="mb-3">
                         <label for="bearpass_file" class="form-label">JSON-файл BearPass</label>
@@ -349,9 +382,11 @@
 // ---------- ПОИСК ----------
 function filterFolders() {
     const query = document.getElementById('folderSearch').value.toLowerCase().trim();
+    const org = document.getElementById('folderOrgFilter').value;
     document.querySelectorAll('.folder-card').forEach(card => {
         const name = card.getAttribute('data-name') || '';
-        card.style.display = !query || name.includes(query) ? '' : 'none';
+        const matches = (!query || name.includes(query)) && (org === 'all' || card.dataset.org === org);
+        card.style.display = matches ? '' : 'none';
     });
 }
 

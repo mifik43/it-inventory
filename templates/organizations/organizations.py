@@ -329,13 +329,11 @@ def switch_organization(org_id):
         if org_id == ALL_ORGANIZATIONS:
             session['current_org_id'] = org_id
             session.modified = True
-            logger.info(f"SESSION после установки (superadmin all): {dict(session)}")
             return redirect(next_url)
         org = Organization.query.get(org_id)
         if org:
             session['current_org_id'] = org_id
             session.modified = True
-            logger.info(f"SESSION после установки (superadmin org): {dict(session)}")
             return redirect(next_url)
         else:
             flash('Организация не найдена', 'error')
@@ -358,5 +356,4 @@ def switch_organization(org_id):
 
     session['current_org_id'] = org_id
     session.modified = True
-    logger.info(f"SESSION после установки (обычный пользователь): {dict(session)}")
     return redirect(next_url)
