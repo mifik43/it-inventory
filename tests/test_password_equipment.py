@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from io import BytesIO
 import json
+import re
 
 import pandas as pd
 from flask import session
@@ -248,10 +249,22 @@ def _decode_guac_payload(ciphertext, key_hex):
     return json.loads(raw)
 
 
+def _launch_version(html, device_id, item_id):
+    path = f'/devices/{device_id}/equipment/{item_id}/connect'
+    form = html.split(f'action="{path}"', 1)
+    if len(form) < 2:
+        return ''
+    match = re.search(r'name="profile_version" value="([a-f0-9]+)"', form[1].split('</form>', 1)[0])
+    return match.group(1) if match else ''
+
+
 def _post_equipment_connect(client, device_id, item_id, csrf_token=None):
+    page = client.get(f'/devices/{device_id}/equipment').text
     with client.session_transaction() as browser_session:
         token = csrf_token if csrf_token is not None else browser_session.get('equipment_connect_csrf', '')
-    return client.post(f'/devices/{device_id}/equipment/{item_id}/connect', data={'csrf_token': token})
+    return client.post(f'/devices/{device_id}/equipment/{item_id}/connect', data={
+        'csrf_token': token, 'profile_version': _launch_version(page, device_id, item_id),
+    })
 
 
 def test_equipment_connect_issues_encrypted_single_connection(vault, monkeypatch):

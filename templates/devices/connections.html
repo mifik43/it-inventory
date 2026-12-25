@@ -1,5 +1,6 @@
 {% extends 'base/base.html' %}
 {% from 'devices/connect.html' import connect with context %}
+{% from 'devices/remote_profile.html' import profile_badges with context %}
 {% from 'warehouse/fields.html' import pagination %}
 {% block title %}Подключения · RDP, SSH, VNC{% endblock %}
 {% block content %}
@@ -7,17 +8,30 @@
     <h1 class="h3">Подключения · RDP, SSH, VNC</h1>
     <a class="btn btn-outline-primary" href="{{ url_for('devices.devices') }}">{{ 'Выбрать устройство для настройки' if manage else 'Устройства' }}</a>
 </header>
-{% if manage %}<p>Чтобы добавить подключение, выберите устройство, откройте «Оборудование и доступ» и укажите протокол, адрес и запись из менеджера паролей.</p>{% endif %}
+<p>Ищите по IP, имени устройства или адресу привязанного оборудования. Здесь видно и готовые профили, и устройства, которым ещё нужно назначить протокол. {% if manage %}Можно создать подключение на основе уже привязанной записи хранилища.{% endif %}</p>
 {% if error %}<p class="alert alert-warning">{{ error }}</p>{% endif %}
+{% if gateway_url %}<div class="alert alert-light border d-flex gap-2 align-items-center flex-wrap">
+    <span class="me-auto"><strong>Шлюз настроен.</strong> Готовность профиля означает корректность локальных настроек и наличие доступа, не проверку сети.</span>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ gateway_url }}" target="_blank" rel="noopener noreferrer">Открыть Guacamole</a>
+</div>{% endif %}
 <form class="d-flex gap-2 mb-3 flex-wrap">
     <input class="form-control w-auto flex-grow-1" type="search" name="q" value="{{ term }}" maxlength="100" placeholder="Устройство, подключение или адрес" aria-label="Поиск подключений">
     <select class="form-select w-auto" name="protocol" aria-label="Протокол">
         <option value="">Все протоколы</option>
         {% for key in protocols %}<option value="{{ key }}" {{ 'selected' if key == protocol }}>{{ key|upper }}</option>{% endfor %}
     </select>
+    <select class="form-select w-auto" name="scope" aria-label="Организации поиска">
+        <option value="selected" {% if scope == 'selected' %}selected{% endif %}>Выбранная организация</option>
+        <option value="all" {% if scope == 'all' %}selected{% endif %}>Все доступные организации</option>
+    </select>
+    <label class="form-check align-self-center">
+        <input type="checkbox" class="form-check-input" name="unconfigured" value="1" {% if show_unconfigured %}checked{% endif %}>
+        Показать без профиля
+    </label>
     <button class="btn btn-primary">Найти</button>
     <a class="btn btn-link" href="{{ url_for('devices.connections') }}">Сбросить</a>
 </form>
+<h2 class="h5">Готовые профили <span class="badge text-bg-secondary">{{ page.total }}</span></h2>
 <div class="list-group">
 {% for item, endpoint, ready in rows %}
     {% set device = item.device %}
@@ -28,12 +42,62 @@
         </div>
         {% if endpoint.error %}<span class="text-danger">{{ endpoint.error }}</span>
         {% else %}
-        <span>{{ endpoint.hostname }} · порт {{ endpoint.port }}</span>
-        {% if not error and ready %}{{ connect(device, endpoint) }}
-        {% elif not ready %}<span class="text-muted">Нет доступной учётной записи</span>{% endif %}
+        <div>
+            <span>{{ endpoint.hostname }} · порт {{ endpoint.port }}</span>
+            <div class="d-flex flex-wrap gap-1 mt-1">{{ profile_badges(endpoint) }}</div>
+        </div>
+        {% if not error and ready %}<span class="badge text-bg-success">Готов к запуску</span>{{ connect(device, endpoint) }}
+        {% elif not ready %}<span class="badge text-bg-warning">Нет доступной учётной записи</span>
+        {% else %}<span class="badge text-bg-secondary">Шлюз не настроен</span>{% endif %}
         {% endif %}
+        {% if manage and vault_ready %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('devices.edit_equipment', device_id=device.id, item_id=item.id) }}">Редактировать</a>{% endif %}
     </article>
-{% else %}<p class="card p-3 text-muted">Подключений по выбранным условиям нет.</p>{% endfor %}
+{% else %}<p class="card p-3 text-muted">Нет сохранённых профилей по выбранным условиям.</p>{% endfor %}
 </div>
-{{ pagination(page, 'devices.connections', q=term, protocol=protocol) }}
+{{ pagination(page, 'devices.connections', q=term, protocol=protocol, scope=scope, unconfigured='1' if show_unconfigured else '0', candidate_page=candidates.page if candidates else 1) }}
+{% if candidates is not none %}
+<section id="unconfigured-devices" class="mt-4">
+    <h2 class="h5">Устройства для настройки <span class="badge text-bg-secondary">{{ candidates.total }}</span></h2>
+    <p class="small text-muted">Эти устройства найдены в инвентаризации, но по условиям поиска нет сохранённого профиля подключения.</p>
+    <div class="list-group">
+    {% for device in candidates.items %}
+        <article class="list-group-item">
+            <div class="d-flex gap-2 flex-wrap align-items-center">
+                <div class="me-auto text-break">
+                    <a href="{{ url_for('devices.equipment', device_id=device.id, _anchor='remote') }}"><strong>{{ device.name }}</strong></a>
+                    <div class="small text-muted">IT-{{ '%06d'|format(device.id) }} · {{ device.ip_address or 'Адрес не указан' }} · {{ device.organization.name if device.organization else 'Без организации' }}</div>
+                </div>
+                <span class="badge text-bg-warning">Нужно настроить</span>
+                {% if manage and vault_ready and device.organization_id %}
+                <a class="btn btn-primary btn-sm" href="{{ url_for('devices.equipment', device_id=device.id, start_protocol=protocol or 'ssh', _anchor='remote-create') }}">Создать профиль</a>
+                {% elif not device.organization_id %}<span class="small">Назначьте организацию.</span>
+                {% else %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('devices.equipment', device_id=device.id) }}">Оборудование</a>{% endif %}
+            </div>
+            {% for source in sources.get(device.id, []) %}
+            <div class="d-flex align-items-center flex-wrap gap-2 border-top mt-2 pt-2">
+                <span class="me-auto text-break">Оборудование: {{ source.name }} · {{ source.hostname or 'Уточните адрес' }}
+                    {% if source.credential_ready %}<span class="badge text-bg-success">Учётная запись доступна</span>
+                    {% else %}<span class="badge text-bg-secondary">Нет доступной записи</span>{% endif %}
+                </span>
+                {% if manage and vault_ready and device.organization_id %}
+                <a class="btn btn-outline-primary btn-sm" href="{{ url_for('devices.equipment', device_id=device.id, start_protocol=protocol or 'ssh', source_equipment=source.id, _anchor='remote-create') }}">Настроить на основе оборудования</a>{% endif %}
+            </div>
+            {% endfor %}
+        </article>
+    {% else %}<p class="card p-3 text-muted">Дополнительных устройств по поиску не найдено.</p>{% endfor %}
+    </div>
+    {% if candidates.pages > 1 %}
+    <nav class="mt-3 d-flex gap-3" aria-label="Страницы устройств">
+        {% if candidates.has_prev %}<a href="{{ url_for('devices.connections', q=term, protocol=protocol, scope=scope, unconfigured='1' if show_unconfigured else '0', page=page.page, candidate_page=candidates.prev_num, _anchor='unconfigured-devices') }}">← Назад</a>{% endif %}
+        <span>{{ candidates.page }} из {{ candidates.pages }}</span>
+        {% if candidates.has_next %}<a href="{{ url_for('devices.connections', q=term, protocol=protocol, scope=scope, unconfigured='1' if show_unconfigured else '0', page=page.page, candidate_page=candidates.next_num, _anchor='unconfigured-devices') }}">Вперёд →</a>{% endif %}
+    </nav>
+    {% endif %}
+</section>
+{% endif %}
+{% if term and scope == 'selected' and not page.total and (candidates is none or not candidates.total) %}
+<p class="alert alert-info mt-3">Устройство может находиться в другой организации.
+    <a href="{{ url_for('devices.connections', q=term, protocol=protocol, scope='all', unconfigured='1' if show_unconfigured else '0') }}">Искать во всех доступных организациях</a>.
+</p>
+{% endif %}
 {% endblock %}

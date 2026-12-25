@@ -12,6 +12,7 @@
                 </div>
                 <div class="card-body">
                     <form method="POST" enctype="multipart/form-data">
+                        <input type="hidden" name="csrf_token" value="{{ session['browser_csrf_token'] }}">
                         <div class="mb-3">
                             <label for="name" class="form-label">Название *</label>
                             <input type="text" class="form-control" id="name" name="name" 
@@ -40,6 +41,14 @@
                                 </button>
                             </div>
                             <small class="text-muted">Будет зашифрован и сохранён в базе данных.</small>
+                            <details class="mt-2">
+                                <summary>Вместо пароля сохранить приватный SSH-ключ</summary>
+                                <label class="form-label mt-2" for="sshPrivateKey">Файл ключа OpenSSH (до 16 КБ)</label>
+                                <input class="form-control" type="file" id="sshPrivateKey" name="ssh_private_key">
+                                <p class="form-text mb-0">Загрузите отдельный секрет для SSH, оставив поле пароля пустым.
+                                    Ключ хранится зашифрованным, не в публичном вложении. Для зашифрованного ключа Guacamole запросит passphrase при входе.
+                                    Не загружайте публичный .pub-файл.</p>
+                            </details>
                         </div>
 
                         <!-- НОВЫЕ ПОЛЯ -->

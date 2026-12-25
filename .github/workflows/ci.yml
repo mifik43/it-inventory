@@ -52,3 +52,8 @@ jobs:
         run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py
       - name: Run tests (SQLite + isolated PostgreSQL)
         run: python -m pytest -q
+      - name: Remote profiles browser regression (synthetic mock gateway)
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/remote_browser_smoke.py

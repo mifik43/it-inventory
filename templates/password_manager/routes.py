@@ -1,5 +1,6 @@
 import os
 import uuid
+import hmac
 import json
 
 from flask import (Blueprint, render_template, request, redirect, url_for,
@@ -18,6 +19,8 @@ from sqlalchemy import or_
 from .access import visible_entries, user_can_edit_entry
 from .disclosure import issue_secret
 from .crypto import encrypt_password, generate_password
+from .ssh_keys import MAX_SSH_KEY, normalize_ssh_key
+from templates.auth.session_security import browser_csrf_token
 from .bearpass_import import import_bearpass_json
 from templates.roles.database_roles import read_roles_for_user
 
@@ -116,8 +119,6 @@ def allowed_attachment(filename):
 @login_required
 @permissions_required([Permissions.password_manager_read])
 def folders():
-    from templates.auth.session_security import browser_csrf_token
-
     user = get_current_user()
     organizations = vault_orgs()
     folders_list = PasswordFolder.query.filter(or_(PasswordFolder.organization_id.in_([o.id for o in organizations]),
@@ -171,6 +172,29 @@ def folder_entries(folder_id):
 # ============================================================
 # ЗАПИСИ (CRUD)
 # ============================================================
+def submitted_secret():
+    """Private key uploads become one encrypted secret, never an attachment."""
+    plain = request.form.get('password') or ''
+    key_file = request.files.get('ssh_private_key')
+    if not key_file or not key_file.filename:
+        return plain
+    supplied = request.form.get('csrf_token', '')
+    expected = session.get('browser_csrf_token', '')
+    if not expected or not supplied.isascii() or not hmac.compare_digest(expected, supplied):
+        abort(400, description='Обновите форму перед загрузкой SSH-ключа.')
+    if plain:
+        abort(400, description='Введите пароль или загрузите SSH-ключ, но не оба.')
+    try:
+        contents = key_file.stream.read(MAX_SSH_KEY + 1)
+        if len(contents) > MAX_SSH_KEY:
+            raise ValueError('Нужен приватный ключ OpenSSH размером до 16 КБ.')
+        return normalize_ssh_key(contents.decode('ascii'))
+    except UnicodeError:
+        abort(400, description='Ожидается текстовый приватный ключ OpenSSH.')
+    except ValueError as exc:
+        abort(400, description=str(exc))
+
+
 @password_bp.route('/entry/add/<int:folder_id>', methods=['GET', 'POST'])
 @login_required
 @permissions_required([Permissions.password_manager_manage])
@@ -181,11 +205,12 @@ def add_entry(folder_id):
     if not folder_in_scope(folder):
         abort(403)
 
+    browser_csrf_token()
     if request.method == 'POST':
         name = (request.form.get('name') or '').strip()
         username = (request.form.get('username') or '').strip()
         url = (request.form.get('url') or '').strip()
-        plain_password = request.form.get('password') or ''
+        plain_password = submitted_secret()
         notes = (request.form.get('notes') or '').strip()
         comment = (request.form.get('comment') or '').strip()
         tags = (request.form.get('tags') or '').strip()
@@ -258,7 +283,9 @@ def edit_entry(entry_id):
         flash('Нет прав на редактирование', 'error')
         return redirect(url_for('password_manager.folders'))
 
+    browser_csrf_token()
     if request.method == 'POST':
+        new_plain = submitted_secret()
         old_encrypted = entry.password_encrypted
 
         entry.name = (request.form.get('name') or '').strip()
@@ -269,7 +296,6 @@ def edit_entry(entry_id):
         entry.tags = (request.form.get('tags') or '').strip()
         entry.importance = request.form.get('importance', 'low') or 'low'
 
-        new_plain = request.form.get('password') or ''
         if new_plain:
             try:
                 new_encrypted = encrypt_password(new_plain)

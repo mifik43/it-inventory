@@ -1,5 +1,6 @@
 {% extends 'base/base.html' %}
 {% from 'devices/connect.html' import connect with context %}
+{% from 'devices/remote_profile.html' import profile, profile_badges with context %}
 {% block title %}Оборудование устройства{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap gap-3">
@@ -17,7 +18,8 @@
     {% elif gateway_error %}
     <p class="text-warning">{{ gateway_error }}</p>
     {% else %}
-    <p class="text-muted">Сеанс SSH, RDP или VNC откроется в новой вкладке через Apache Guacamole.</p>
+    <p class="text-muted">Сеанс SSH, RDP или VNC откроется в новой вкладке через Apache Guacamole.
+        <a href="{{ gateway_url }}" rel="noopener noreferrer" target="_blank">Открыть шлюз</a> (без передачи учётных данных).</p>
     {% endif %}
     {% for item in device.equipment if item.id in endpoints %}
     {% set endpoint = endpoints[item.id] %}
@@ -25,7 +27,8 @@
         <div class="text-break">
             <strong>{{ item.name }}</strong> · {{ item.kind|upper }}
             {% if endpoint.error %}<div class="text-danger">{{ endpoint.error }}</div>
-            {% else %}<div>{{ endpoint.hostname }} · порт {{ endpoint.port }}</div>{% endif %}
+            {% else %}<div>{{ endpoint.hostname }} · порт {{ endpoint.port }}</div>
+            <div class="d-flex gap-1 flex-wrap my-1">{{ profile_badges(endpoint) }}</div>{% endif %}
             {% if item.entry_id in by_id %}
             <a href="{{ url_for('password_manager.view_entry', entry_id=item.entry_id) }}">{{ by_id[item.entry_id].name }}</a>
             {% elif vault_access %}<small class="text-muted">{{ 'Нет доступа к учётной записи' if item.entry_id else 'Не выбрана учётная запись' }}</small>{% endif %}
@@ -34,50 +37,20 @@
             {% if can_connect and not gateway_error and not endpoint.error and item.entry_id in by_id %}
             {{ connect(device, endpoint) }}
             {% endif %}
+            {% if manage_equipment and vault_access %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('devices.edit_equipment', device_id=device.id, item_id=item.id) }}">Редактировать</a>{% endif %}
             {% if manage_equipment %}{{ remove(item) }}{% endif %}
         </div>
     </div>
     {% else %}<p class="mb-2">У этого устройства пока нет подключений.</p>{% endfor %}
     {% if manage_equipment and vault_access %}
-    {% if entries %}
-    <form method="post" class="border-top pt-3" action="{{ url_for('devices.add_equipment', device_id=device.id) }}">
+    <form method="post" class="border-top pt-3" id="remote-create" data-remote-profile action="{{ url_for('devices.add_equipment', device_id=device.id) }}">
         <input type="hidden" name="csrf_token" value="{{ session['equipment_connect_csrf'] }}">
         <h3 class="h6">Добавить подключение</h3>
-        <div class="row g-3">
-            <label class="col-md-4">Протокол
-                <select class="form-select" name="kind" required>
-                    {% for protocol, port in ports.items() %}<option value="{{ protocol|upper }}">{{ protocol|upper }} · {{ port }}</option>{% endfor %}
-                </select>
-            </label>
-            <label class="col-md-5">Адрес узла
-                <input class="form-control" name="address" maxlength="255" placeholder="{{ device.ip_address or 'IP или имя узла' }}" {% if not device.ip_address %}required{% endif %}>
-            </label>
-            <label class="col-md-3">Порт
-                <input class="form-control" type="number" min="1" max="65535" name="port" placeholder="Стандартный">
-            </label>
-            <label class="col-md-6">Название подключения
-                <input class="form-control" name="name" maxlength="200" value="{{ device.name }}" required>
-            </label>
-            <label class="col-md-6">Запись из хранилища
-                <select class="form-select" name="entry_id" required>
-                    <option value="">Выберите запись</option>
-                    {% for e in entries %}<option value="{{ e.id }}">{{ e.name }} · {{ e.username or 'без логина' }}</option>{% endfor %}
-                </select>
-            </label>
-        </div>
-        <details class="mt-3">
-            <summary>Проверка подлинности сервера SSH или RDP</summary>
-            <label class="mt-2 w-100">Ключ узла SSH или отпечаток сертификата RDP
-                <input class="form-control" name="server_identity" maxlength="2048" autocomplete="off">
-            </label>
-            <p class="form-text">Для SSH укажите строку known_hosts без комментария, для RDP — отпечаток SHA-256 сертификата, полученный у администратора. Для VNC оставьте поле пустым.</p>
-        </details>
-        <p class="form-text">При пустом адресе используется IP устройства. Для RDP поддерживается логин вида ДОМЕН\пользователь. Пароль хранится в менеджере паролей.</p>
+        {% if prefill %}<p class="alert alert-info py-2">Подставлены доступные параметры оборудования. Проверьте протокол и порт, затем сохраните профиль.</p>{% endif %}
+        {{ profile(device, none, entries, ports, by_id, prefill) }}
         <button class="btn btn-primary" type="submit">Сохранить подключение</button>
     </form>
-    {% else %}
-    <p class="mb-0">Добавьте доступную учётную запись в <a href="{{ url_for('password_manager.folders') }}">менеджер паролей</a> этой организации.</p>
-    {% endif %}
+    <script defer src="{{ url_for('static', filename='js/remote-profile.js') }}"></script>
     {% endif %}
 </section>
 <h2 class="h5">Оборудование</h2>

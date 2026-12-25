@@ -30,7 +30,7 @@
                         <tr><th>Логин</th><td>{{ entry.username or '-' }}</td></tr>
                         <tr><th>URL</th><td>{{ entry.url or '-' }}</td></tr>
                         <tr>
-                            <th>Пароль</th>
+                            <th>Пароль / секрет</th>
                             <td>
                                 <div class="input-group">
                                     <input type="password" autocomplete="off" class="form-control" id="password" placeholder="••••••••" readonly>
@@ -41,6 +41,7 @@
                                         <i class="bi bi-eye"></i>
                                     </button>
                                 </div>
+                                <textarea class="form-control mt-2 font-monospace" id="multilineSecret" aria-label="Многострочный секрет" rows="5" readonly hidden></textarea>
                             </td>
                         </tr>
                         <tr><th>Теги</th>
@@ -84,8 +85,9 @@
 
 <script>
 const field = document.getElementById('password');
+const multiline = document.getElementById('multilineSecret');
 let timer;
-function hideSecret() { field.value = ''; field.type = 'password'; clearTimeout(timer); }
+function hideSecret() { field.value = ''; field.type = 'password'; multiline.value = ''; multiline.hidden = true; clearTimeout(timer); }
 async function readSecret() {
     const response = await fetch("{{ url_for('password_manager.reveal', entry_id=entry.id) }}", {
         method: 'POST', headers: {'X-Vault-Action': 'reveal'}, cache: 'no-store'});
@@ -93,9 +95,11 @@ async function readSecret() {
     return (await response.json()).password;
 }
 document.getElementById('toggleVisible').onclick = async () => {
-    if (field.type === 'text') return hideSecret();
+    if (field.type === 'text' || !multiline.hidden) return hideSecret();
     try { const password = await readSecret(); if (document.hidden) return;
-        field.value = password; field.type = 'text'; timer = setTimeout(hideSecret, 15000);
+        if (password.includes('\n') || password.includes('\r')) { multiline.value = password; multiline.hidden = false; }
+        else { field.value = password; field.type = 'text'; }
+        timer = setTimeout(hideSecret, 15000);
     } catch (e) { alert(e.message); }
 };
 document.getElementById('copyBtn').onclick = async () => {

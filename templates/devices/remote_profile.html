@@ -1,0 +1,117 @@
+{% macro choose(name, label, values, options) %}
+<label class="col-md-4">{{ label }}
+    <select class="form-select" name="opt_{{ name }}">
+        <option value="">По умолчанию</option>
+        {% for value, description in values %}
+        <option value="{{ value }}" {% if options.get(name) == value %}selected{% endif %}>{{ description }}</option>
+        {% endfor %}
+    </select>
+</label>
+{% endmacro %}
+{% macro number(name, label, minimum, maximum, options, placeholder='По умолчанию') %}
+<label class="col-md-4">{{ label }}
+    <input class="form-control" type="number" min="{{ minimum }}" max="{{ maximum }}"
+           name="opt_{{ name }}" value="{{ options.get(name, '') }}" placeholder="{{ placeholder }}">
+</label>
+{% endmacro %}
+{% macro profile(device, item, entries, ports, by_id, prefill={}) %}
+{% set saved = item.remote_options if item and item.remote_options is mapping else {} %}
+{% set inaccessible = item and item.entry_id and item.entry_id not in by_id %}
+<div class="row g-3">
+    <label class="col-md-4">Протокол
+        <select class="form-select" name="kind" data-remote-kind required>
+            {% for protocol, port in ports.items() %}
+            <option value="{{ protocol|upper }}" data-default-port="{{ port }}"
+                    {% if (item.kind|lower|trim if item else prefill.get('kind', 'ssh')) == protocol %}selected{% endif %}>{{ protocol|upper }} · {{ port }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label class="col-md-5">Адрес узла
+        <input class="form-control" name="address" maxlength="255" value="{{ item.address or '' if item else prefill.get('address', '') }}"
+               placeholder="{{ device.ip_address or 'IP или имя узла' }}" {% if not device.ip_address %}required{% endif %}>
+        <small class="form-text">Пустое поле использует адрес устройства из инвентаризации.</small>
+    </label>
+    <label class="col-md-3">Порт
+        <input class="form-control" type="number" min="1" max="65535" name="port" data-remote-port
+               value="{{ item.port or '' if item else '' }}" placeholder="Стандартный">
+        <small class="form-text" data-remote-port-hint>Порт указывается один раз: здесь или в адресе.</small>
+    </label>
+    <label class="col-md-6">Название подключения
+        <input class="form-control" name="name" maxlength="200" value="{{ item.name if item else prefill.get('name', device.name) }}" required>
+    </label>
+    <label class="col-md-6">Запись из хранилища
+        <select class="form-select" name="entry_id" {% if inaccessible %}required{% endif %}>
+            {% if inaccessible %}<option value="" disabled selected>Текущая запись недоступна. Выберите действие.</option>{% endif %}
+            <option value="none" {% if not (item.entry_id if item else prefill.get('entry_id')) %}selected{% endif %}>Без учётной записи · запуск недоступен</option>
+            {% for e in entries %}
+            <option value="{{ e.id }}" {% if (item.entry_id if item else prefill.get('entry_id')) == e.id %}selected{% endif %}>{{ e.name }} · {{ e.username or 'без логина' }}</option>
+            {% endfor %}
+        </select>
+        <small class="form-text">Пароль или приватный ключ остаётся в зашифрованном <a href="{{ url_for('password_manager.folders') }}">хранилище</a>.</small>
+    </label>
+</div>
+<details class="mt-3" {% if item and item.server_identity %}open{% endif %} data-remote-identity>
+    <summary>Проверка подлинности сервера</summary>
+    <label class="mt-2 w-100"><span data-identity-label>Проверенный ключ SSH или отпечаток RDP</span>
+        <input class="form-control" name="server_identity" maxlength="2048" autocomplete="off"
+               value="{{ item.server_identity or '' if item else '' }}" data-identity-value>
+    </label>
+    <p class="form-text" data-identity-help>SSH: одна строка OpenSSH known_hosts, полученная по доверенному каналу.
+        RDP: SHA-256 отпечаток сертификата. Проверка сертификатов RDP не отключается.</p>
+</details>
+<details class="mt-3" {% if saved %}open{% endif %}>
+    <summary>Дополнительные параметры сеанса</summary>
+    <div class="row g-3 mt-1">
+        {{ choose('clipboard', 'Буфер обмена', [('allow', 'В обе стороны'), ('no-copy', 'Запретить копирование из сеанса'), ('no-paste', 'Запретить вставку в сеанс'), ('blocked', 'Отключить буфер обмена')], saved) }}
+    </div>
+    <fieldset class="mt-3" data-remote-protocols="ssh rdp">
+        <div class="row g-3">
+            {{ number('timeout', 'Таймаут подключения, сек.', 5, 120, saved, '10') }}
+        </div>
+    </fieldset>
+    <fieldset class="mt-3" data-remote-protocols="ssh">
+        <legend class="h6">SSH · терминал</legend>
+        <div class="row g-3">
+            {{ choose('ssh_auth', 'Способ входа', [('password', 'Логин и пароль'), ('key', 'Приватный SSH-ключ')], saved) }}
+            {{ number('ssh_keepalive', 'Keepalive, сек. (0 или 2–120)', 0, 120, saved, '0') }}
+            {{ number('ssh_font', 'Размер шрифта, pt', 8, 24, saved, '12') }}
+        </div>
+        <p class="form-text mt-2">Для входа по ключу загрузите приватный файл OpenSSH в отдельную запись хранилища и укажите логин. Если ключ защищён passphrase, Guacamole предложит ввести его при подключении.</p>
+    </fieldset>
+    <fieldset class="mt-3" data-remote-protocols="rdp">
+        <legend class="h6">RDP · рабочий стол Windows</legend>
+        <div class="row g-3">
+            {{ choose('rdp_security', 'Режим защиты', [('auto', 'Автовыбор сервера'), ('nla', 'NLA (рекомендуется Windows)'), ('nla-ext', 'Расширенный NLA'), ('tls', 'TLS')], saved) }}
+            {{ choose('rdp_resize', 'Изменение размера окна', [('fixed', 'Без изменения'), ('display-update', 'Динамически (RDP 8.1+)'), ('reconnect', 'Переподключение при изменении')], saved) }}
+            {{ choose('rdp_depth', 'Глубина цвета', [('8','8 бит · минимум трафика'), ('16','16 бит'), ('24','24 бита')], saved) }}
+            {{ number('rdp_width', 'Ширина, px', 640, 3840, saved, 'Авто') }}
+            {{ number('rdp_height', 'Высота, px', 480, 2160, saved, 'Авто') }}
+            {{ choose('rdp_layout', 'Клавиатура удалённого сервера', [('en-us-qwerty','English US'),('en-gb-qwerty','English UK'),('de-de-qwertz','Deutsch'),('failsafe','Unicode · запасной режим')], saved) }}
+            {{ choose('rdp_audio', 'Удалённый звук', [('on','Включён'),('off','Отключён')], saved) }}
+        </div>
+        <p class="form-text mt-2">Логин в хранилище: ДОМЕН\пользователь или user@domain. При фиксированном разрешении укажите и ширину, и высоту. NLA требует учётных данных до открытия рабочего стола.</p>
+    </fieldset>
+    <fieldset class="mt-3" data-remote-protocols="vnc">
+        <legend class="h6">VNC · удалённый экран</legend>
+        <div class="row g-3">
+            {{ choose('vnc_mode', 'Управление', [('control','Полное управление'), ('view','Только просмотр (без ввода)')], saved) }}
+            {{ choose('vnc_cursor', 'Курсор', [('local','Локальный'), ('remote','На удалённом сервере')], saved) }}
+            {{ choose('vnc_depth', 'Глубина цвета', [('8','8 бит'),('16','16 бит'),('24','24 бита'),('32','32 бита')], saved) }}
+            {{ choose('vnc_resize', 'Размер удалённого экрана', [('auto','Автоматически, если поддерживается'), ('fixed','Не изменять экран')], saved) }}
+        </div>
+        <p class="form-text mt-2">Для экрана :1 обычно указывают порт 5901. Режим просмотра запрещает ввод в этом сеансе; права на саму учётную запись определяются отдельно.</p>
+    </fieldset>
+</details>
+<p class="small text-muted mt-3 mb-2">Настройки проверяются при сохранении и повторно при запуске. Реальная доступность узла определяется шлюзом в его сети, а не этой формой.</p>
+{% endmacro %}
+
+{% macro profile_badges(endpoint) %}
+{% if endpoint.auth == 'key' %}<span class="badge text-bg-info">SSH-ключ</span>{% endif %}
+{% if endpoint.view_only %}<span class="badge text-bg-info">Только просмотр</span>{% endif %}
+{% if endpoint.identity == 'pinned' %}<span class="badge text-bg-success">Ключ / сертификат указан</span>
+{% elif endpoint.identity == 'unverified' %}<span class="badge text-bg-warning">SSH: ключ узла не указан</span>
+{% elif endpoint.identity == 'certificate' %}<span class="badge text-bg-secondary">Проверка сертификата шлюзом</span>
+{% endif %}
+{% if endpoint.inherited %}<span class="badge text-bg-secondary">Адрес устройства</span>{% endif %}
+{% if endpoint.clipboard != 'allow' %}<span class="badge text-bg-secondary">Ограничен буфер</span>{% endif %}
+{% endmacro %}
