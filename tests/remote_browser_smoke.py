@@ -22,7 +22,7 @@ sys.path.insert(0,str(ROOT))
 os.environ['KKM_POLLER_ENABLED'] = 'false'
 os.environ.setdefault('SECRET_KEY','remote-browser-synthetic-only')
 os.environ.setdefault('INITIAL_ADMIN_PASSWORD','synthetic-test-password')
-from models import Device, DeviceEquipment, PasswordEntry, VaultReadEvent, db
+from models import Device, DeviceEquipment, PasswordEntry, RemoteAccessEvent, VaultReadEvent, db
 from templates.auth.session_security import enforce_browser_security
 from tests.test_password_equipment import vault, _decode_guac_payload
 
@@ -36,7 +36,14 @@ def main():
     key = '0123456789abcdef0123456789abcdef'
     with tempfile.TemporaryDirectory(prefix='it-remote-browser-') as tmp, MonkeyPatch.context() as mp:
         app, client = vault.__wrapped__(mp)
-        app.config.update(GUACAMOLE_JSON_SECRET_KEY=key,SESSION_COOKIE_SECURE=True)
+        app.config.update(GUACAMOLE_JSON_SECRET_KEY=key,SESSION_COOKIE_SECURE=True,
+                          REMOTE_DIAGNOSTIC_NETWORKS='192.0.2.0/24')
+        # Never connect to a real remote device from this browser test.
+        checked = []
+        def mock_probe(host, port):
+            checked.append((host, port))
+            return 'tcp_open', 7
+        mp.setattr('templates.devices.devices.probe_tcp', mock_probe)
         app.before_request(enforce_browser_security)
         with app.app_context():
             db.session.get(Device,1).ip_address='192.0.2.179'
@@ -101,6 +108,14 @@ def main():
                 form.get_by_role('button',name='Сохранить подключение').click()
                 page.goto(base+'/devices/connections?q=192.0.2.179')
                 expect(page.locator('form[action$="/connect"]')).to_have_count(1)
+                page.get_by_role('button', name='Проверить TCP').click()
+                expect(page.get_by_text('TCP-порт доступен', exact=True)).to_be_visible()
+                assert checked == [('192.0.2.179', 3389)]
+                page.goto(base+'/devices/connections?q=192.0.2.179')
+                page.get_by_role('link', name='Журнал подключений').click()
+                expect(page.get_by_text('TCP-порт доступен', exact=True)).to_be_visible()
+                assert 'vault-secret' not in page.locator('body').inner_text()
+                page.goto(base+'/devices/connections?q=192.0.2.179')
 
                 def launch(protocol):
                     with page.expect_popup() as popup_info:
@@ -157,8 +172,13 @@ def main():
                 ssh=launch('ssh')
                 assert ssh['private-key']==ssh_key.decode() and ssh['server-alive-interval']=='20'
                 assert 'password' not in ssh
+                page.goto(base+'/devices/connections/history?kind=launch')
+                expect(page.get_by_text('Ссылка Guacamole выдана', exact=True)).to_have_count(3)
+                assert 'vault-secret' not in page.locator('body').inner_text()
                 with app.app_context():
                     assert DeviceEquipment.query.count()==2 and VaultReadEvent.query.count()==3
+                    assert RemoteAccessEvent.query.filter_by(kind='diagnostic').count()==1
+                    assert RemoteAccessEvent.query.filter_by(kind='launch').count()==3
                 assert not errors,errors
                 browser.close()
                 print('PASS: IP discovery without profile, saved credential prefill, RDP/VNC/SSH editing and launch from HTTPS browser, vault key import and mobile.')

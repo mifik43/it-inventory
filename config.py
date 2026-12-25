@@ -21,6 +21,7 @@ class Config:
     BACKUP_MAX_AGE_HOURS = os.getenv('BACKUP_MAX_AGE_HOURS', '36')
     GUACAMOLE_PUBLIC_URL = os.environ.get('GUACAMOLE_PUBLIC_URL', '')
     GUACAMOLE_JSON_SECRET_KEY = os.environ.get('GUACAMOLE_JSON_SECRET_KEY', '')
+    REMOTE_DIAGNOSTIC_NETWORKS = os.environ.get('REMOTE_DIAGNOSTIC_NETWORKS', '')
     
     SESSION_COOKIE_SAMESITE = 'Lax'
     SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'true').lower() != 'false'

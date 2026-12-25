@@ -1,5 +1,6 @@
 {% extends 'base/base.html' %}
 {% from 'devices/connect.html' import connect with context %}
+{% from 'devices/diagnostic.html' import diagnostics with context %}
 {% from 'devices/remote_profile.html' import profile, profile_badges with context %}
 {% block title %}Оборудование устройства{% endblock %}
 {% block content %}
@@ -10,7 +11,11 @@
 <h1 class="h3 mt-3">{{ device.name }}</h1>
 <p class="text-muted">{{ device.organization.name if device.organization else 'Организация не назначена' }} · {{ device.ip_address or 'IP не указан' }}</p>
 <section class="card p-3 mb-4" id="remote">
-    <h2 class="h5">Удалённый доступ через браузер</h2>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h2 class="h5">Удалённый доступ через браузер</h2>
+        {% if can_connect %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('devices.connection_history') }}">Журнал подключений</a>{% endif %}
+    </div>
+    <p class="small text-muted">TCP-проверка с сервера IT Inventory без учётных данных; не проверяет авторизацию или доступность из guacd.</p>
     {% if not device.organization_id %}
     <p>Сначала назначьте устройству организацию.</p>
     {% elif not vault_access %}
@@ -23,7 +28,7 @@
     {% endif %}
     {% for item in device.equipment if item.id in endpoints %}
     {% set endpoint = endpoints[item.id] %}
-    <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap border-top py-3">
+    <div id="profile-{{ item.id }}" class="d-flex align-items-center justify-content-between gap-2 flex-wrap border-top py-3">
         <div class="text-break">
             <strong>{{ item.name }}</strong> · {{ item.kind|upper }}
             {% if endpoint.error %}<div class="text-danger">{{ endpoint.error }}</div>
@@ -34,6 +39,9 @@
             {% elif vault_access %}<small class="text-muted">{{ 'Нет доступа к учётной записи' if item.entry_id else 'Не выбрана учётная запись' }}</small>{% endif %}
         </div>
         <div class="d-flex flex-wrap gap-2">
+            {% if can_connect and not endpoint.error and item.entry_id in by_id %}
+            {{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, manage_equipment) }}
+            {% endif %}
             {% if can_connect and not gateway_error and not endpoint.error and item.entry_id in by_id %}
             {{ connect(device, endpoint) }}
             {% endif %}

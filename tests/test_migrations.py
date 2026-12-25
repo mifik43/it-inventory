@@ -47,6 +47,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE deadline_events, service_deadlines'))
         db.session.execute(text('DROP TABLE printer_events'))
         db.session.execute(text('DROP TABLE audit_events'))
+        db.session.execute(text('DROP TABLE remote_access_events'))
         db.session.execute(text('DROP TABLE chat_folder_room, chat_folder'))
         db.session.execute(text('DROP TABLE chat_room_preference'))
         db.session.execute(text('DROP TABLE chat_push_subscription'))
@@ -82,7 +83,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         assert {'inventory_checks', 'inventory_lines'} <= tables
         assert {'device_outages', 'device_monitors', 'device_profiles'} <= tables
         assert {'ip_subnets', 'ip_reservations'} <= tables
-        assert {'service_deadlines', 'deadline_events'} <= tables
+        assert {'service_deadlines', 'deadline_events', 'remote_access_events'} <= tables
         assert 'audit_events' in tables
         assert {'warehouse_items', 'warehouse_movements', 'printer_events'} <= tables
         assert {'helpdesk_tickets', 'helpdesk_events', 'helpdesk_attachments', 'helpdesk_notifications'} <= tables

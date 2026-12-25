@@ -31,6 +31,8 @@ from models import (
     PasswordEntry,
     PasswordFolder,
     PrinterEvent,
+    RemoteAccessEvent,
+    User,
     VaultReadEvent,
 )
 from templates.auth.session_security import browser_csrf_token
@@ -45,6 +47,14 @@ from templates.base.requirements import (
     get_current_user,
     get_current_user_permissions,
     permissions_required,
+)
+from templates.devices.diagnostics import (
+    LABELS,
+    allowed_networks,
+    latest_checks,
+    probe_tcp,
+    rate_limited,
+    record_event,
 )
 from templates.devices.remote import (
     MAX_LAUNCH_URL,
@@ -297,9 +307,17 @@ def equipment_context(device, *, card=False):
                 endpoints[item.id] = connection_summary(item, device)
             except ValueError as exc:
                 endpoints[item.id] = {"error": str(exc)}
+    by_id = {e.id: e for e in entries}
+    checks = latest_checks(
+        [item.id for item in device.equipment if item.id in endpoints and item.entry_id in by_id],
+        [device.organization_id],
+    ) if allowed else {}
     return {
+        "diagnostic_checks": checks,
+        "diagnostic_config_error": allowed_networks()[1],
+        "diagnostic_labels": LABELS,
         "entries": entries,
-        "by_id": {e.id: e for e in entries},
+        "by_id": by_id,
         "endpoints": endpoints,
         "gateway_error": gateway_error,
         "gateway_url": gateway_url if allowed else None,
@@ -482,16 +500,22 @@ def connect_equipment(device_id, item_id):
         abort(400, description=str(exc))
 
     require_profile_version(item, device)
+    endpoint = connection_summary(item, device)
+
+    def launch_error(outcome, status, description):
+        record_event(user, device, endpoint, 'launch', outcome)
+        db.session.commit()
+        abort(status, description=description)
 
     try:
         secret_value = decrypt_password(entry.password_encrypted)
     except ValueError:
         current_app.logger.warning('Vault decryption unavailable for equipment %s', item.id)
-        abort(503, description='Не удалось открыть учётные данные. Проверьте ключ хранилища.')
+        launch_error('credential_unavailable', 503, 'Не удалось открыть учётные данные. Проверьте ключ хранилища.')
     try:
         parameters.update(credential_parameters(protocol, item.remote_options, entry.username, secret_value))
     except ValueError as exc:
-        abort(400, description=str(exc))
+        launch_error('credential_invalid', 400, str(exc))
     try:
         payload = {
             'username': f'it-inventory-{user.id}',
@@ -504,18 +528,93 @@ def connect_equipment(device_id, item_id):
         encrypted = encrypt_guacamole_payload(payload, secret)
     except ValueError:
         current_app.logger.warning('Failed to prepare Guacamole credentials for equipment %s', item.id)
-        abort(503, description='Не удалось подготовить безопасную конфигурацию подключения.')
+        launch_error('launch_failed', 503, 'Не удалось подготовить безопасную конфигурацию подключения.')
 
     location = f'{public_url}?{urlencode({"data": encrypted})}'
     if len(location.encode('utf-8')) > MAX_LAUNCH_URL:
-        abort(400, description='Конфигурация слишком велика для безопасного запуска по ссылке Guacamole. '
-                               'Проверьте размер SSH-ключа или настройте сеанс непосредственно на шлюзе.')
+        launch_error('launch_failed', 400, 'Конфигурация слишком велика для безопасного запуска по ссылке Guacamole. '
+                     'Проверьте размер SSH-ключа или настройте сеанс непосредственно на шлюзе.')
     db.session.add(VaultReadEvent(user_id=user.id, entry_id=entry.id))
+    record_event(user, device, endpoint, 'launch', 'launch_issued')
     db.session.commit()
     response = redirect(location, code=303)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['Referrer-Policy'] = 'no-referrer'
     return response
+
+
+@bluprint_devices_routes.post('/devices/<int:device_id>/equipment/<int:item_id>/diagnose')
+@permissions_required([Permissions.devices_manage])
+@permissions_required([Permissions.devices_read])
+def diagnose_equipment(device_id, item_id):
+    require_equipment_csrf()
+    if not vault_access():
+        abort(403)
+    user = get_current_user()
+    # Serialize checks per actor across profiles. NO KEY UPDATE is compatible
+    # with foreign-key references from independent application transactions.
+    db.session.query(User.id).filter(User.id == user.id).with_for_update(key_share=True).one()
+    device = scoped_devices().filter(Device.id == device_id).with_for_update().first_or_404()
+    if not device.organization_id:
+        abort(404)
+    item = DeviceEquipment.query.filter_by(device_id=device.id, id=item_id).with_for_update().first_or_404()
+    # Enforce the same credential ACL as launch but don't load or decrypt secrets.
+    equipment_entries(device).filter(PasswordEntry.id == item.entry_id).with_entities(
+        PasswordEntry.id).with_for_update().first_or_404()
+    require_profile_version(item, device)
+    try:
+        endpoint = connection_summary(item, device)
+    except ValueError as exc:
+        abort(400, description=str(exc))
+    if rate_limited(user.id, item.id):
+        flash('Подождите 15 секунд перед повторной проверкой. Не более 10 проверок в минуту.', 'warning')
+    else:
+        outcome, duration = probe_tcp(endpoint['hostname'], int(endpoint['port']))
+        record_event(user, device, endpoint, 'diagnostic', outcome, duration)
+        db.session.commit()
+        flash(LABELS[outcome], 'success' if outcome == 'tcp_open' else 'warning')
+    # Never accept an arbitrary return URL or probe target from a request.
+    return redirect(url_for('devices.equipment', device_id=device.id, _anchor=f'profile-{item.id}'), code=303)
+
+
+@bluprint_devices_routes.get('/devices/connections/history')
+@permissions_required([Permissions.devices_read])
+def connection_history():
+    if not vault_access():
+        abort(403)
+    user = get_current_user()
+    organizations = organizations_for_user()
+    names = {org.id: org.name for org in organizations}
+    query = RemoteAccessEvent.query.filter(RemoteAccessEvent.organization_id.in_(names))
+    audit = Permissions.audit_view in get_current_user_permissions()
+    if not audit:
+        query = query.filter(RemoteAccessEvent.actor_id == user.id)
+    org_id = request.args.get('organization', '')
+    if org_id:
+        if org_id not in {str(i) for i in names}:
+            abort(403)
+        query = query.filter(RemoteAccessEvent.organization_id == int(org_id))
+    kind = request.args.get('kind', '')
+    if kind:
+        if kind not in ('launch', 'diagnostic'):
+            abort(400)
+        query = query.filter(RemoteAccessEvent.kind == kind)
+    protocol = request.args.get('protocol', '').lower()
+    if protocol:
+        if protocol not in PORTS:
+            abort(400)
+        query = query.filter(RemoteAccessEvent.protocol == protocol.upper())
+    term = request.args.get('q', '').strip()[:100]
+    if term:
+        query = query.filter(or_(*[column.icontains(term, autoescape=True) for column in (
+            RemoteAccessEvent.device_name, RemoteAccessEvent.profile_name, RemoteAccessEvent.hostname,
+            RemoteAccessEvent.actor,
+        )]))
+    page = query.order_by(RemoteAccessEvent.created_at.desc(), RemoteAccessEvent.id.desc()).paginate(
+        page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
+    return render_template('devices/connection_history.html', page=page, names=names, audit=audit,
+                           labels=LABELS, org_id=org_id, kind=kind, protocol=protocol, term=term,
+                           protocols=PORTS)
 
 
 def safe_source_hostname(value):
@@ -644,7 +743,11 @@ def connections():
             summary = {"error": str(exc)}
         ready = bool(device.organization_id and (item.entry_id, device.organization_id) in available)
         rows.append((item, summary, ready))
+    checks = latest_checks([item.id for item, _, ready in rows if ready],
+                           [org.id for org in organizations_for_user()]) if vault_access() else {}
     return render_template('devices/connections.html', rows=rows, page=page, term=term,
+                           diagnostic_checks=checks, diagnostic_config_error=allowed_networks()[1],
+                           diagnostic_labels=LABELS,
                            protocol=protocol, protocols=PORTS, error=error, gateway_url=gateway_url,
                            candidates=candidates, sources=sources, scope=scope, show_unconfigured=show_unconfigured,
                            vault_ready=vault_access(), manage=Permissions.devices_manage in get_current_user_permissions())

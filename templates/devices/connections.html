@@ -1,12 +1,16 @@
 {% extends 'base/base.html' %}
 {% from 'devices/connect.html' import connect with context %}
+{% from 'devices/diagnostic.html' import diagnostics with context %}
 {% from 'devices/remote_profile.html' import profile_badges with context %}
 {% from 'warehouse/fields.html' import pagination %}
 {% block title %}Подключения · RDP, SSH, VNC{% endblock %}
 {% block content %}
 <header class="d-flex flex-wrap gap-2 justify-content-between mb-3">
     <h1 class="h3">Подключения · RDP, SSH, VNC</h1>
+    <div class="d-flex gap-2 flex-wrap">
+    {% if vault_ready %}<a class="btn btn-outline-secondary" href="{{ url_for('devices.connection_history') }}"><i class="bi bi-clock-history"></i> Журнал подключений</a>{% endif %}
     <a class="btn btn-outline-primary" href="{{ url_for('devices.devices') }}">{{ 'Выбрать устройство для настройки' if manage else 'Устройства' }}</a>
+    </div>
 </header>
 <p>Ищите по IP, имени устройства или адресу привязанного оборудования. Здесь видно и готовые профили, и устройства, которым ещё нужно назначить протокол. {% if manage %}Можно создать подключение на основе уже привязанной записи хранилища.{% endif %}</p>
 {% if error %}<p class="alert alert-warning">{{ error }}</p>{% endif %}
@@ -31,11 +35,12 @@
     <button class="btn btn-primary">Найти</button>
     <a class="btn btn-link" href="{{ url_for('devices.connections') }}">Сбросить</a>
 </form>
+<p class="small text-muted">TCP-проверка показывает доступность порта с сервера IT Inventory на момент проверки, без входа в систему. Не подтверждает авторизацию или связь с guacd.</p>
 <h2 class="h5">Готовые профили <span class="badge text-bg-secondary">{{ page.total }}</span></h2>
 <div class="list-group">
 {% for item, endpoint, ready in rows %}
     {% set device = item.device %}
-    <article class="list-group-item d-flex gap-3 flex-wrap align-items-center">
+    <article id="profile-{{ item.id }}" class="list-group-item d-flex gap-3 flex-wrap align-items-center">
         <div class="me-auto text-break">
             <a href="{{ url_for('devices.equipment', device_id=device.id, _anchor='remote') }}">{{ device.name }} · {{ item.name }}</a>
             <div class="small text-muted">{{ device.organization.name if device.organization else 'Без организации' }} · {{ item.kind|upper }}</div>
@@ -46,6 +51,7 @@
             <span>{{ endpoint.hostname }} · порт {{ endpoint.port }}</span>
             <div class="d-flex flex-wrap gap-1 mt-1">{{ profile_badges(endpoint) }}</div>
         </div>
+        {% if ready %}{{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, manage) }}{% endif %}
         {% if not error and ready %}<span class="badge text-bg-success">Готов к запуску</span>{{ connect(device, endpoint) }}
         {% elif not ready %}<div class="small">
             <span class="badge text-bg-warning">Нет доступной учётной записи</span>

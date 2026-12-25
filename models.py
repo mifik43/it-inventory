@@ -38,6 +38,33 @@ class VaultReadEvent(db.Model):
     issued_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class RemoteAccessEvent(db.Model):
+    """Append-only metadata; historical IDs deliberately survive resource deletion."""
+    __tablename__ = 'remote_access_events'
+    __table_args__ = (
+        db.Index('ix_remote_event_org_time', 'organization_id', 'created_at', 'id'),
+        db.Index('ix_remote_event_actor_time', 'actor_id', 'kind', 'created_at'),
+        db.Index('ix_remote_event_profile_time', 'profile_id', 'kind', 'created_at'),
+        db.CheckConstraint("kind IN ('launch', 'diagnostic')", name='ck_remote_event_kind'),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, nullable=False)
+    actor_id = Column(Integer, nullable=False)
+    actor = Column(String(100), nullable=False)
+    device_id = Column(Integer, nullable=False)
+    device_name = Column(String(200), nullable=False)
+    profile_id = Column(Integer, nullable=False)
+    profile_name = Column(String(200), nullable=False)
+    protocol = Column(String(3), nullable=False)
+    hostname = Column(String(255), nullable=False)
+    port = Column(Integer, nullable=False)
+    profile_version = Column(String(64), nullable=False)
+    kind = Column(String(16), nullable=False)
+    outcome = Column(String(32), nullable=False)
+    duration_ms = Column(Integer)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class User(db.Model):
     __tablename__ = 'users'
     
