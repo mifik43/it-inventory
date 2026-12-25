@@ -13,6 +13,7 @@ REQUIRED = (
     "POSTGRES_PASSWORD",
     "SECRET_KEY",
     "CHAT_KEY_ENCRYPTION_KEY",
+    "PASSWORD_VAULT_KEY",
 )
 
 
@@ -41,12 +42,12 @@ def main() -> int:
         print("FAIL: missing required .env variables: " + ", ".join(missing), file=sys.stderr)
         return 1
 
-    key = values["CHAT_KEY_ENCRYPTION_KEY"]
-    try:
-        Fernet(key.encode("ascii"))
-    except (ValueError, UnicodeEncodeError):
-        print("FAIL: CHAT_KEY_ENCRYPTION_KEY is not a valid Fernet key; do not replace it blindly.", file=sys.stderr)
-        return 1
+    for name in ("CHAT_KEY_ENCRYPTION_KEY", "PASSWORD_VAULT_KEY"):
+        try:
+            Fernet(values[name].encode("ascii"))
+        except (ValueError, UnicodeEncodeError):
+            print(f"FAIL: {name} is not a valid Fernet key; do not replace it blindly.", file=sys.stderr)
+            return 1
 
     if values.get("POSTGRES_DB", "it_inventory") != "it_inventory":
         print("FAIL: POSTGRES_DB must be it_inventory for this Compose configuration.", file=sys.stderr)

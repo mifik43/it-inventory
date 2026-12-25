@@ -34,6 +34,9 @@ def test_backup_job_reports_success_failure_and_age(tmp_path):
         success = status_dir / 'success.json'
         data = json.loads(success.read_text())
         assert set(data) == {'time', 'stage', 'bytes'}
+        assert success.stat().st_mode & 0o777 == 0o644
+        assert status_dir.stat().st_mode & 0o777 == 0o755
+        assert list((tmp_path / 'backups').glob('*.dump'))[0].stat().st_mode & 0o777 == 0o600
         failed = subprocess.run(['bash', str(script)], env={**env, 'VERIFY_EXIT': '2'})
         assert failed.returncode == 2
         status = backup_status()

@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# Test/lint/browser tooling is not installed into the runtime image.
+pytest==9.2.0
+ruff==0.17.8
+playwright==1.66.1
