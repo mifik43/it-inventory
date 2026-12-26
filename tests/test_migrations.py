@@ -48,7 +48,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE printer_events'))
         db.session.execute(text('DROP TABLE audit_events'))
         db.session.execute(text('DROP TABLE news_posts'))
-        db.session.execute(text('DROP TABLE marketing_content_events, marketing_content, marketing_campaigns'))
+        db.session.execute(text('DROP TABLE marketing_publications, marketing_publishers, marketing_content_events, marketing_content, marketing_campaigns'))
         db.session.execute(text('DROP TABLE remote_access_events'))
         db.session.execute(text('DROP TABLE chat_folder_room, chat_folder'))
         db.session.execute(text('DROP TABLE chat_room_preference'))
@@ -104,7 +104,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         assert {'ip_subnets', 'ip_reservations'} <= tables
         assert {'service_deadlines', 'deadline_events', 'remote_access_events'} <= tables
         assert {'audit_events', 'news_posts'} <= tables
-        assert {'marketing_campaigns', 'marketing_content', 'marketing_content_events'} <= tables
+        assert {'marketing_campaigns', 'marketing_content', 'marketing_content_events', 'marketing_publishers', 'marketing_publications'} <= tables
         assert {'warehouse_items', 'warehouse_movements', 'printer_events'} <= tables
         assert {'helpdesk_tickets', 'helpdesk_events', 'helpdesk_attachments', 'helpdesk_notifications'} <= tables
 
@@ -619,10 +619,11 @@ def test_marketing_migration_and_concurrent_approval(migration_database):
     db.session.add(row)
     db.session.commit()
     # Database constraints protect even non-HTTP writes.
-    db.session.add(MarketingContent(organization_id=2, campaign_id=1, title='Cross scope',
+    db.session.add(MarketingContent(id=2, organization_id=2, campaign_id=1, title='Cross scope',
         channel='vk', format='post', request_key=str(uuid4()), created_at=timestamp, updated_at=timestamp))
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError) as cross_scope:
         db.session.commit()
+    assert cross_scope.value.orig.diag.constraint_name == 'fk_marketing_content_campaign_org'
     db.session.rollback()
     clients = []
     for uid in (1, 2):
@@ -645,3 +646,83 @@ def test_marketing_migration_and_concurrent_approval(migration_database):
     assert db.session.get(MarketingContent, 1).status == 'approved'
     assert db.session.get(MarketingContent, 1).version == 2
     assert MarketingContentEvent.query.filter_by(content_id=1, action='approve').count() == 1
+
+
+def test_publication_worker_atomic_claim(migration_database, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import UTC, datetime
+    from threading import Barrier, Lock
+    from uuid import uuid4
+
+    from cryptography.fernet import Fernet
+    from sqlalchemy.exc import IntegrityError
+
+    import templates.chat.chat_models  # noqa: F401
+    from models import (
+        MarketingContent,
+        MarketingPublication,
+        MarketingPublisher,
+        Permission,
+        Role,
+        UserRole,
+    )
+    from templates.marketing.publication_service import run_one
+    from templates.marketing.publish_adapters import Delivery, encrypt_token
+    from templates.roles.database_roles import create_roles_tables
+
+    app = migration_database
+    monkeypatch.setenv('MARKETING_PUBLISH_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('MARKETING_PUBLISH_ENABLED', '1')
+    now = datetime.now(UTC).replace(tzinfo=None)
+    apply_sql_migrations(app)
+    create_roles_tables(db.session)
+    db.session.add_all([Organization(id=1, name='Org A'), Organization(id=2, name='Org B')])
+    db.session.flush()
+    role = Role(name='publisher', permissions=Permission.query.filter_by(name='social_publish').all())
+    user = User(id=1, username='publisher', password_hash='unused', organization_id=1, is_active=True)
+    db.session.add_all([role, user])
+    db.session.flush()
+    db.session.add(UserRole(user_id=user.id, role_id=role.id))
+    target, encrypted = encrypt_token('max', '-123', 'synthetic-only')
+    account = MarketingPublisher(id=1, organization_id=1, name='Test channel', channel='max', target=target,
+                                  encrypted_token=encrypted, created_at=now, updated_at=now)
+    row = MarketingContent(id=1, organization_id=1, title='Post', body='Synthetic copy', channel='max',
+                           format='post', status='planned', planned_at=now, version=2, request_key=str(uuid4()),
+                           created_at=now, updated_at=now)
+    db.session.add_all([account, row])
+    db.session.flush()
+    values = {'content_id':1,'publisher_id':1,'organization_id':1,'content_version':2,'publisher_version':1,
+              'body':'Synthetic copy','channel':'max','target':target,'publisher_name':'Test channel',
+              'requested_by':1,'requested_name':'publisher','requested_at':now,'scheduled_at':now}
+    db.session.add(MarketingPublication(id=1, request_key=str(uuid4()), **values))
+    db.session.commit()
+    db.session.add(MarketingPublication(id=2, request_key=str(uuid4()), **{**values, 'organization_id':2, 'status':'failed'}))
+    with pytest.raises(IntegrityError) as cross_scope:
+        db.session.commit()
+    assert cross_scope.value.orig.diag.constraint_name in ('fk_marketing_publication_content_org', 'fk_marketing_publication_publisher_org')
+    db.session.rollback()
+    db.session.add(MarketingPublication(id=3, request_key=str(uuid4()), **values))
+    with pytest.raises(IntegrityError) as duplicate:
+        db.session.commit()
+    assert duplicate.value.orig.diag.constraint_name == 'uq_marketing_publication_active'
+    db.session.rollback()
+    db.session.remove()
+    barrier = Barrier(2)
+    lock = Lock()
+    calls = []
+
+    def synthetic_send(*args):
+        with lock:
+            calls.append(args)
+        return Delivery('succeeded', provider_id='synthetic-mid')
+
+    def worker(_):
+        with app.app_context():
+            barrier.wait()
+            return run_one(synthetic_send)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        list(executor.map(worker, range(2)))
+    assert len(calls) == 1
+    assert db.session.get(MarketingPublication, 1).status == 'succeeded'
+    assert db.session.get(MarketingContent, 1).status == 'published'

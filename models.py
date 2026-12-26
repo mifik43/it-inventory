@@ -1753,6 +1753,7 @@ class MarketingContent(db.Model):
     __table_args__ = (
         db.ForeignKeyConstraint(['campaign_id', 'organization_id'], ['marketing_campaigns.id', 'marketing_campaigns.organization_id'],
                                 ondelete='RESTRICT', name='fk_marketing_content_campaign_org'),
+        db.UniqueConstraint('id', 'organization_id', name='uq_marketing_content_id_org'),
         db.CheckConstraint("status IN ('draft','review','revision','approved','planned','published','cancelled')", name='ck_marketing_content_status'),
         db.CheckConstraint('version >= 1', name='ck_marketing_content_version'),
         db.CheckConstraint("status != 'planned' OR planned_at IS NOT NULL", name='ck_marketing_content_plan'),
@@ -1794,3 +1795,66 @@ class MarketingContentEvent(db.Model):
     action = Column(String(50), nullable=False)
     note = Column(Text, nullable=False, default='')
     created_at = Column(DateTime, nullable=False)
+
+
+class MarketingPublisher(db.Model):
+    __tablename__ = 'marketing_publishers'
+    __table_args__ = (
+        db.UniqueConstraint('id', 'organization_id', name='uq_marketing_publisher_id_org'),
+        db.UniqueConstraint('organization_id', 'channel', 'target', name='uq_marketing_publisher_target'),
+        db.CheckConstraint("channel IN ('telegram','max')", name='ck_marketing_publisher_channel'),
+        db.CheckConstraint('version >= 1', name='ck_marketing_publisher_version'),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id', ondelete='RESTRICT'), nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    channel = Column(String(30), nullable=False)
+    target = Column(String(100), nullable=False)
+    encrypted_token = Column(Text, nullable=False)
+    active = Column(Boolean, nullable=False, default=True)
+    version = Column(Integer, nullable=False, default=1)
+    created_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    created_at = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+    organization = relationship('Organization')
+
+
+class MarketingPublication(db.Model):
+    __tablename__ = 'marketing_publications'
+    __table_args__ = (
+        db.ForeignKeyConstraint(['content_id', 'organization_id'], ['marketing_content.id', 'marketing_content.organization_id'],
+                                ondelete='RESTRICT', name='fk_marketing_publication_content_org'),
+        db.ForeignKeyConstraint(['publisher_id', 'organization_id'], ['marketing_publishers.id', 'marketing_publishers.organization_id'],
+                                ondelete='RESTRICT', name='fk_marketing_publication_publisher_org'),
+        db.CheckConstraint("status IN ('queued','processing','succeeded','failed','unknown','cancelled')", name='ck_marketing_publication_status'),
+        db.CheckConstraint('version >= 1', name='ck_marketing_publication_version'),
+        db.Index('ix_marketing_publication_due', 'status', 'scheduled_at', 'id'),
+        db.Index('uq_marketing_publication_active', 'content_id', unique=True,
+                 postgresql_where=db.text("status IN ('queued','processing','unknown','succeeded')"),
+                 sqlite_where=db.text("status IN ('queued','processing','unknown','succeeded')")),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id', ondelete='RESTRICT'), nullable=False, index=True)
+    content_id = Column(Integer, nullable=False, index=True)
+    publisher_id = Column(Integer, nullable=False, index=True)
+    content_version = Column(Integer, nullable=False)
+    publisher_version = Column(Integer, nullable=False)
+    body = Column(Text, nullable=False)
+    channel = Column(String(30), nullable=False)
+    target = Column(String(100), nullable=False)
+    publisher_name = Column(String(200), nullable=False)
+    status = Column(String(20), nullable=False, default='queued')
+    version = Column(Integer, nullable=False, default=1)
+    request_key = Column(String(36), nullable=False, unique=True)
+    requested_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    requested_name = Column(String(200), nullable=False)
+    requested_at = Column(DateTime, nullable=False)
+    scheduled_at = Column(DateTime, nullable=False)  # UTC, unlike MarketingContent.planned_at.
+    started_at = Column(DateTime)
+    finished_at = Column(DateTime)
+    provider_id = Column(String(250), nullable=False, default='')
+    error_code = Column(String(100), nullable=False, default='')
+    resolution = Column(Text, nullable=False, default='')
+    organization = relationship('Organization')
+    content = relationship('MarketingContent', viewonly=True)
+    publisher = relationship('MarketingPublisher', viewonly=True)

@@ -58,6 +58,7 @@ BLUEPRINT_MODULES = {
     'script': 'scripts',
     'social': 'social',
     'marketing': 'social',
+    'publication': 'social',
     'checklist': 'checklist',
     'password_manager': 'password_manager',
     'security_scan': 'security_scan',

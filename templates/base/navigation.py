@@ -415,7 +415,7 @@ def create_global_search_link():
 
 def create_social_menu():
     menu = DropDownMenu(name="Реклама и соцсети", icon="bi-megaphone", module_key="social")
-    rights = [Permissions.social_read, Permissions.social_manage, Permissions.social_approve]
+    rights = [Permissions.social_read, Permissions.social_manage, Permissions.social_approve, Permissions.social_publish, Permissions.social_accounts_manage]
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-kanban", name="Контент-план",
         url="marketing.index", module_key="social",
@@ -430,7 +430,13 @@ def create_social_menu():
     ))
 
     menu.add_item(MenuItem(
-        button_class="dropdown-item", icon="bi-clock-history", name="История публикаций",
+        button_class="dropdown-item", icon="bi-send", name="Центр публикаций",
+        url="publication.index", module_key="social",
+        urls_to_be_active=['publication.index', 'publication.accounts', 'publication.account_create', 'publication.account_edit', 'publication.queue'],
+        permissions=rights,
+    ))
+    menu.add_item(MenuItem(
+        button_class="dropdown-item", icon="bi-clock-history", name="Старый журнал",
         url="social.social_history",
         module_key="social",
         urls_to_be_active=['social.social_history'],

@@ -1,6 +1,8 @@
 {% extends 'marketing/base.html' %}
 {% block title %}{{ row.title }} · Реклама{% endblock %}
 {% block marketing_content %}
+{% if publication %}<div class="alert alert-info py-2">Отправка №{{ publication.id }} · <a href="{{ url_for('publication.index') }}">Открыть центр публикаций</a>{% if publication.status in inflight %}. Пока задание выполняется или требует проверки, изменить материал нельзя.{% endif %}</div>{% endif %}
+{% if queueable %}<div class="alert alert-success d-flex gap-2 flex-wrap align-items-center"><span>Согласованный текст можно отправить в настроенный канал.</span><a class="btn btn-success btn-sm" href="{{ url_for('publication.queue',content_id=row.id) }}">Подготовить автопубликацию</a></div>{% endif %}
 <div class="marketing-line mb-3"><a href="{{ url_for('marketing.index') }}">← Контент-план</a>{% if manager and row.status in ('draft','revision') %}<a class="btn btn-primary" href="{{ url_for('marketing.content_edit',content_id=row.id) }}">Редактировать</a>{% endif %}</div>
 <header class="marketing-line mb-3"><div><h1 class="h3">{{ row.title }}</h1><span class="text-muted">№{{ row.id }} · {{ row.organization.name }} · {{ channels[row.channel] }} · {{ formats[row.format] }}</span></div><span class="badge bg-primary fs-6">{{ states[row.status] }}</span></header>
 <div class="marketing-detail">
@@ -10,11 +12,18 @@
             {% if row.asset_url %}<a class="mt-3" href="{{ row.asset_url }}" target="_blank" rel="noopener noreferrer">Открыть макет ↗</a>{% endif %}
             {% if row.publication_url %}<a class="mt-3" href="{{ row.publication_url }}" target="_blank" rel="noopener noreferrer">Открыть размещённый материал ↗</a>{% endif %}
         </article>
-        <section class="card p-4"><h2 class="h5">История и согласование</h2>
-        {% for log in history.items %}<article class="border-top py-3"><div class="marketing-line"><strong>{{ {'created':'Черновик создан','edited':'Материал отредактирован'}.get(log.action,actions.get(log.action,log.action)) }}</strong><small class="text-muted">{{ moscow(log.created_at) }}</small></div><small>{{ log.actor_name }}</small>{% if log.note %}<p class="marketing-text mb-0 mt-2">{{ log.note }}</p>{% endif %}</article>{% endfor %}
+        <section class="card p-4"><h2 class="h5">История и обсуждение</h2>
+        {% if manager or approver %}<form method="post" class="mb-3" action="{{ url_for('marketing.content_comment',content_id=row.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><label class="form-label w-100">Внутренний комментарий<textarea name="note" class="form-control" rows="2" maxlength="2000" required placeholder="Обсудить макет, текст, уточнения"></textarea></label><button class="btn btn-outline-primary btn-sm">Добавить комментарий</button></form>{% endif %}
+        {% for log in history.items %}<article class="border-top py-3"><div class="marketing-line"><strong>{{ {'created':'Черновик создан','edited':'Материал отредактирован','created_copy':'Создана копия','comment':'Комментарий','auto_queued':'Добавлено в очередь','auto_published':'Отправлено через API','auto_failed':'Не отправлено','auto_unknown':'Требуется проверка','auto_cancelled':'Отправка отменена','auto_verified':'Размещение подтверждено','auto_verified_absent':'Отсутствие размещения подтверждено'}.get(log.action,actions.get(log.action,log.action)) }}</strong><small class="text-muted">{{ moscow(log.created_at) }}</small></div><small>{{ log.actor_name }}</small>{% if log.note %}<p class="marketing-text mb-0 mt-2">{{ log.note }}</p>{% endif %}</article>{% endfor %}
         <nav class="marketing-line mt-2">{% if history.has_prev %}<a href="{{ url_for('marketing.content_detail',content_id=row.id,page=history.prev_num) }}">← Новее</a>{% endif %}{% if history.has_next %}<a href="{{ url_for('marketing.content_detail',content_id=row.id,page=history.next_num) }}">Ранее →</a>{% endif %}</nav></section>
     </div>
     <aside>
+        {% if manager %}<details class="card p-3 mb-3"><summary class="fw-semibold">Создать копию под другой канал</summary><form method="post" class="mt-3" action="{{ url_for('marketing.content_copy',content_id=row.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ copy_key }}">
+            <label class="form-label w-100">Канал<select class="form-select" name="channel">{% for k,v in channels.items() %}<option value="{{ k }}" {% if k == row.channel %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+            <label class="form-label w-100">Формат<select class="form-select" name="format">{% for k,v in formats.items() %}<option value="{{ k }}" {% if k == row.format %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+            <p class="small text-muted">Копируется текст и ссылка на макет; сроки, исполнитель и статус сбрасываются. Согласование заново.</p><button class="btn btn-outline-primary btn-sm">Создать копию</button>
+        </form></details>{% endif %}
         <section class="card p-3 mb-3"><h2 class="h5">План</h2>
         <dl class="marketing-facts">
             <dt>Кампания</dt><dd>{% if row.campaign %}<a href="{{ url_for('marketing.index',campaign_id=row.campaign.id) }}">{{ row.campaign.name }}</a>{% else %}Без кампании{% endif %}</dd>
