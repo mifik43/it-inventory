@@ -53,6 +53,7 @@ jobs:
             /REMOTE_ACCESS.md
             /DEPLOYMENT*.md
             /app.py
+            /app_backup.py
             /config.py
             /models.py
             /logger.py
