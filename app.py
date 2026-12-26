@@ -25,7 +25,9 @@ from wifi_utils import (
 )
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'REDACTED_FROM_HISTORY'
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY')
+if not app.config['SECRET_KEY']:
+    raise RuntimeError('SECRET_KEY must be configured outside Git.')
 
 app.register_blueprint(bluprint_user_routes)
 app.register_blueprint(bluprint_roles_routes)
