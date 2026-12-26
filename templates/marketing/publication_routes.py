@@ -2,6 +2,8 @@
 import hmac
 from datetime import UTC, timedelta
 from uuid import uuid4
+from urllib.parse import urlsplit
+from sqlalchemy import or_
 
 from flask import (
     Blueprint,
@@ -26,6 +28,7 @@ from templates.roles.permissions import Permissions as P
 
 from .channels import AUTO_CHANNELS, CHANNELS, TEXT_LIMITS
 from .media_storage import has_assets
+from .platform_catalog import catalog
 from .publication_service import (
     STALE,
     STATUSES,
@@ -83,7 +86,7 @@ def common():
     return {'csrf': browser_csrf_token(), 'manager': P.social_manage in rights, 'approver': P.social_approve in rights,
             'publisher': can_publish(), 'account_admin': can_manage_accounts(), 'channels': CHANNELS,
             'analytics_access': bool({P.social_analytics, P.social_analytics_manage}.intersection(rights)),
-            'auto_channels': AUTO_CHANNELS, 'job_states': STATUSES, 'limits': TEXT_LIMITS,
+            'auto_channels': AUTO_CHANNELS, 'job_states': STATUSES, 'limits': TEXT_LIMITS, 'platform_catalog': catalog(),
             'publishing_ready': worker_enabled() and key_ready(), 'key_ready': key_ready(),
             'show_integrations': bool({P.social_read, P.social_manage}.intersection(rights)),
             'moscow': lambda x: (x + timedelta(hours=3)).strftime('%d.%m.%Y %H:%M'),
@@ -109,13 +112,50 @@ def index():
     return render_template('marketing/publications.html', page=page, status=status, channel=channel)
 
 
+@publication_bp.get('/catalog')
+def platform_catalog():
+    return render_template('marketing/platform_catalog.html')
+
+
+def public_profile_url():
+    value = text_field('public_url', 2048)
+    if not value:
+        return ''
+    try:
+        parsed = urlsplit(value)
+        # Links are shown to authorized users; never fetched by the application.
+        if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
+                or parsed.port or parsed.query or parsed.fragment
+                or any(c.isspace() or ord(c) < 32 for c in value) or '\\' in value
+                or '/webhooks/' in parsed.path.lower()):
+            raise ValueError
+        return value
+    except ValueError:
+        abort(400, description='Укажите публичную HTTPS-ссылку на профиль без параметров, пароля или вебхука.')
+
+
 @publication_bp.get('/accounts')
 def accounts():
     if not can_manage_accounts():
         abort(403)
-    page = scoped(Account).options(joinedload(Account.organization)).order_by(Account.active.desc(), Account.name).paginate(
+    query = scoped(Account).options(joinedload(Account.organization))
+    channel = request.args.get('channel', '')
+    mode = request.args.get('mode', '')
+    search = request.args.get('q', '').strip()[:100]
+    if channel:
+        if channel not in CHANNELS:
+            abort(400)
+        query = query.filter_by(channel=channel)
+    if mode:
+        if mode not in ('manual', 'auto'):
+            abort(400)
+        query = query.filter_by(mode=mode)
+    if search:
+        query = query.filter(or_(Account.name.icontains(search, autoescape=True),
+                                 Account.target.icontains(search, autoescape=True)))
+    page = query.order_by(Account.active.desc(), Account.name, Account.id).paginate(
         page=max(1, min(1000000, request.args.get('page', 1, type=int))), per_page=30, error_out=False)
-    return render_template('marketing/publish_accounts.html', page=page)
+    return render_template('marketing/publish_accounts.html', page=page, channel=channel, mode=mode, search=search)
 
 
 @publication_bp.route('/accounts/new', methods=['GET', 'POST'])
@@ -123,19 +163,41 @@ def account_create():
     if not can_manage_accounts():
         abort(403)
     org, choices = form_org()
+    selected = request.args.get('channel', 'telegram')
+    if selected not in CHANNELS:
+        abort(400)
+    selected_mode = request.args.get('mode', 'auto' if selected in AUTO_CHANNELS else 'manual')
+    if selected_mode not in ('auto', 'manual') or (selected_mode == 'auto' and selected not in AUTO_CHANNELS):
+        abort(400)
     if request.method == 'POST':
         channel = request.form.get('channel', '')
-        try:
-            target, encrypted = encrypt_token(channel, text_field('target', 100, True), text_field('token', 1024, True))
-        except ValueError as exc:
-            abort(400, description=str(exc))
+        mode = request.form.get('mode', 'auto')
+        if channel not in CHANNELS or mode not in ('auto', 'manual'):
+            abort(400)
+        target = text_field('target', 100, True)
+        token = text_field('token', 1024)
+        if mode == 'manual':
+            if '://' in target or any(ord(c) < 32 for c in target):
+                abort(400, description='Введите ID или название профиля; публичный URL укажите в отдельном поле.')
+            # Unsupported platforms do not store credentials at all.
+            if token:
+                abort(400, description='Для ручного профиля не вводите токен или пароль.')
+            encrypted = ''
+        else:
+            if channel not in AUTO_CHANNELS or not token:
+                abort(400, description='Для автоотправки нужен поддерживаемый API и токен.')
+            try:
+                target, encrypted = encrypt_token(channel, target, token)
+            except ValueError as exc:
+                abort(400, description=str(exc))
         account = Account(organization_id=org.id, name=text_field('name', 200, True), channel=channel, target=target,
-                          encrypted_token=encrypted, created_by=get_current_user().id,
+                          mode=mode, public_url=public_profile_url(), encrypted_token=encrypted, created_by=get_current_user().id,
                           created_at=utcnow(), updated_at=utcnow())
         db.session.add(account)
         save()
         return redirect(url_for('publication.accounts'))
-    return render_template('marketing/publish_account_form.html', org=org, organizations=choices, account=None)
+    return render_template('marketing/publish_account_form.html', org=org, organizations=choices, account=None,
+                           selected=selected, selected_mode=selected_mode)
 
 
 @publication_bp.route('/accounts/<int:account_id>/edit', methods=['GET', 'POST'])
@@ -148,20 +210,28 @@ def account_edit(account_id):
         require_version(account)
         if account_locked(account.id):
             abort(409, description='Сначала завершите проверку публикации, которая уже отправляется.')
+        if ('mode' in request.form and request.form['mode'] != account.mode
+                or 'channel' in request.form and request.form['channel'] != account.channel):
+            abort(400, description='Для смены типа подключения создайте отдельную запись.')
         token = text_field('token', 1024)
         if token:
+            if account.mode != 'auto':
+                abort(400, description='Для ручного профиля не вводите токен или пароль.')
             try:
                 _, encrypted = encrypt_token(account.channel, account.target, token)
             except ValueError as exc:
                 abort(400, description=str(exc))
             account.encrypted_token = encrypted
         account.name = text_field('name', 200, True)
+        if 'public_url' in request.form:
+            account.public_url = public_profile_url()
         account.active = request.form.get('active') == '1'
         account.version += 1
         account.updated_at = utcnow()
         save()
         return redirect(url_for('publication.accounts'))
-    return render_template('marketing/publish_account_form.html', org=account.organization, account=account)
+    return render_template('marketing/publish_account_form.html', org=account.organization, account=account,
+                           selected=account.channel, selected_mode=account.mode)
 
 
 @publication_bp.route('/content/<int:content_id>/queue', methods=['GET', 'POST'])
@@ -173,7 +243,7 @@ def queue(content_id):
     if row.status not in ('approved', 'planned') or active_job(row.id):
         abort(409, description='Материал должен быть согласован и не иметь активной отправки.')
     if has_assets(row.id) or not text_ready(row.channel, row.body, row.format, row.asset_url):
-        abort(400, description='Автопубликация пока поддерживает только текст поста Telegram или MAX без макета/вложений.')
+        abort(400, description='Автопубликация доступна для поддерживаемых текстовых постов без макета/вложений; проверьте площадку и лимит.')
     if request.method == 'POST':
         require_version(row)
         if not key_ready() or not worker_enabled():
@@ -181,7 +251,7 @@ def queue(content_id):
         if request.form.get('confirmed') != '1':
             abort(400, description='Подтвердите отправку в указанный канал.')
         account = scoped(Account).filter_by(id=id_value(request.form.get('account_id', '')), organization_id=row.organization_id,
-                                       channel=row.channel, active=True).with_for_update().first_or_404()
+                                       channel=row.channel, active=True, mode='auto').with_for_update().first_or_404()
         mode = request.form.get('mode', '')
         now = utcnow()
         if mode == 'now':
@@ -210,7 +280,7 @@ def queue(content_id):
         save()
         flash('Добавлено в очередь. Фактический результат появится после работы планировщика.', 'success')
         return redirect(url_for('publication.index'))
-    choices = scoped(Account).filter_by(organization_id=row.organization_id, channel=row.channel, active=True).order_by(Account.name).all()
+    choices = scoped(Account).filter_by(organization_id=row.organization_id, channel=row.channel, active=True, mode='auto').order_by(Account.name).all()
     return render_template('marketing/publish_queue.html', row=row, choices=choices, request_key=str(uuid4()))
 
 

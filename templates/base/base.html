@@ -199,7 +199,19 @@ document.addEventListener('DOMContentLoaded', function() {
                 description.className = 'text-muted';
                 description.textContent = data.description || '';
                 body.replaceChildren(heading, description, document.createElement('hr'));
-
+                const links = document.createElement('nav');
+                links.className = 'd-flex flex-wrap gap-2 mb-3';
+                links.setAttribute('aria-label', 'Перейти к разделу сайта');
+                (data.links || []).forEach(link => {
+                    // API only builds internal GET routes; reject any unexpected URL defensively.
+                    if (typeof link.url !== 'string' || !link.url.startsWith('/') || link.url.startsWith('//')) return;
+                    const anchor = document.createElement('a');
+                    anchor.href = link.url;
+                    anchor.className = 'btn btn-sm btn-outline-primary';
+                    anchor.textContent = link.label || 'Открыть';
+                    links.appendChild(anchor);
+                });
+                if (links.childElementCount) body.appendChild(links);
                 (data.sections || []).forEach(section => {
                     const card = document.createElement('div');
                     card.className = 'card mb-3';
@@ -228,14 +240,14 @@ document.addEventListener('DOMContentLoaded', function() {
                 body.appendChild(fullHelpContainer);
             })
             .catch(err => {
-                body.innerHTML = `<div class="alert alert-danger">Ошибка загрузки справки: ${err}</div>`;
+                body.textContent = 'Не удалось загрузить справку. Откройте каталог и повторите попытку.';
             });
     });
 });
     </script>
     {% block scripts %}{% endblock %}
     <!-- Плавающая кнопка справки -->
-{% if current_user and not applicant_only %}
+{% if current_user and not applicant_only and is_module_enabled('help') %}
 <button type="button" 
         class="btn btn-primary rounded-circle shadow help-fab" 
         data-bs-toggle="offcanvas" 

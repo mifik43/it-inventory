@@ -1,6 +1,10 @@
 {% extends 'marketing/base.html' %}
 {% block title %}{{ row.title }} · Реклама{% endblock %}
 {% block marketing_content %}
+{% if manual_profiles %}
+<div class="card p-3 mb-3"><strong>Профили для ручной публикации</strong><small class="text-muted">Только выбранная организация и площадка. Открытие ссылки не публикует материал.</small><div class="d-flex flex-wrap gap-2 mt-2">{% for profile in manual_profiles %}{% if profile.public_url %}<a class="btn btn-sm btn-outline-primary" href="{{ profile.public_url }}" target="_blank" rel="noopener noreferrer">{{ profile.name }} ↗</a>{% else %}<span class="badge bg-secondary">{{ profile.name }} · {{ profile.target }}</span>{% endif %}{% endfor %}</div></div>
+{% endif %}
+
 {% if publication %}<div class="alert alert-info py-2">Отправка №{{ publication.id }} · <a href="{{ url_for('publication.index') }}">Открыть центр публикаций</a>{% if publication.status in inflight %}. Пока задание выполняется или требует проверки, изменить материал нельзя.{% endif %}</div>{% endif %}
 {% if queueable %}<div class="alert alert-success d-flex gap-2 flex-wrap align-items-center"><span>Согласованный текст можно отправить в настроенный канал.</span><a class="btn btn-success btn-sm" href="{{ url_for('publication.queue',content_id=row.id) }}">Подготовить автопубликацию</a></div>{% endif %}
 <div class="marketing-line mb-3"><a href="{{ url_for('marketing.index') }}">← Контент-план</a>{% if manager and row.status in ('draft','revision') %}<a class="btn btn-primary" href="{{ url_for('marketing.content_edit',content_id=row.id) }}">Редактировать</a>{% endif %}</div>

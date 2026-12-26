@@ -138,25 +138,10 @@ def social_platforms():
 @bluprint_social_routes.route('/platforms/add', methods=['GET', 'POST'])
 @login_required
 def add_platform():
-    user = get_current_user()
     if request.method == 'POST':
-        platform = SocialPlatform(
-            platform_name=request.form.get('platform_name'),
-            platform_type=request.form.get('platform_type'),
-            api_key=request.form.get('api_key'),
-            api_secret=request.form.get('api_secret'),
-            access_token=request.form.get('access_token'),
-            token_secret=request.form.get('token_secret'),
-            group_id=request.form.get('group_id'),
-            channel_id=request.form.get('channel_id'),
-            is_active=request.form.get('is_active') == 'on',
-            user_id=user.id
-        )
-        db.session.add(platform)
-        db.session.commit()
-        flash('Платформа добавлена', 'success')
-        return redirect(url_for('social.social_platforms'))
-    return render_template('social/add_platform.html')
+        abort(409, description='Новые подключения создаются через каталог платформ; старые поля ключей больше не принимаются.')
+    return redirect(url_for('publication.platform_catalog'))
+
 
 @bluprint_social_routes.route('/platforms/<int:platform_id>/edit', methods=['GET', 'POST'])
 @login_required
@@ -167,17 +152,16 @@ def edit_platform(platform_id):
         flash('Нет прав', 'error')
         return redirect(url_for('social.social_platforms'))
     if request.method == 'POST':
-        platform.platform_name = request.form.get('platform_name')
-        platform.platform_type = request.form.get('platform_type')
-        platform.api_key = request.form.get('api_key') or platform.api_key
-        platform.api_secret = request.form.get('api_secret') or platform.api_secret
-        platform.access_token = request.form.get('access_token') or platform.access_token
-        platform.token_secret = request.form.get('token_secret') or platform.token_secret
-        platform.group_id = request.form.get('group_id')
-        platform.channel_id = request.form.get('channel_id')
+        if any(request.form.get(key, '').strip() for key in ('api_key', 'api_secret', 'access_token', 'token_secret')):
+            abort(409, description='Новые секреты можно сохранять только в новом разделе подключений.')
+        if request.form.get('platform_type', platform.platform_type) != platform.platform_type:
+            abort(400)
+        platform.platform_name = (request.form.get('platform_name') or '').strip()[:200]
+        if not platform.platform_name:
+            abort(400)
         platform.is_active = request.form.get('is_active') == 'on'
         db.session.commit()
-        flash('Платформа обновлена', 'success')
+        flash('Старая запись обновлена. Новое подключение создайте в каталоге.', 'success')
         return redirect(url_for('social.social_platforms'))
     return render_template('social/edit_platform.html', platform=platform)
 

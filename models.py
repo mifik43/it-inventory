@@ -1802,7 +1802,8 @@ class MarketingPublisher(db.Model):
     __table_args__ = (
         db.UniqueConstraint('id', 'organization_id', name='uq_marketing_publisher_id_org'),
         db.UniqueConstraint('organization_id', 'channel', 'target', name='uq_marketing_publisher_target'),
-        db.CheckConstraint("channel IN ('telegram','max')", name='ck_marketing_publisher_channel'),
+        db.CheckConstraint("channel IN ('vk','telegram','max','ok','instagram','facebook','threads','twitter','youtube','rutube','dzen','tiktok','pinterest','tenchat','linkedin','bluesky','mastodon','whatsapp','viber','yappy','discord','reddit','tumblr','twitch','snapchat','google_business','yandex_business','2gis','vk_video','site','email','print','offline','other')", name='ck_marketing_publisher_channel'),
+        db.CheckConstraint("(mode = 'auto' AND channel IN ('telegram','max','discord','twitter','vk') AND encrypted_token <> '') OR (mode = 'manual' AND encrypted_token = '')", name='ck_marketing_publisher_mode'),
         db.CheckConstraint('version >= 1', name='ck_marketing_publisher_version'),
     )
     id = Column(Integer, primary_key=True)
@@ -1811,6 +1812,8 @@ class MarketingPublisher(db.Model):
     channel = Column(String(30), nullable=False)
     target = Column(String(100), nullable=False)
     encrypted_token = Column(Text, nullable=False)
+    mode = Column(String(10), nullable=False, default='auto', server_default='auto')
+    public_url = Column(String(2048), nullable=False, default='', server_default='')
     active = Column(Boolean, nullable=False, default=True)
     version = Column(Integer, nullable=False, default=1)
     created_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))

@@ -1,138 +1,60 @@
 {% extends "base/base.html" %}
-
-{% block title %}{{ 'Редактировать' if section else 'Новый' }} раздел справки{% endblock %}
-
+{% block title %}{{ 'Редактировать' if section else 'Создать' }} раздел справки{% endblock %}
 {% block content %}
 <div class="container">
-    <div class="row justify-content-center">
-        <div class="col-md-10">
-            <div class="card shadow">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                    <h4 class="mb-0">
-                        <i class="bi bi-pencil-square me-2"></i>
-                        {{ 'Редактировать' if section else 'Создать' }} раздел справки
-                    </h4>
-                    <a href="{{ url_for('help.index') }}" class="btn btn-sm btn-secondary">
-                        <i class="bi bi-arrow-left"></i> Назад
-                    </a>
+    <a href="{{ url_for('help.index') }}">← Все разделы</a>
+    <h1 class="h3 my-3">{{ self.title() }}</h1>
+    {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+    {% if built_in %}<p class="alert alert-info">Правки встроенного раздела сохраняются при перезапуске и обновлениях. Чтобы снова использовать актуальный встроенный текст, нажмите «Восстановить встроенную версию».</p>{% endif %}
+    <form method="post" class="card p-3 p-md-4 gap-3" id="helpForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        {% if not section %}
+        <label>Ключ раздела *
+            <input type="text" class="form-control" name="key" maxlength="100" pattern="[a-z][a-z0-9_]*" required value="{{ submitted.get('key', '') }}" placeholder="internal_policy">
+            <small class="text-muted">Латинские строчные буквы, цифры и подчёркивание. Дополнительные инструкции предназначены для обычных авторизованных пользователей, не помещайте сюда секреты.</small>
+        </label>
+        {% endif %}
+        <label>Название *<input class="form-control" name="title" maxlength="200" required value="{{ submitted.get('title', section.title if section else '') }}"></label>
+        <label>Иконка Bootstrap Icons<input class="form-control" name="icon" maxlength="100" pattern="bi-[a-z0-9\-]+" value="{{ submitted.get('icon', section.icon if section else 'bi-question-circle') }}" placeholder="bi-question-circle"></label>
+        <label>Краткое описание<textarea class="form-control" name="description" rows="2" maxlength="2000">{{ submitted.get('description', section.description or '' if section else '') }}</textarea></label>
+        <h2 class="h5 mb-0">Подразделы</h2>
+        <p class="small text-muted mb-0">Только обычный текст. Не вставляйте пароли, токены или персональные данные. Порядок соответствует форме.</p>
+        <div id="blocksContainer" class="d-grid gap-2">
+            {% for b in blocks %}
+            <div class="card p-3 block-item">
+                <div class="d-flex gap-2 mb-2">
+                    <input class="form-control" name="block_title[]" maxlength="300" placeholder="Заголовок" aria-label="Заголовок подраздела" value="{{ b.title }}">
+                    <button type="button" class="btn btn-outline-danger" data-remove-block aria-label="Удалить подраздел"><i class="bi bi-trash"></i></button>
                 </div>
-                <div class="card-body">
-                    {% if error %}
-                    <div class="alert alert-danger">{{ error }}</div>
-                    {% endif %}
-
-                    <form method="POST" id="helpForm">
-                        {% if not section %}
-                        <div class="mb-3">
-                            <label for="key" class="form-label">Ключ раздела *</label>
-                            <input type="text" class="form-control" id="key" name="key" required
-                                   placeholder="например, devices">
-                            <div class="form-text">Уникальный идентификатор, строчными буквами без пробелов. Используется для связи с endpoint-ами.</div>
-                        </div>
-                        {% endif %}
-
-                        <div class="mb-3">
-                            <label for="title" class="form-label">Название *</label>
-                            <input type="text" class="form-control" id="title" name="title" required
-                                   value="{{ section.title if section else '' }}">
-                        </div>
-
-                        <div class="mb-3">
-                            <label for="icon" class="form-label">Иконка (Bootstrap Icons)</label>
-                            <div class="input-group">
-                                <span class="input-group-text"><i class="bi {{ section.icon if section else 'bi-question-circle' }}" id="iconPreview"></i></span>
-                                <input type="text" class="form-control" id="icon" name="icon"
-                                       value="{{ section.icon if section else 'bi-question-circle' }}"
-                                       placeholder="bi-question-circle"
-                                       oninput="document.getElementById('iconPreview').className = 'bi ' + this.value">
-                            </div>
-                            <div class="form-text">
-                                Список иконок: <a href="https://icons.getbootstrap.com/" target="_blank">icons.getbootstrap.com</a>
-                            </div>
-                        </div>
-
-                        <div class="mb-3">
-                            <label for="description" class="form-label">Краткое описание</label>
-                            <textarea class="form-control" id="description" name="description" rows="2">{{ section.description if section else '' }}</textarea>
-                        </div>
-
-                        <hr>
-                        <h5 class="mb-3">Подразделы</h5>
-                        <p class="text-muted small">Каждый подраздел состоит из заголовка и текста. Порядок сохраняется как в форме.</p>
-
-                        <div id="blocksContainer">
-                            {% if section and section.blocks.count() > 0 %}
-                                {% for b in section.blocks %}
-                                <div class="card mb-2 block-item">
-                                    <div class="card-body">
-                                        <div class="d-flex justify-content-between align-items-center mb-2">
-                                            <input type="text" class="form-control form-control-sm me-2" 
-                                                   name="block_title[]" value="{{ b.title }}" 
-                                                   placeholder="Заголовок подраздела">
-                                            <button type="button" class="btn btn-sm btn-outline-danger" onclick="removeBlock(this)">
-                                                <i class="bi bi-trash"></i>
-                                            </button>
-                                        </div>
-                                        <textarea class="form-control" name="block_content[]" rows="3" 
-                                                  placeholder="Текст подраздела">{{ b.content }}</textarea>
-                                    </div>
-                                </div>
-                                {% endfor %}
-                            {% endif %}
-                        </div>
-
-                        <button type="button" class="btn btn-outline-primary btn-sm mb-3" onclick="addBlock()">
-                            <i class="bi bi-plus-circle"></i> Добавить подраздел
-                        </button>
-
-                        <div class="d-flex justify-content-between border-top pt-3">
-                            <div>
-                                <button type="submit" class="btn btn-primary">
-                                    <i class="bi bi-check-circle"></i> Сохранить
-                                </button>
-                                <a href="{{ url_for('help.index') }}" class="btn btn-secondary">Отмена</a>
-                            </div>
-                            {% if section %}
-                            <form method="POST" action="{{ url_for('help.delete_section', key=section.key) }}"
-                                  onsubmit="return confirm('Удалить раздел «{{ section.title }}»?');" data-ui="display-inline">
-                                <button type="submit" class="btn btn-outline-danger">
-                                    <i class="bi bi-trash"></i> Удалить раздел
-                                </button>
-                            </form>
-                            {% endif %}
-                        </div>
-                    </form>
-                </div>
+                <textarea class="form-control" name="block_content[]" rows="3" maxlength="20000" placeholder="Текст" aria-label="Текст подраздела">{{ b.content }}</textarea>
             </div>
+            {% endfor %}
         </div>
-    </div>
+        <button type="button" class="btn btn-outline-primary align-self-start" id="addHelpBlock"><i class="bi bi-plus-circle"></i> Добавить подраздел</button>
+        <div class="d-flex gap-2 flex-wrap"><button type="submit" class="btn btn-primary">Сохранить</button><a href="{{ url_for('help.index') }}" class="btn btn-secondary">Отмена</a></div>
+    </form>
+    {% if section %}
+    {% if built_in %}
+    <form class="mt-4" method="post" action="{{ url_for('help.reset_section', key=section.key) }}" onsubmit="return confirm('Заменить ручную версию текущей встроенной инструкцией?')">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="btn btn-outline-warning" type="submit">Восстановить встроенную версию</button>
+    </form>
+    {% else %}
+    <form class="mt-4" method="post" action="{{ url_for('help.delete_section', key=section.key) }}" onsubmit="return confirm('Удалить дополнительную инструкцию?')">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="btn btn-outline-danger" type="submit">Удалить раздел</button>
+    </form>
+    {% endif %}
+    {% endif %}
 </div>
-
-<template id="blockTemplate">
-    <div class="card mb-2 block-item">
-        <div class="card-body">
-            <div class="d-flex justify-content-between align-items-center mb-2">
-                <input type="text" class="form-control form-control-sm me-2" 
-                       name="block_title[]" placeholder="Заголовок подраздела">
-                <button type="button" class="btn btn-sm btn-outline-danger" onclick="removeBlock(this)">
-                    <i class="bi bi-trash"></i>
-                </button>
-            </div>
-            <textarea class="form-control" name="block_content[]" rows="3" 
-                      placeholder="Текст подраздела"></textarea>
+<template id="helpBlockTemplate">
+    <div class="card p-3 block-item">
+        <div class="d-flex gap-2 mb-2">
+            <input class="form-control" name="block_title[]" maxlength="300" placeholder="Заголовок" aria-label="Заголовок подраздела">
+            <button type="button" class="btn btn-outline-danger" data-remove-block aria-label="Удалить подраздел"><i class="bi bi-trash"></i></button>
         </div>
+        <textarea class="form-control" name="block_content[]" rows="3" maxlength="20000" placeholder="Текст" aria-label="Текст подраздела"></textarea>
     </div>
 </template>
-
-<script>
-function addBlock() {
-    const template = document.getElementById('blockTemplate');
-    const clone = template.content.cloneNode(true);
-    document.getElementById('blocksContainer').appendChild(clone);
-}
-
-function removeBlock(btn) {
-    btn.closest('.block-item').remove();
-}
-</script>
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/help-editor.js') }}"></script>{% endblock %}

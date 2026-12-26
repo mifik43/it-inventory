@@ -1,8 +1,21 @@
 {% extends 'marketing/base.html' %}
 {% block title %}Каналы публикаций{% endblock %}
 {% block marketing_content %}
-<header class="marketing-line mb-4"><div><h1 class="h3">Каналы публикаций</h1><p class="text-muted">Настройки для выбранной организации. Токены хранятся зашифрованными и не показываются.</p></div>{% if key_ready %}<a class="btn btn-primary" href="{{ url_for('publication.account_create') }}">Добавить канал</a>{% endif %}</header>
-{% if not key_ready %}<div class="alert alert-warning">Администратору нужно задать MARKETING_PUBLISH_KEY. Существующие записи можно отключить и без него.</div>{% endif %}
-<div class="marketing-campaign-grid">{% for account in page.items %}<article class="card p-3"><div class="marketing-line"><h2 class="h5">{{ account.name }}</h2><span class="badge {{ 'bg-success' if account.active else 'bg-secondary' }}">{{ 'Активен' if account.active else 'Отключён' }}</span></div><p>{{ account.organization.name }} · {{ channels[account.channel] }} · {{ account.target }}</p><small class="text-muted">Доступ к каналу проверяется перед каждой отправкой.</small><a class="btn btn-sm btn-outline-primary align-self-start mt-3" href="{{ url_for('publication.account_edit',account_id=account.id) }}">Настроить</a></article>{% else %}<p class="text-muted">Каналы пока не подключены.</p>{% endfor %}</div>
-<nav class="marketing-line mt-3">{% if page.has_prev %}<a href="{{ url_for('publication.accounts',page=page.prev_num) }}">← Назад</a>{% endif %}<span>{{ page.page }} / {{ page.pages or 1 }}</span>{% if page.has_next %}<a href="{{ url_for('publication.accounts',page=page.next_num) }}">Вперёд →</a>{% endif %}</nav>
+<header class="marketing-line mb-4"><div><h1 class="h3">Каналы и подключения</h1><p class="text-muted">Профили выбранной организации. Секреты зашифрованы и не показываются.</p></div><a class="btn btn-primary" href="{{ url_for('publication.platform_catalog') }}">Добавить платформу / документация</a></header>
+{% if not key_ready %}<div class="alert alert-warning">Администратору нужно задать MARKETING_PUBLISH_KEY для API. Ручные профили доступны и без него.</div>{% endif %}
+<form method="get" class="d-flex flex-wrap gap-2 mb-3">
+    <input class="form-control flex-grow-1 w-auto" name="q" value="{{ search }}" placeholder="Поиск по названию или ID" aria-label="Поиск">
+    <select class="form-select w-auto" name="channel" aria-label="Площадка"><option value="">Все площадки</option>{% for k,v in channels.items() %}<option value="{{ k }}" {% if k == channel %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+    <select class="form-select w-auto" name="mode" aria-label="Режим"><option value="">Все режимы</option><option value="auto" {% if mode == 'auto' %}selected{% endif %}>API</option><option value="manual" {% if mode == 'manual' %}selected{% endif %}>Вручную</option></select>
+    <button class="btn btn-outline-primary">Найти</button>
+</form>
+<div class="marketing-campaign-grid">{% for account in page.items %}
+<article class="card p-3"><div class="marketing-line"><h2 class="h5">{{ account.name }}</h2><span class="badge {{ 'bg-success' if account.active else 'bg-secondary' }}">{{ 'Активен' if account.active else 'Отключён' }}</span></div>
+    <p>{{ account.organization.name }} · {{ channels[account.channel] }} · {{ account.target }}</p>
+    <p><span class="badge {{ 'bg-primary' if account.mode == 'auto' else 'bg-secondary' }}">{{ 'API' if account.mode == 'auto' else 'Ручной профиль' }}</span></p>
+    {% if account.public_url %}<p><a href="{{ account.public_url }}" target="_blank" rel="noopener noreferrer">Открыть профиль ↗</a></p>{% endif %}
+    <small class="text-muted">{{ 'Реальный доступ проверяется перед каждой отправкой.' if account.mode == 'auto' else 'Открывайте профиль и размещайте материал вручную; секрет не хранится.' }}</small>
+    <a class="btn btn-sm btn-outline-primary align-self-start mt-3" href="{{ url_for('publication.account_edit',account_id=account.id) }}">Настроить</a>
+</article>{% else %}<p class="text-muted">Нет подключений по выбранным условиям.</p>{% endfor %}</div>
+<nav class="marketing-line mt-3">{% if page.has_prev %}<a href="{{ url_for('publication.accounts',page=page.prev_num,channel=channel,mode=mode,q=search) }}">← Назад</a>{% endif %}<span>{{ page.page }} / {{ page.pages or 1 }}</span>{% if page.has_next %}<a href="{{ url_for('publication.accounts',page=page.next_num,channel=channel,mode=mode,q=search) }}">Вперёд →</a>{% endif %}</nav>
 {% endblock %}

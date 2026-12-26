@@ -120,9 +120,9 @@ def test_help_endpoint_mapping_covers_recent_user_modules():
         assert get_help_for_endpoint(endpoint) == key
         assert key in HELP_CONTENT
 
-    assert get_help_for_endpoint('network_scan.graph_list') == 'network_scan'
+    assert get_help_for_endpoint('network_scan.graph_list') == 'network_graph'
     assert get_help_for_endpoint('security_scan.whitelist') == 'security_scan'
-    assert 'network_graph' not in HELP_CONTENT
+    assert 'network_graph' in HELP_CONTENT
     assert set(ENDPOINT_TO_HELP.values()) <= set(HELP_CONTENT)
     for endpoint in ENDPOINT_TO_HELP:
         assert list(ENDPOINT_TO_HELP).count(endpoint) == 1

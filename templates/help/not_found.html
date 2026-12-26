@@ -1,13 +1,11 @@
 {% extends "base/base.html" %}
-
+{% block title %}Справка недоступна{% endblock %}
 {% block content %}
 <div class="container">
     <div class="alert alert-warning">
-        <h4><i class="bi bi-exclamation-triangle"></i> Раздел справки не найден</h4>
-        <p>Запрошенный раздел «{{ key }}» отсутствует.</p>
-        <a href="{{ url_for('help.index') }}" class="btn btn-primary">
-            <i class="bi bi-arrow-left"></i> Вернуться к списку разделов
-        </a>
+        <h1 class="h5">Раздел справки недоступен</h1>
+        <p>Проверьте доступные инструкции в каталоге.</p>
+        <a href="{{ url_for('help.index') }}" class="btn btn-primary">← Вернуться к справке</a>
     </div>
 </div>
 {% endblock %}

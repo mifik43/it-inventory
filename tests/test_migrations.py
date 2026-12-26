@@ -843,3 +843,43 @@ def test_marketing_asset_version_concurrency_and_scope(migration_database, tmp_p
         result=aggregate(query)
         assert result['posts']==1 and result['views']==200 and result['clicks']==30
         assert rates(result)['ctr']=='15,00'
+
+
+def test_platform_catalog_upgrade_preserves_legacy_secret_and_checks_modes(migration_database):
+    from datetime import UTC, datetime
+
+    from sqlalchemy.exc import IntegrityError
+
+    import templates.chat.chat_models  # noqa: F401 - register required chat metadata
+    from models import MarketingPublisher
+
+    app = migration_database
+    now = datetime.now(UTC).replace(tzinfo=None)
+    apply_sql_migrations(app)
+    db.session.add(Organization(id=1, name='Synthetic'))
+    db.session.commit()
+    # Simulate the immediate previous production schema, not a clean create_all.
+    db.session.execute(text('ALTER TABLE marketing_publishers DROP CONSTRAINT ck_marketing_publisher_mode'))
+    db.session.execute(text('ALTER TABLE marketing_publishers DROP CONSTRAINT ck_marketing_publisher_channel'))
+    db.session.execute(text("ALTER TABLE marketing_publishers ADD CONSTRAINT ck_marketing_publisher_channel CHECK (channel IN ('telegram','max'))"))
+    db.session.execute(text('ALTER TABLE marketing_publishers DROP COLUMN mode, DROP COLUMN public_url'))
+    db.session.execute(text("""INSERT INTO marketing_publishers
+        (organization_id,name,channel,target,encrypted_token,active,version,created_at,updated_at)
+        VALUES(1,'Legacy fixture','telegram','-123','synthetic-encrypted-value',TRUE,1,:now,:now)"""), {'now': now})
+    db.session.commit()
+    db.session.remove()
+    apply_sql_migrations(app)
+    db.session.remove()
+    apply_sql_migrations(app)
+    old = MarketingPublisher.query.filter_by(channel='telegram').one()
+    assert old.mode == 'auto' and old.encrypted_token == 'synthetic-encrypted-value' and old.public_url == ''
+    db.session.add(MarketingPublisher(organization_id=1, name='Manual fixture', channel='instagram',
+        target='example', mode='manual', encrypted_token='', public_url='https://example.test/', created_at=now, updated_at=now))
+    db.session.commit()
+    for channel, mode, secret in [('instagram', 'auto', 'synthetic'), ('vk','manual','synthetic')]:
+        db.session.add(MarketingPublisher(organization_id=1, name='Invalid fixture', channel=channel,
+            target='invalid', mode=mode, encrypted_token=secret, created_at=now, updated_at=now))
+        with pytest.raises(IntegrityError) as rejected:
+            db.session.commit()
+        assert rejected.value.orig.diag.constraint_name == 'ck_marketing_publisher_mode'
+        db.session.rollback()
