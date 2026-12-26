@@ -412,3 +412,64 @@ def test_purchase_receipt_migration_and_concurrent_retry(migration_database):
     assert StockMovement.query.count() == 1 and ITPurchase.query.one().status == 'ordered'
     apply_sql_migrations(app)
     assert PurchaseReceipt.query.count() == 1 and StockItem.query.one().quantity == 9
+
+
+def test_asset_deadline_indexes_and_planning_on_postgresql(migration_database):
+    from datetime import date
+
+    from jinja2 import ChoiceLoader, DictLoader
+    from sqlalchemy.exc import IntegrityError
+
+    from models import ServiceDeadline, UserRole
+    from templates.auth.session_security import (
+        credential_stamp,
+        enforce_browser_security,
+    )
+    from templates.deadlines.routes import deadlines_bp
+    from templates.devices.devices import bluprint_devices_routes
+    from templates.roles.database_roles import save_role
+    from templates.roles.permissions import Permissions as P
+    from templates.roles.permissions import Role
+
+    app = migration_database
+    app.config['SECRET_KEY'] = 'isolated-asset-planning-test'
+    app.jinja_loader = ChoiceLoader([DictLoader({'base/base.html': '{% block content %}{% endblock %}'}), app.jinja_loader])
+    app.register_blueprint(deadlines_bp)
+    app.register_blueprint(bluprint_devices_routes)
+    app.before_request(enforce_browser_security)
+    apply_sql_migrations(app)
+    db.session.execute(text('DROP INDEX uq_active_asset_deadline, ix_service_asset_due'))
+    db.session.add(Organization(id=1, name='Synthetic assets'))
+    db.session.flush()
+    role = Role(None, 'asset-plan-pg', permissions={P.devices_read, P.devices_manage})
+    save_role(role, db=db.session)
+    user = User(id=1, username='asset-test', password_hash='unused', organization_id=1)
+    device = Device(id=1, name='Synthetic router', type='router', location='Desk', organization_id=1)
+    db.session.add_all([user, device, UserRole(user_id=1, role_id=role.id)])
+    db.session.commit()
+    # Old installations already have maintenance records; new indexes keep them intact.
+    for index in range(2):
+        db.session.add(ServiceDeadline(organization_id=1, device_id=1, kind='maintenance', title=f'TO {index}',
+                                       due_on=date(2030, 1, index+1), interval_days=30))
+    db.session.commit()
+    apply_sql_migrations(app)
+    assert ServiceDeadline.query.count() == 2
+    for kind in ('warranty', 'replacement'):
+        db.session.add(ServiceDeadline(organization_id=1, device_id=1, kind=kind, title=kind,
+                                       due_on=date(2030, 1, 1), interval_days=0))
+    db.session.commit()
+    db.session.add(ServiceDeadline(organization_id=1, device_id=1, kind='warranty', title='Duplicate',
+                                   due_on=date(2031, 1, 1), interval_days=0))
+    with pytest.raises(IntegrityError):
+        db.session.commit()
+    db.session.rollback()
+    db.session.add(ServiceDeadline(organization_id=1, device_id=1, kind='warranty', title='Past',
+                                   due_on=date(2020, 1, 1), interval_days=0, archived=True))
+    db.session.commit()
+    apply_sql_migrations(app)
+    assert ServiceDeadline.query.count() == 5
+    client = app.test_client()
+    with client.session_transaction() as state:
+        state.update(user_id=1, current_org_id=1, credential_stamp=credential_stamp(db.session.get(User, 1)))
+    response = client.get('/deadlines/assets')
+    assert response.status_code == 200 and 'Synthetic router' in response.text and '01.01.2030' in response.text

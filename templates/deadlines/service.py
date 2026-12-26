@@ -1,9 +1,13 @@
-from datetime import date, datetime, timedelta, timezone
 import re
+from datetime import date, datetime, timedelta, timezone
 
 from cryptography import x509
 
-KINDS = {'domain': 'Домен', 'tls': 'SSL-сертификат', 'maintenance': 'Техобслуживание'}
+KINDS = {'domain': 'Домен', 'tls': 'SSL-сертификат', 'maintenance': 'Техобслуживание',
+         'warranty': 'Гарантия', 'replacement': 'Плановая замена'}
+ASSET_KINDS = ('warranty', 'replacement')
+HOST_KINDS = ('domain', 'tls')
+RETIRED_STATUS = 'Списано'
 MSK = timezone(timedelta(hours=3))
 
 

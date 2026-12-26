@@ -509,7 +509,7 @@ def create_main_menu():
         ))
         menu.add_item(MenuItem(
             icon="bi-calendar-check", name="Сроки и ТО", url="deadlines.index",
-            urls_to_be_active=['deadlines.index', 'deadlines.detail', 'deadlines.create', 'deadlines.edit'],
+            urls_to_be_active=['deadlines.index', 'deadlines.assets', 'deadlines.detail', 'deadlines.create', 'deadlines.edit'],
             permissions=[Permissions.devices_read], module_key="deadlines",
         ))
         if Permissions.monitoring_read in get_current_user_permissions():
