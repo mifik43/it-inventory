@@ -1,5 +1,24 @@
 from templates.base.organization_utils import get_user_visible_organizations, selected_organization_key
 from templates.chat.chat_models import ChatRoomMember, ChatCommunityMember
+from sqlalchemy import select
+from models import Permission, RolePermission, UserRole, db
+from templates.roles.permissions import Permissions
+from templates.base.module_registry import is_module_enabled
+
+
+def permitted_chat_user_ids():
+    return (select(UserRole.user_id)
+            .join(RolePermission, RolePermission.role_id == UserRole.role_id)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(Permission.name == Permissions.chat_access.value))
+
+
+def has_chat_access(user):
+    """Check current persisted grants, never a cached or client-asserted permission."""
+    if not user or not user.is_active or not is_module_enabled('chat'):
+        return False
+    return db.session.scalar(permitted_chat_user_ids().where(UserRole.user_id == user.id).limit(1)) is not None
+
 
 
 def get_user_org_ids(user):
@@ -28,10 +47,7 @@ def get_default_creation_org_id(user, requested_org_id=None):
 
 
 def user_can_access_room(user, room):
-    if not room or not user or not user.is_active:
-        return False
-    from templates.helpdesk.applicant import applicant_only
-    if applicant_only(user):
+    if not room or not has_chat_access(user):
         return False
     if room.saved_owner_id is not None:
         return room.saved_owner_id == user.id
@@ -58,11 +74,11 @@ def user_can_delete_room(user, room):
 
 
 def user_can_manage_community(user, community):
-    return bool(community and user and user.is_active and community.creator_id == user.id)
+    return bool(community and has_chat_access(user) and community.creator_id == user.id)
 
 
 def user_can_access_community(user, community):
-    if not community or not user or not user.is_active:
+    if not community or not has_chat_access(user):
         return False
     return not community.is_private or ChatCommunityMember.query.filter_by(
         community_id=community.id, user_id=user.id
@@ -73,9 +89,12 @@ def can_send_to_room(user, room):
     if not user_can_access_room(user, room):
         return False
     if room.is_private and not room.is_group and room.saved_owner_id is None:
+        from models import User
         from .chat_models import Contact
         peers = [row.user_id for row in ChatRoomMember.query.filter_by(room_id=room.id) if row.user_id != user.id]
         for peer_id in peers:
+            if not has_chat_access(db.session.get(User, peer_id)):
+                return False
             if (Contact.query.filter_by(user_id=user.id, contact_id=peer_id, is_blocked=True).first()
                     or Contact.query.filter_by(user_id=peer_id, contact_id=user.id, is_blocked=True).first()):
                 return False

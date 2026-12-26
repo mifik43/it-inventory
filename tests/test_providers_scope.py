@@ -390,7 +390,7 @@ def test_dashboard_quick_actions_match_route_permissions_and_module_state(provid
         ])
         db.session.commit()
 
-        actions = dashboard_quick_actions({P.todo_manage, P.devices_manage, P.shifts_manage})
+        actions = dashboard_quick_actions({P.todo_manage, P.devices_manage, P.shifts_manage, P.chat_access})
         endpoints = {action['endpoint'] for action in actions}
         assert 'chat.chat_page' in endpoints
         assert 'shifts.shifts_list' in endpoints

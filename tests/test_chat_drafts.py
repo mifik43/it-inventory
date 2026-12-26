@@ -89,6 +89,9 @@ def test_postgresql_draft_concurrent_cas(migration_database):  # noqa: F811 - py
         db.session.add(Organization(id=1,name='Draft test'))
         db.session.add(User(id=1,username='draft-test',password_hash='unused',organization_id=1))
         db.session.commit()
+        from templates.roles.database_roles import create_roles_tables
+        create_roles_tables(db.session)
+        db.session.commit()
         apply_sql_migrations(app)
         db.session.add(ChatRoom(id=1,name='Draft room',organization_id=1,creator_id=1,is_private=True))
         db.session.flush()

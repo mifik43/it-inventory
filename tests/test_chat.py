@@ -66,6 +66,12 @@ def chat_app():
                 for i in (1, 2, 3)
             ]
         )
+        from models import UserRole
+        from templates.roles.database_roles import save_role
+        from templates.roles.permissions import Permissions, Role
+        role = Role(None, 'Fixture corporate chat', permissions={Permissions.chat_access})
+        save_role(role, db=db.session, commit=False)
+        db.session.add_all([UserRole(user_id=uid, role_id=role.id) for uid in (1, 2, 3)])
         db.session.commit()
     return app, socket
 
@@ -506,7 +512,7 @@ def test_superadmin_lists_users_and_creates_room(chat):
 
 
 @pytest.mark.parametrize('social_enabled', [False, True])
-def test_chat_menu_without_role(chat, social_enabled):
+def test_chat_menu_with_chat_only_role(chat, social_enabled):
     from flask import session
     from templates.base.navigation import create_social_menu, create_chat_link
     from models import ModuleSettings
@@ -553,7 +559,7 @@ def grant_broadcast(app, uid=1):
     from templates.roles.database_roles import save_role, save_roles_to_user_by_id
     from templates.roles.permissions import Role, Permissions
     with app.app_context():
-        role = Role(None, 'Рассылка', permissions={Permissions.organizations_manage_all})
+        role = Role(None, 'Рассылка', permissions={Permissions.organizations_manage_all, Permissions.chat_access})
         save_role(role, db=db.session)
         save_roles_to_user_by_id(uid, [role.id], db=db.session)
 
@@ -1040,7 +1046,7 @@ def test_cross_org_chat_members_requires_dedicated_permission(chat):
 
     app, _ = chat
     with app.app_context():
-        role = Role(None, 'Cross-org chat invitations', permissions={Permissions.chat_cross_org_members})
+        role = Role(None, 'Cross-org chat invitations', permissions={Permissions.chat_cross_org_members, Permissions.chat_access})
         save_role(role, db=db.session)
         save_roles_to_user_by_id(1, [role.id], db=db.session)
         room = ChatRoom(
@@ -1078,7 +1084,7 @@ def grant_cross_org_chat_members(app, uid=1):
     from templates.roles.database_roles import save_role, save_roles_to_user_by_id
     from templates.roles.permissions import Permissions, Role
     with app.app_context():
-        role = Role(None, 'Cross-org chat invitations', permissions={Permissions.chat_cross_org_members})
+        role = Role(None, 'Cross-org chat invitations', permissions={Permissions.chat_cross_org_members, Permissions.chat_access})
         save_role(role, db=db.session)
         save_roles_to_user_by_id(uid, [role.id], db=db.session)
 
@@ -1579,3 +1585,25 @@ def test_live_global_notices_only_new_authorized_messages(chat):
     with app.app_context():
         revoke_user_sessions(2);db.session.commit()
     assert not sockets[1].is_connected()
+
+
+
+def test_corporate_chat_permission_revokes_http_socket_and_invites(chat):
+    from models import UserRole
+    from templates.chat.chat_events import notify_users
+    app, sio = chat
+    sender, recipient = signed_in(app, 1), signed_in(app, 2)
+    socket = sio.test_client(app, flask_test_client=recipient)
+    assert socket.is_connected()
+    assert recipient.get('/chat/').status_code == 200
+    with app.app_context():
+        UserRole.query.filter_by(user_id=2).delete()
+        db.session.commit()
+        notify_users([2])
+    assert not socket.is_connected()
+    assert not sio.test_client(app, flask_test_client=recipient).is_connected()
+    assert recipient.get('/chat/').status_code == 403
+    assert recipient.get('/chat/api/me/key').status_code == 403
+    assert recipient.get('/chat/api/rooms').status_code == 403
+    assert sender.post('/chat/api/dm/2').status_code == 404
+    assert 2 not in {row['id'] for row in sender.get('/chat/api/users').json}

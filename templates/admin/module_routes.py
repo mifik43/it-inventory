@@ -13,7 +13,7 @@ bluprint_admin_modules = Blueprint('admin_modules', __name__, url_prefix='/admin
 
 
 @bluprint_admin_modules.route('/')
-@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])   # только админы
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.system_settings_manage])   # только админы
 def modules_list():
     ensure_module_settings()
     modules = get_all_module_settings()
@@ -28,10 +28,10 @@ def modules_list():
 
 
 @bluprint_admin_modules.route('/toggle/<module_key>', methods=['POST'])
-@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.system_settings_manage])
 def toggle_module(module_key):
     rights = access.lock_admin_changes()
-    access.require_rights(rights, Permissions.roles_manage, Permissions.organizations_manage_all)
+    access.require_rights(rights, Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.system_settings_manage)
     access.admin_csrf()
     if module_key in CORE_BLUEPRINTS or module_key in CORE_MODULE_KEYS:
         flash('Этот системный модуль нельзя отключить', 'warning')

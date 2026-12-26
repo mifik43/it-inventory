@@ -5,11 +5,11 @@ GROUPS = (
     ('Пользователи, роли и организации', (
         P.users_read, P.users_manage, P.roles_read, P.roles_manage,
         P.organizations_read, P.organizations_manage, P.organizations_manage_children,
-        P.organizations_manage_all, P.audit_view,
+        P.organizations_manage_all, P.audit_view, P.system_settings_manage,
     )),
     ('Поддержка и корпоративная связь', (
         P.helpdesk_submit, P.helpdesk_manage, P.news_manage, P.news_publish_global,
-        P.chat_cross_org_members, P.help_manage,
+        P.chat_access, P.chat_cross_org_members, P.help_manage,
     )),
     ('Оборудование, склад и сроки', (
         P.devices_read, P.devices_manage, P.sites_read, P.sites_manage,
@@ -38,20 +38,21 @@ GROUPS = (
         P.social_read, P.social_manage, P.social_approve, P.social_publish, P.social_accounts_manage,
         P.social_analytics, P.social_analytics_manage,
     )),
-    ('Устаревшие ключи совместимости', (
-        P.VIEW_DASHBOARD, P.EDIT_USERS, P.organizations_read_all, P.organizations_read_children,
-        P.settings_manage, P.chat,
-    )),
 )
 
-LEGACY = frozenset(GROUPS[-1][1])
+# Retain known names for old records and grant comparisons, not as UI controls.
+LEGACY = frozenset({
+    P.VIEW_DASHBOARD, P.EDIT_USERS, P.organizations_read_all, P.organizations_read_children,
+    P.settings_manage, P.chat,
+})
+LEGACY_NAMES = frozenset(p.value for p in LEGACY)
 DETAILS = {
     P.users_manage: 'Создание, редактирование и деактивация в пределах выбранной организации и собственных разрешений.',
     P.roles_read: 'Глобальный каталог ролей доступен только вместе с управлением ролями и доступом ко всем организациям.',
     P.roles_manage: 'Глобальное управление ролями требует также просмотра ролей и доступа ко всем организациям. Право нельзя использовать для выдачи недоступных разрешений.',
     P.organizations_manage: 'Редактирование требует также разрешённой области управления организациями.',
     P.organizations_manage_children: 'Расширяет область доступа на дочерние организации; не даёт прав на модули без соответствующих разрешений.',
-    P.organizations_manage_all: 'Глобальная область доступа. Не заменяет права на отдельные модули. Вместе с управлением ролями открывает системные настройки, модули и системный мониторинг/резервное копирование. Также даёт право массовой рассылки в чате.',
+    P.organizations_manage_all: 'Глобальная область доступа. Не заменяет права на отдельные модули. Вместе с управлением ролями открывает системный мониторинг/резервное копирование. Для настроек и модулей нужно отдельное разрешение. Массовая рассылка требует доступа к чату.',
     P.news_publish_global: 'Публикации для всех организаций; отдельное право от новостей своей организации.',
     P.inventory_read: 'Для проверок инвентаризации также нужны просмотр устройств и паспортов объектов. QR-карточки доступны отдельно по праву просмотра устройств.',
     P.inventory_manage: 'Требует просмотра инвентаризации, устройств и паспортов объектов.',
@@ -70,6 +71,8 @@ DETAILS = {
     P.kkm_read: 'Глобальный мониторинг ККМ требует также доступа ко всем организациям.',
     P.kkm_manage: 'Глобальная настройка ККМ требует также доступа ко всем организациям.',
     P.helpdesk_submit: 'Отдельная роль «Заявитель HelpDesk» без других ролей ограничивает интерфейс личными заявками.',
+    P.chat_access: 'Разрешает вход в корпоративный чат, переписку и уведомления. Не даёт доступа к чужим личным перепискам. Чат поддержки HelpDesk управляется отдельно.',
+    P.system_settings_manage: 'Разрешает редактирование системных настроек и включение модулей вместе с управлением ролями и доступом ко всем организациям.',
     P.chat_cross_org_members: 'Разрешает добавление сотрудников из других организаций; не расширяет доступ к чужим личным перепискам.',
     P.VIEW_DASHBOARD: 'Устаревший ключ: главная страница доступна после входа, виджеты проверяют отдельные права.',
     P.EDIT_USERS: 'Устаревший ключ: редактирование пользователей проверяет users_manage и область доступа.',
@@ -86,7 +89,7 @@ def permission_groups(rights, checked=()):
         (title, [
             {'key': p.name, 'value': p.value, 'name': P.to_name(p),
              'description': DETAILS.get(p, ''), 'checked': p in checked,
-             'allowed': p.value in rights, 'legacy': p in LEGACY}
+             'allowed': p.value in rights}
             for p in members
         ])
         for title, members in GROUPS

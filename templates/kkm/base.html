@@ -20,7 +20,7 @@
         <button type="button" id="themeToggle" class="theme-toggle" aria-label="Переключить тему"><span id="themeIcon" data-text-icon aria-hidden="true">☾</span></button>
     </header>
     {% block content %}{% endblock %}
-    {% if current_user and not applicant_only and is_module_enabled('chat') %}
+    {% if current_user and not applicant_only and has_chat_access and is_module_enabled('chat') %}
     {% include 'chat/_global_alerts.html' %}
     {% endif %}
     {% if request.endpoint in ['kkm.index', 'kkm.cards'] %}

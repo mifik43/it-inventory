@@ -3,7 +3,7 @@ import templates.roles.permissions as permissions
 from sqlalchemy import delete, func, select
 
 from templates.base.database_helper import db as flask_db, get_db
-from models import Permission as ORMPermission, Role as ORMRole, RolePermission as ORMRolePermission, UserRole as ORMUserRole, SystemSettings
+from models import Permission as ORMPermission, Role as ORMRole, RolePermission as ORMRolePermission, UserRole as ORMUserRole, SystemSettings, User
 
 
 def _permission_model_for(permission_enum, db):
@@ -47,6 +47,7 @@ def _ensure_permissions(db):
         catalog.remote_diagnose: catalog.devices_manage,
         catalog.remote_networks_manage: catalog.devices_manage,
         catalog.chat_cross_org_members: catalog.organizations_manage_all,
+        catalog.system_settings_manage: catalog.roles_manage,
     }
     existing_permissions = {name for (name,) in db.execute(select(ORMPermission.name)).all()}
     for p in permissions.Permissions:
@@ -226,6 +227,55 @@ def seed_applicant_role(db):
     db.flush()
 
 
+CHAT_ACCESS_SEED = 'chat_access_permissions_seeded_v1'
+
+
+def seed_chat_access(db):
+    """Preserve old staff chat access once without opening applicant-only accounts."""
+    from templates.roles.catalog import LEGACY_NAMES
+    P = permissions.Permissions
+    if db.scalars(select(SystemSettings).filter_by(key=CHAT_ACCESS_SEED)).first():
+        return
+    chat = _permission_model_for(P.chat_access, db)
+    rows = db.scalars(select(ORMRole).order_by(ORMRole.id)).all()
+    # Existing role holders other than HelpDesk-only/empty roles could chat
+    # already. Do not grant the new right to either of those special cases.
+    old_rights = {role.id: {item.name for item in role.permissions} - LEGACY_NAMES - {P.chat_access.value}
+                  for role in rows}
+    for role in rows:
+        if old_rights[role.id] - {P.helpdesk_submit.value} and chat not in role.permissions:
+            role.permissions.append(chat)
+    db.flush()
+
+    # Some old, active staff had no live role or rights at all and could still
+    # chat. Preserve only their existing access with a narrowly scoped role.
+    roles_by_user = {}
+    for user_id, role_id in db.execute(select(ORMUserRole.user_id, ORMUserRole.role_id)):
+        roles_by_user.setdefault(user_id, set()).add(role_id)
+    row_lookup = {role.id: role for role in rows}
+    fallback = None
+    for uid in db.scalars(select(User.id).where(User.is_active.is_(True)).order_by(User.id)):
+        assigned = [row_lookup[rid] for rid in roles_by_user.get(uid, set()) if rid in row_lookup]
+        prior = set().union(*(old_rights[r.id] for r in assigned))
+        applicant = (prior == {P.helpdesk_submit.value} or
+                     (not prior and any(r.name == APPLICANT_ROLE_NAME for r in assigned)))
+        if applicant or any(chat in r.permissions for r in assigned):
+            continue
+        if fallback is None:
+            base = 'Доступ к чату (перенос)'
+            name, number = base, 1
+            existing_names = {r.name for r in rows}
+            while name in existing_names:
+                number += 1
+                name = f'{base} {number}'
+            fallback = ORMRole(name=name, description='Сохраняет прежний доступ к чату сотрудников без действующих ролей.', permissions=[chat])
+            db.add(fallback)
+            db.flush()
+        db.add(ORMUserRole(user_id=uid, role_id=fallback.id))
+    db.add(SystemSettings(key=CHAT_ACCESS_SEED, value='true'))
+    db.flush()
+
+
 def create_roles_tables(db):
     bind = None
     if hasattr(db, 'get_bind'):
@@ -240,3 +290,4 @@ def create_roles_tables(db):
     _ensure_permissions(db)
     init_default_admin_role(db)
     seed_applicant_role(db)
+    seed_chat_access(db)

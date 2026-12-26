@@ -29,9 +29,10 @@ def _role_values(rights, role_id=None):
         abort(409, description='Роль с таким названием уже существует.')
     selected = access.new_role_rights(request.form, rights)
     previous = find_role_by_id(role_id, db=db.session).permissions if role_id is not None else set()
-    if (selected & LEGACY) - previous:
-        abort(400, description='Устаревшие ключи можно только сохранить или снять с существующей роли.')
-    return Role(id=role_id, name=name, description=description, permissions=selected)
+    if selected & LEGACY:
+        abort(400, description='Устаревшие ключи больше не назначаются.')
+    # Preserve historical values silently; they are not editable or effective.
+    return Role(id=role_id, name=name, description=description, permissions=selected | (previous & LEGACY))
 
 
 @bluprint_roles_routes.get('/roles')
@@ -41,7 +42,8 @@ def roles():
     role_list = read_all_roles(db=db.session)
     editable_ids = {r.id for r in role_list if r.name.casefold() != 'superadmin'
                     and access.role_right_names(r.id).issubset(rights)}
-    return render_template('roles/roles.html', roles=role_list, editable_ids=editable_ids, current_user=get_current_user())
+    return render_template('roles/roles.html', roles=role_list, editable_ids=editable_ids,
+                           counts={r.id: len(r.permissions - LEGACY) for r in role_list}, current_user=get_current_user())
 
 
 @bluprint_roles_routes.route('/create_role', methods=['GET', 'POST'])

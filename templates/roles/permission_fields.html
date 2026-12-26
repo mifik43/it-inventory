@@ -13,9 +13,8 @@
                 <div class="form-check mb-3">
                     <input class="form-check-input" type="checkbox" id="{{ choice.key }}" name="{{ choice.key }}"
                            value="{{ choice.value }}" {% if choice.checked %}checked{% endif %}
-                           {% if not choice.allowed or (choice.legacy and not choice.checked) %}disabled{% endif %}>
+                           {% if not choice.allowed %}disabled{% endif %}>
                     <label class="form-check-label" for="{{ choice.key }}">{{ choice.name }}</label>
-                    {% if choice.legacy %}<span class="badge text-bg-secondary">Совместимость</span>{% endif %}
                     {% if not choice.allowed %}<span class="badge text-bg-warning">Нельзя назначить</span>{% endif %}
                     <div class="small text-muted"><code>{{ choice.value }}</code>{% if choice.description %} · {{ choice.description }}{% endif %}</div>
                 </div>

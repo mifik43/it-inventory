@@ -7,6 +7,7 @@ from templates.base.database_helper import db
 from templates.base.requirements import get_current_user_permissions
 from templates.roles.permissions import Permissions
 from .chat_models import ChatIdentity, Contact, ChatRoomMember
+from .chat_permissions import permitted_chat_user_ids
 
 
 def can_broadcast():
@@ -32,7 +33,7 @@ def audience(user, scope, org):
         )
         .outerjoin(Organization, Organization.id == User.organization_id)
         .outerjoin(ChatIdentity, ChatIdentity.user_id == User.id)
-        .filter(User.is_active.is_(True), User.id != user.id)
+        .filter(User.is_active.is_(True), User.id != user.id, User.id.in_(permitted_chat_user_ids()))
     )
     if scope == "contacts":
         query = query.filter(

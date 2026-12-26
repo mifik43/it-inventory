@@ -134,6 +134,8 @@ def test_saved_room_migration_and_account_lock_on_postgresql(migration_database)
         user = User(username='saved-test', password_hash='unused', organization_id=org.id)
         db.session.add(user)
         db.session.flush()
+        from templates.roles.database_roles import create_roles_tables
+        create_roles_tables(db.session)
         room = ChatRoom(name='Existing room', organization_id=org.id, creator_id=user.id)
         db.session.add(room)
         db.session.commit()

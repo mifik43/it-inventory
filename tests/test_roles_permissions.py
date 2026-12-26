@@ -111,16 +111,17 @@ def test_update_and_remove_role(app_and_db):
 
 
 def test_permission_catalog_covers_every_enum_exactly_once():
-    from templates.roles.catalog import GROUPS, permission_groups
+    from templates.roles.catalog import GROUPS, LEGACY, permission_groups
     listed = [permission for _, members in GROUPS for permission in members]
-    assert len(listed) == len(set(listed)) == len(Permissions)
-    assert set(listed) == set(Permissions)
+    assert len(listed) == len(set(listed)) == len(Permissions) - len(LEGACY)
+    assert set(listed) == set(Permissions) - LEGACY
     assert all(Permissions.to_name(p) != str(p) for p in Permissions)
     groups = permission_groups({Permissions.ipam_read.value}, {Permissions.ipam_read})
     choices = {choice['value']: choice for _, rows in groups for choice in rows}
     assert choices['ipam_read']['allowed'] and choices['ipam_read']['checked']
     assert not choices['remote_connect']['allowed']
-    assert choices['settings_manage']['legacy']
+    assert 'settings_manage' not in choices and 'chat' not in choices
+    assert 'chat_access' in choices and 'system_settings_manage' in choices
 
 
 def test_upgrade_grants_only_legacy_holders_and_revocation_survives_restart():
@@ -144,9 +145,9 @@ def test_upgrade_grants_only_legacy_holders_and_revocation_survives_restart():
         create_roles_tables(db.session)
         db.session.commit()
         rights = lambda name: {p.name for p in ORMRole.query.filter_by(name=name).one().permissions}
-        assert rights('ReadersOld') == {'devices_read', 'remote_connect', 'ipam_read', 'deadlines_read'}
-        assert rights('ManagersOld') == {'devices_manage', 'remote_diagnose', 'remote_networks_manage', 'ipam_manage', 'deadlines_manage'}
-        assert rights('GlobalOld') == {'organizations_manage_all', 'chat_cross_org_members'}
+        assert rights('ReadersOld') == {'devices_read', 'remote_connect', 'ipam_read', 'deadlines_read', 'chat_access'}
+        assert rights('ManagersOld') == {'devices_manage', 'remote_diagnose', 'remote_networks_manage', 'ipam_manage', 'deadlines_manage', 'chat_access'}
+        assert rights('GlobalOld') == {'organizations_manage_all', 'chat_cross_org_members', 'chat_access'}
         assert rights('NoDeviceAccess') == set()
         for role_name, permission in [('ReadersOld', 'remote_connect'), ('ManagersOld', 'ipam_manage'),
                                       ('GlobalOld', 'chat_cross_org_members')]:

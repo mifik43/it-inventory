@@ -30,7 +30,7 @@ TOPICS = {
     'search': ('Начало работы', ('search',), ()),
     'notifications': ('Начало работы', (), ()),
     'news': ('Начало работы', ('news',), ()),
-    'chat': ('Начало работы', ('chat',), ()),
+    'chat': ('Начало работы', ('chat',), ({P.chat_access},)),
     'helpdesk': ('Поддержка', ('helpdesk',), (TICKETS,)),
     'helpdesk_statistics': ('Поддержка', ('helpdesk',), (STAFF,)),
     'sites': ('Оборудование и склад', ('sites',), ({P.sites_read},)),
@@ -69,8 +69,8 @@ TOPICS = {
     'users': ('Администрирование', ('users',), ({P.users_read, P.users_manage},)),
     'roles': ('Администрирование', ('roles',), ({P.roles_read}, {P.roles_manage}, {P.organizations_manage_all})),
     'audit': ('Администрирование', (), ({P.audit_view},)),
-    'admin_modules': ('Администрирование', (), ({P.roles_manage}, {P.organizations_manage_all})),
-    'admin_settings': ('Администрирование', (), ({P.roles_manage}, {P.organizations_manage_all})),
+    'admin_modules': ('Администрирование', (), ({P.roles_manage}, {P.organizations_manage_all}, {P.system_settings_manage})),
+    'admin_settings': ('Администрирование', (), ({P.roles_manage}, {P.organizations_manage_all}, {P.system_settings_manage})),
 }
 GROUP_ORDER = tuple(dict.fromkeys(group for group, _, _ in TOPICS.values())) + ('Дополнительные инструкции',)
 

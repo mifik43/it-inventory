@@ -30,6 +30,7 @@ from templates.chat.chat_models import (
     ChatPollVote,
 )
 from templates.chat.chat_permissions import (
+    has_chat_access, permitted_chat_user_ids,
     get_user_org_ids,
     user_can_access_room,
     user_can_delete_room,
@@ -59,6 +60,8 @@ def protect_chat():
     user = get_current_user()
     if not user or not user.is_active:
         abort(401)
+    if not has_chat_access(user):
+        abort(403)
     browser_user = request.headers.get("X-Chat-User")
     if browser_user is not None and browser_user != str(user.id):
         return jsonify(error="Аккаунт изменился. Обновите страницу чата."), 403
@@ -347,7 +350,7 @@ def active_room_member_ids(room):
     from models import User
     members = db.session.query(ChatRoomMember.user_id).join(
         User, User.id == ChatRoomMember.user_id
-    ).filter(ChatRoomMember.room_id == room.id, User.is_active.is_(True))
+    ).filter(ChatRoomMember.room_id == room.id, User.is_active.is_(True), User.id.in_(permitted_chat_user_ids()))
     if room.community_id:
         members = members.join(ChatCommunityMember, (
             ChatCommunityMember.user_id == ChatRoomMember.user_id
@@ -538,6 +541,7 @@ def api_create_room():
         allowed = User.query.filter(
             User.id.in_(member_ids),
             User.is_active.is_(True),
+            User.id.in_(permitted_chat_user_ids()),
         )
         if not can_add_cross_org_chat_members():
             allowed = allowed.filter(User.organization_id == org_id)
@@ -548,7 +552,7 @@ def api_create_room():
             return (
                 jsonify(
                     {
-                        "error": f"Пользователи не из вашей организации: {sorted(blocked)}"
+                        "error": f"Пользователи недоступны для приглашения: {sorted(blocked)}"
                     }
                 ),
                 403,
@@ -820,7 +824,7 @@ def api_list_users():
     from models import User, Organization
 
     user = get_current_user()
-    query = User.query.filter_by(is_active=True)
+    query = User.query.filter_by(is_active=True).filter(User.id.in_(permitted_chat_user_ids()))
 
     org_ids = get_user_org_ids(user)
     cross_org_manager = can_add_cross_org_chat_members()
@@ -891,7 +895,7 @@ def api_add_community_member(community_id):
     except (TypeError, ValueError): return jsonify(error='user_id обязателен'), 400
     from models import User
     person = db.session.get(User, member_id)
-    if not person or not person.is_active or (not can_broadcast() and person.organization_id != community.organization_id):
+    if not has_chat_access(person) or (not can_broadcast() and person.organization_id != community.organization_id):
         abort(403)
     existing = ChatCommunityMember.query.filter_by(community_id=community.id, user_id=member_id).first()
     if not existing:
@@ -1147,7 +1151,7 @@ def api_create_community():
     except (TypeError, ValueError): return jsonify(error='Неверный ID участника'), 400
     if member_ids:
         from models import User
-        allowed = User.query.filter(User.id.in_(member_ids), User.is_active.is_(True))
+        allowed = User.query.filter(User.id.in_(member_ids), User.is_active.is_(True), User.id.in_(permitted_chat_user_ids()))
         if not can_broadcast(): allowed = allowed.filter_by(organization_id=organization_id)
         if {person.id for person in allowed.all()} != member_ids:
             return jsonify(error='Есть недоступные участники'), 403
@@ -1217,7 +1221,7 @@ def api_add_member(room_id):
     if not new_user:
         return jsonify({"error": "Пользователь не найден"}), 404
 
-    if not new_user.is_active or (not can_add_cross_org_chat_members() and new_user.organization_id != room.organization_id):
+    if not has_chat_access(new_user) or (not can_add_cross_org_chat_members() and new_user.organization_id != room.organization_id):
         return jsonify({"error": "Пользователь не в вашей организации"}), 403
 
     existing = ChatRoomMember.query.filter_by(
@@ -1355,6 +1359,7 @@ def api_contacts_list():
     if last_name:
         query = User.query.filter(
             User.is_active.is_(True),
+            User.id.in_(permitted_chat_user_ids()),
             db.func.lower(User.last_name) == last_name.lower(),
         )
         query = query.filter(User.organization_id.in_(get_user_org_ids(user)))
@@ -1377,6 +1382,7 @@ def api_contacts_list():
                 User.id.in_(contact_ids),
                 True if can_add_cross_org_chat_members() else User.organization_id.in_(get_user_org_ids(user)),
                 User.is_active.is_(True),
+                User.id.in_(permitted_chat_user_ids()),
             ).all()
         }
     identity_ids = {row[0] for row in db.session.query(ChatIdentity.user_id).all()}
@@ -1424,7 +1430,7 @@ def api_contacts_add():
 
     # ИСПРАВЛЕНО: контакт можно добавить только из своей организации —
     # раньше любой залогиненный мог добавить любого
-    if not contact_user.is_active or (not can_add_cross_org_chat_members() and contact_user.organization_id not in get_user_org_ids(user)):
+    if not has_chat_access(contact_user) or (not can_add_cross_org_chat_members() and contact_user.organization_id not in get_user_org_ids(user)):
         return jsonify({"error": "Пользователь не в вашей организации"}), 403
 
     existing = Contact.query.filter_by(
@@ -1511,7 +1517,7 @@ def api_open_dm(peer_id):
     user = get_current_user()
 
     peer = db.session.get(User, peer_id)
-    if not peer or not peer.is_active:
+    if not has_chat_access(peer):
         return jsonify({"error": "Пользователь не найден"}), 404
     if peer_id == user.id:
         return jsonify({"error": "Нельзя открыть чат с собой"}), 400

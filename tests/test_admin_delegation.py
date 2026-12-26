@@ -113,7 +113,8 @@ def test_grouped_role_form_and_strict_permission_fields(admin_app):
     ])
     client = login(admin_app, 7, 'all')
     html = client.get('/create_role').text
-    assert 'Разрешения по разделам' in html and 'Устаревшие ключи совместимости' in html
+    assert 'Разрешения по разделам' in html and 'Устаревшие ключи совместимости' not in html
+    assert 'name="chat"' not in html and 'name="chat_access"' in html
     assert 'name="remote_connect"' in html and 'Нельзя назначить' in html
     assert client.post('/create_role', data={'name': 'Invalid', 'csrf_token': 'test-csrf',
                                            'nonexistent_permission': 'on'}).status_code == 400

@@ -331,7 +331,7 @@ def create_administration_menu():
         button_class="dropdown-item", icon="bi-toggles", name="Модули",
         url="admin_modules.modules_list",
         urls_to_be_active=['admin_modules.modules_list'],
-        permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all],
+        permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.system_settings_manage],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-activity", name="Мониторинг",
@@ -350,7 +350,7 @@ def create_administration_menu():
         button_class="dropdown-item", icon="bi-sliders", name="Настройки системы",
         url="admin_settings.system_settings",
         urls_to_be_active=['admin_settings.system_settings'],
-        permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all],
+        permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.system_settings_manage],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-people", name="Сотрудники (учёт времени)",
@@ -405,7 +405,7 @@ def create_chat_link():
         icon="bi-chat-dots", name="Чат",
         url="chat.chat_page",
         urls_to_be_active=['chat.chat_page'],
-        permissions=[],
+        permissions=[Permissions.chat_access],
         module_key="chat",
     )
 

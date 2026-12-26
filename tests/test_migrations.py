@@ -185,6 +185,8 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
         db.session.add_all([User(id=uid, username=f'user-{uid}', password_hash='unused', organization_id=1)
                             for uid in (1, 2)])
         db.session.flush()
+        from templates.roles.database_roles import create_roles_tables
+        create_roles_tables(db.session)
         db.session.add(ChatRoom(id=1, name='Test chat', organization_id=1, creator_id=1, is_private=True))
         db.session.flush()
         db.session.add_all([ChatRoomMember(room_id=1, user_id=uid) for uid in (1, 2)])

@@ -109,20 +109,27 @@ def main():
                 # Actual create/edit form exposes the complete catalogue and persists granular grants.
                 from templates.roles.permissions import Permissions
                 page.goto(url + '/create_role')
-                expect(page.locator('fieldset')).to_have_count(9)
-                expect(page.locator('fieldset input[type=checkbox]')).to_have_count(len(Permissions))
-                expect(page.locator('#chat')).to_be_disabled()  # compatibility, not a live permission switch
+                expect(page.locator('fieldset')).to_have_count(8)
+                from templates.roles.catalog import LEGACY
+                expect(page.locator('fieldset input[type=checkbox]')).to_have_count(len(Permissions) - len(LEGACY))
+                expect(page.locator('#chat')).to_have_count(0)
+                expect(page.locator('#chat_access')).to_be_enabled()
+                expect(page.locator('#system_settings_manage')).to_be_enabled()
                 page.locator('#name').fill('Browser granular profile')
-                for name in ('devices_read', 'ipam_read', 'remote_connect'):
+                for name in ('devices_read', 'ipam_read', 'remote_connect', 'chat_access', 'system_settings_manage'):
                     page.locator('#' + name).check()
                 page.get_by_role('button', name='Создать роль', exact=True).click()
                 page.get_by_role('link', name='Browser granular profile', exact=True).click()
                 expect(page.locator('#remote_connect')).to_be_checked()
+                expect(page.locator('#chat_access')).to_be_checked()
+                expect(page.locator('#system_settings_manage')).to_be_checked()
                 expect(page.locator('#ipam_read')).to_be_checked()
                 page.locator('#remote_connect').uncheck()
+                page.locator('#chat_access').uncheck()
                 page.get_by_role('button', name='Сохранить', exact=True).click()
                 page.get_by_role('link', name='Browser granular profile', exact=True).click()
                 expect(page.locator('#remote_connect')).not_to_be_checked()
+                expect(page.locator('#chat_access')).not_to_be_checked()
                 expect(page.locator('#ipam_read')).to_be_checked()
                 page.goto(url + '/')
                 expect(page.locator('#menu-tree')).to_be_visible()
@@ -211,6 +218,8 @@ def main():
                 expect(page.locator('#menu-tree a[href="/social/analytics/"]')).to_be_visible()
                 expect(page.locator('#menu-tree a[href="/social/media/"]')).to_have_count(0)
                 expect(page.locator('#menu-tree a[href="/roles"]')).to_have_count(0)
+                expect(page.locator('#global-chat-alerts')).to_have_count(0)
+                expect(page.locator('#menu-tree a[href="/chat/"]')).to_have_count(0)
                 expect(page.locator('#menu-favorites')).not_to_be_visible()
                 context.clear_cookies()
                 login('browser_applicant', 'synthetic-browser-pass')

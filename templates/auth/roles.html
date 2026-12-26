@@ -14,7 +14,7 @@
                            {% if role.checked %}checked{% endif %}>
                     <label class="form-check-label" for="role_{{ role.id }}">
                         {{ role.name }}
-                        <span class="badge bg-secondary">{{ role.permissions|length }} разрешений</span>
+                        <span class="badge bg-secondary">{{ role.permissions|rejectattr('name','in',legacy_permission_names|default([]))|list|length }} разрешений</span>
                     </label>
                     <br><small class="text-muted">{{ role.description or 'Нет описания' }}</small>
                 </div>

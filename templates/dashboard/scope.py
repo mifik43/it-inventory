@@ -17,7 +17,7 @@ def dashboard_quick_actions(user_permissions):
         (is_module_enabled('helpdesk'), (Permissions.helpdesk_submit, Permissions.helpdesk_manage),
          'Заявки', 'helpdesk.index', 'bi-headset'),
         (is_module_enabled('sites'), Permissions.sites_read, 'Объекты', 'sites.index', 'bi-geo-alt'),
-        (is_module_enabled('chat'), None, 'Открыть чат', 'chat.chat_page', 'bi-chat-dots'),
+        (is_module_enabled('chat'), Permissions.chat_access, 'Открыть чат', 'chat.chat_page', 'bi-chat-dots'),
         (is_module_enabled('todo'), Permissions.todo_read, 'Мои задачи', 'todo.todo', 'bi-check-square'),
         (is_module_enabled('devices'), Permissions.devices_read, 'Устройства', 'devices.devices', 'bi-pc-display'),
         (is_module_enabled('shifts'), (Permissions.shifts_read, Permissions.shifts_manage),

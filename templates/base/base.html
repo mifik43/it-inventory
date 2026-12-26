@@ -245,7 +245,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
     </script>
-    {% if current_user and not applicant_only and is_module_enabled('chat') %}
+    {% if current_user and not applicant_only and has_chat_access and is_module_enabled('chat') %}
     {% include 'chat/_global_alerts.html' %}
     {% endif %}
     {% block scripts %}{% endblock %}

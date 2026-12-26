@@ -265,6 +265,7 @@ def inject_common_variables():
         'menu': create_main_menu(),
         'applicant_only': applicant_only(),
         'applicant_has_helpdesk': Permissions.helpdesk_submit in get_current_user_permissions(),
+        'has_chat_access': Permissions.chat_access in get_current_user_permissions(),
         'is_module_enabled': is_module_enabled,
         'has_global_search_access': bool(searchable_modules(get_current_user_permissions())),
     }

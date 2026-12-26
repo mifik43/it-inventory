@@ -10,6 +10,7 @@ from models import User, Role, UserRole, Organization
 from templates.base.requirements import login_required, get_current_user, permissions_required
 from templates.roles.permissions import Permissions, Role as PermRole
 from templates.roles.database_roles import read_roles_for_user
+from templates.roles.catalog import LEGACY, LEGACY_NAMES
 from .throttle import reserve_attempt
 from . import admin_scope as access
 from .policy import PASSWORD_HINT, valid_password, hash_password
@@ -26,7 +27,7 @@ def update_effective_permissions():
     user_id = session.get('user_id')
     if user_id:
         user_roles = read_roles_for_user(user_id, db=db.session)
-        effective_permissions = PermRole.get_effective_permissions(user_roles)
+        effective_permissions = PermRole.get_effective_permissions(user_roles) - LEGACY
         session['permissions'] = [p.value for p in effective_permissions]
 
 @bluprint_user_routes.route('/login', methods=['GET', 'POST'])
@@ -347,7 +348,7 @@ def create_user():
         flash('Пользователь успешно создан', 'success')
         return redirect(url_for('users.admin_panel'))
     return render_template('auth/create_user.html', roles=access.assignable_roles(rights),
-                           organizations=organizations, all_mode=all_mode)
+                           organizations=organizations, all_mode=all_mode, legacy_permission_names=LEGACY_NAMES)
 
 
 @bluprint_user_routes.route('/admin/edit/<int:user_id>', methods=['GET', 'POST'])
@@ -385,7 +386,7 @@ def edit_user(user_id):
     for role in all_roles:
         role.checked = role.id in role_ids
     return render_template('auth/edit_user.html', user=user, roles=all_roles,
-                           organizations=organizations, all_mode=all_mode)
+                           organizations=organizations, all_mode=all_mode, legacy_permission_names=LEGACY_NAMES)
 
 
 @bluprint_user_routes.post('/admin/delete/<int:user_id>')

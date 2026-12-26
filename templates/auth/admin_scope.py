@@ -7,6 +7,7 @@ from sqlalchemy import false, select
 from models import AuditEvent, Permission, Role, RolePermission, User, UserRole, db
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions as P
+from templates.roles.catalog import LEGACY_NAMES
 
 
 def user_right_names(user_id):
@@ -14,13 +15,13 @@ def user_right_names(user_id):
     return set(db.session.scalars(
         select(Permission.name).join(RolePermission, RolePermission.permission_id == Permission.id)
         .join(UserRole, UserRole.role_id == RolePermission.role_id)
-        .where(UserRole.user_id == user_id)).all())
+        .where(UserRole.user_id == user_id)).all()) - LEGACY_NAMES
 
 
 def role_right_names(role_id):
     return set(db.session.scalars(select(Permission.name)
         .join(RolePermission, RolePermission.permission_id == Permission.id)
-        .where(RolePermission.role_id == role_id)).all())
+        .where(RolePermission.role_id == role_id)).all()) - LEGACY_NAMES
 
 
 def lock_admin_changes():
@@ -39,7 +40,7 @@ def lock_admin_changes():
 
 
 def current_right_names():
-    return {p.value for p in get_current_user_permissions()}
+    return {p.value for p in get_current_user_permissions()} - LEGACY_NAMES
 
 
 def require_rights(rights, *required):
@@ -166,6 +167,8 @@ def new_role_rights(form, rights):
     if set(form) - {'name', 'description', 'csrf_token'} - set(known):
         abort(400, description='Неизвестное поле разрешения.')
     permissions = {known[key] for key in form if key in known}
+    if {p.value for p in permissions} & LEGACY_NAMES:
+        abort(400, description='Устаревшие ключи больше не назначаются.')
     # Legacy clients used "on"; reject mismatched or duplicate checkboxes.
     for p in permissions:
         if len(form.getlist(p.name)) != 1 or form[p.name] not in ('on', p.value):

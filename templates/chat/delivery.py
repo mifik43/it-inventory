@@ -26,7 +26,7 @@ from .chat_models import (
     GroupSenderKey,
     GroupSenderKeyEnvelope,
 )
-from .chat_permissions import user_can_access_room
+from .chat_permissions import user_can_access_room, permitted_chat_user_ids
 from .chat_events import notify_users
 
 
@@ -38,7 +38,7 @@ def roster(room):
     )
     users = (db.session.query(User, ChatIdentity.public_key)
              .outerjoin(ChatIdentity, ChatIdentity.user_id == User.id)
-             .filter(User.is_active.is_(True)))
+             .filter(User.is_active.is_(True), User.id.in_(permitted_chat_user_ids())))
     if room.saved_owner_id is not None:
         # Even a stray membership row cannot expand the self-chat roster.
         users = users.filter(User.id == room.saved_owner_id)

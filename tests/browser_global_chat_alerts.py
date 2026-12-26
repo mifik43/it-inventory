@@ -33,7 +33,7 @@ def main():
         @app.get('/workspace-test/')
         def workspace():
             return render_template_string("{% extends 'base/base.html' %}{% block content %}<h1>Тестовая рабочая страница</h1>{% endblock %}",
-                current_user=get_current_user(), menu=SimpleNamespace(draw=lambda endpoint: ''), applicant_only=False)
+                current_user=get_current_user(), menu=SimpleNamespace(draw=lambda endpoint: ''), applicant_only=False, has_chat_access=True)
 
         sender, recipient = signed_in(app,1), signed_in(app,2)
         keys = [PrivateKey.generate(), PrivateKey.generate()]

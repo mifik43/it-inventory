@@ -22,15 +22,14 @@ def disconnect_sessions(tokens):
 
 def _valid_connections(user_ids, room=None, joined=False):
     from models import User, db
-    from templates.helpdesk.applicant import applicant_only
-    from .chat_permissions import user_can_access_room
+    from .chat_permissions import has_chat_access, user_can_access_room
     with _lock:
         snapshot = list(_connections.items())
     for sid, (uid, token, stamp, app, rooms) in snapshot:
         if app is not current_app._get_current_object() or uid not in user_ids:
             continue
         user = db.session.get(User, uid, populate_existing=True)
-        if not user or not user.is_active or not session_valid(uid, token) or not compare_digest(stamp, credential_stamp(user)) or applicant_only(user):
+        if not user or not user.is_active or not session_valid(uid, token) or not compare_digest(stamp, credential_stamp(user)) or not has_chat_access(user):
             _socketio_ref.server.disconnect(sid, namespace='/')
             continue
         if room is not None and (not user_can_access_room(user, room) or (joined and room.id not in rooms)):
@@ -54,8 +53,8 @@ def register_chat_handlers(socketio):
     @socketio.on("connect")
     def connect(auth=None):
         user = get_current_user()
-        from templates.helpdesk.applicant import applicant_only
-        if not user or not user.is_active or applicant_only():
+        from .chat_permissions import has_chat_access
+        if not has_chat_access(user):
             return False
         with _lock:
             _connections[request.sid] = (user.id, session.get('login_nonce'), session.get('credential_stamp'), current_app._get_current_object(), set())

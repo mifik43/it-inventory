@@ -142,13 +142,15 @@ class Permissions(enum.Enum):
     monitoring_manage = 'monitoring_manage'
 
     # Системные настройки и модули
-    settings_manage = 'settings_manage'
+    settings_manage = 'settings_manage'  # historical compatibility only
+    system_settings_manage = 'system_settings_manage'
 
     # Справка (редактирование)
     help_manage = 'help_manage'
 
     #ЧАТ    
-    chat = 'chat'
+    chat = 'chat'  # historical compatibility only
+    chat_access = 'chat_access'
     chat_cross_org_members = 'chat_cross_org_members'
 
 
@@ -259,8 +261,10 @@ class Permissions(enum.Enum):
             Permissions.monitoring_manage: "Управление мониторингом системы",
 
             Permissions.settings_manage: "Управление системными настройками и модулями",
+            Permissions.system_settings_manage: "Управление системными настройками и модулями",
             Permissions.help_manage: "Редактирование справки",
             Permissions.chat: "ЧАТ",
+            Permissions.chat_access: "Доступ к корпоративному чату",
             Permissions.chat_cross_org_members: "Добавление в чаты сотрудников других организаций"
         }
         return names.get(p, str(p))
@@ -322,8 +326,10 @@ class Role:
 def create_full_access_role():
     role = Role(id=None, name="SuperAdmin",
                 description="Роль админа по умолчанию", permissions=set())
+    from templates.roles.catalog import LEGACY
     for p in Permissions:
-        role.add_permission(p)
+        if p not in LEGACY:
+            role.add_permission(p)
     return role
 
 
@@ -331,6 +337,6 @@ def create_read_only_role():
     role = Role(id=None, name="Reader",
                 description="Роль с правами только на чтение", permissions=set())
     for p in Permissions:
-        if p.value.endswith('read'):
+        if p.value.endswith('read') or p is Permissions.chat_access:
             role.add_permission(p)
     return role

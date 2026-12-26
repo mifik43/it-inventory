@@ -12,14 +12,14 @@ bluprint_admin_settings = Blueprint('admin_settings', __name__, url_prefix='/adm
 
 
 @bluprint_admin_settings.route('/', methods=['GET', 'POST'])
-@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.system_settings_manage])
 def system_settings():
     user = get_current_user()
     ensure_default_settings()
 
     if request.method == 'POST':
         rights = access.lock_admin_changes()
-        access.require_rights(rights, Permissions.roles_manage, Permissions.organizations_manage_all)
+        access.require_rights(rights, Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.system_settings_manage)
         access.admin_csrf()
         # Регистрация
         registration_enabled = 'true' if request.form.get('registration_enabled') == 'on' else 'false'
