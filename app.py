@@ -1,3 +1,4 @@
+import os
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file, Response, session
 
 
@@ -47,7 +48,9 @@ from templates.base.navigation import create_main_menu
 
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'REDACTED_FROM_HISTORY'
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY')
+if not app.config['SECRET_KEY']:
+    raise RuntimeError('SECRET_KEY must be configured outside Git.')
 
 social_scheduler = SocialScheduler(app)
 # Глобальный объект сканера
@@ -66,7 +69,9 @@ social_scheduler = SocialScheduler(app)
 #telegram_bot = TelegramBot(token=TELEGRAM_BOT_TOKEN, webhook_url=TELEGRAM_WEBHOOK_URL)
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'REDACTED_FROM_HISTORY'
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY')
+if not app.config['SECRET_KEY']:
+    raise RuntimeError('SECRET_KEY must be configured outside Git.')
 
 app.register_blueprint(bluprint_user_routes)
 app.register_blueprint(bluprint_roles_routes)
