@@ -12,18 +12,22 @@
             <a href="{{ url_for('social.social_history') }}" class="btn btn-outline-primary">
                 <i class="bi bi-clock-history"></i> История
             </a>
-            <a href="{{ url_for('social.social_platforms') }}" class="btn btn-outline-secondary">
+            {% if can_manage_social %}<a href="{{ url_for('social.social_platforms') }}" class="btn btn-outline-secondary">
                 <i class="bi bi-gear"></i> Настройки платформ
-            </a>
+            </a>{% endif %}
         </div>
     </div>
 
+    <form method="get" class="d-flex flex-wrap gap-2 mb-3">
+        <label class="form-label">Статус <select class="form-select" name="status"><option value="">Все записи</option>{% for key,label in statuses.items() %}<option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+        <button class="btn btn-outline-primary align-self-end mb-2">Найти</button>
+    </form>
     <!-- Список запланированных -->
     <div class="card shadow">
         <div class="card-header py-3">
             <h6 class="m-0 font-weight-bold text-primary">
-                Ожидают публикации
-                <span class="badge bg-primary ms-2">{{ scheduled_posts|length }}</span>
+                Записи планировщика
+                <span class="badge bg-primary ms-2">{{ page.total }}</span>
             </h6>
         </div>
         <div class="card-body">
@@ -53,7 +57,7 @@
                                 <small class="text-muted">ID: {{ post.source_id }}</small>
                             </td>
                             <td>
-                                {% for platform in post.platforms|from_json %}
+                                {% for platform in legacy_platforms(post.platforms) %}
                                     <span class="badge bg-secondary">{{ platform }}</span>
                                 {% endfor %}
                             </td>
@@ -65,21 +69,22 @@
                                     {% elif post.status == 'completed' %}bg-success
                                     {% elif post.status == 'failed' %}bg-danger
                                     {% else %}bg-secondary{% endif %}">
-                                    {{ post.status }}
+                                    {{ statuses.get(post.status, post.status) }}
                                 </span>
                             </td>
                             <td>
-                                <form method="POST" action="{{ url_for('social.cancel_scheduled', post_id=post.id) }}" class="d-inline"
+                                {% if can_manage_social and post.status == 'scheduled' %}<form method="POST" action="{{ url_for('social.cancel_scheduled', post_id=post.id) }}" class="d-inline"
                                       data-confirm="Отменить запланированную публикацию?" onsubmit="return confirm(this.dataset.confirm)">
                                     {% include 'base/browser_csrf_input.html' %}
                                     <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-x-circle"></i> Отменить</button>
-                                </form>
+                                </form>{% endif %}
                             </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
+            <nav class="d-flex gap-3 justify-content-center mt-3">{% if page.has_prev %}<a href="{{ url_for('social.scheduled_posts',status=status,page=page.prev_num) }}">← Назад</a>{% endif %}<span>{{ page.page }} / {{ page.pages or 1 }}</span>{% if page.has_next %}<a href="{{ url_for('social.scheduled_posts',status=status,page=page.next_num) }}">Вперёд →</a>{% endif %}</nav>
             {% else %}
             <div class="text-center py-5">
                 <i class="bi bi-calendar-check display-1 text-muted"></i>

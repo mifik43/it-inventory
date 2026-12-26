@@ -1,0 +1,10 @@
+{% macro item(row) %}
+<a class="marketing-card card p-3 text-decoration-none" href="{{ url_for('marketing.content_detail', content_id=row.id) }}">
+    <strong>{{ row.title }}</strong>
+    <div class="d-flex flex-wrap gap-1 mt-2"><span class="badge bg-secondary">{{ channels[row.channel] }}</span><span class="badge bg-secondary">{{ formats[row.format] }}</span></div>
+    {% if row.campaign %}<small class="text-muted mt-2">{{ row.campaign.name }}</small>{% endif %}
+    <small class="text-muted">{{ row.organization.name }} · {{ row.assignee.display_name if row.assignee else 'Без ответственного' }}</small>
+    {% if row.due_on %}<small class="{{ 'text-danger fw-bold' if row.status in active_states and row.due_on < today else 'text-muted' }}">Срок: {{ row.due_on.strftime('%d.%m.%Y') }}</small>{% endif %}
+    {% if row.planned_at %}<small class="text-muted">Размещение: {{ row.planned_at.strftime('%d.%m %H:%M') }} МСК</small>{% endif %}
+</a>
+{% endmacro %}

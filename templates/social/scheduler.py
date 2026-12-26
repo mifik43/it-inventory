@@ -63,9 +63,14 @@ class SocialScheduler:
             
             for post in scheduled_posts:
                 try:
-                    # Меняем статус на 'processing'
-                    post.status = 'processing'
+                    # Atomic claim; another worker or a cancellation may have won.
+                    claimed = ScheduledPost.query.filter_by(id=post.id, status='scheduled').filter(
+                        ScheduledPost.scheduled_time <= now
+                    ).update({'status': 'processing'}, synchronize_session=False)
                     db.session.commit()
+                    if not claimed:
+                        continue
+                    db.session.refresh(post)
                     
                     # Определяем контент в зависимости от источника
                     if post.source_type == 'article':
