@@ -622,6 +622,9 @@ class NetworkGraphDevice(db.Model):
         nullable=True,
     )
     device_role = db.Column(db.String(30), default='other')
+    # Legacy automatic parent links are kept, but aren't presented as confirmed topology.
+    parent_confirmed = db.Column(db.Boolean, nullable=False, default=False, server_default=db.text('false'))
+    inventory_device_id = db.Column(db.Integer, db.ForeignKey('devices.id', ondelete='SET NULL'), index=True)
 
     # graph ↔ devices
     graph = db.relationship('NetworkGraph', back_populates='devices')

@@ -271,14 +271,15 @@ def create_scanning_menu():
     ))
     # Граф связей перенесён в «База знаний», но при желании можно оставить и здесь
     menu.add_item(MenuItem(
-        button_class="dropdown-item", icon="bi-diagram-3", name="Граф сети",
+        button_class="dropdown-item", icon="bi-diagram-3", name="Карта сети",
         url="network_scan.graph_list",
         urls_to_be_active=[
             'network_scan.graph_list',
             'network_scan.create_graph',
             'network_scan.view_graph',
         ],
-        module_key="network_scan", permissions=[Permissions.network_scan_manage, Permissions.network_scan_read],
+        module_key="network_scan", permissions=[Permissions.network_scan_manage, Permissions.network_scan_read,
+                                                Permissions.network_graph_manage, Permissions.network_graph_read],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-list-check", name="Разрешённые сети",

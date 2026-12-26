@@ -10,6 +10,11 @@ import json
 from flask import abort
 from templates.network_scan.scope import organizations, scoped, selected_org, allowed_target, resolve_target
 from templates.network_scan.scope import vault_choices
+from templates.network_scan.graph_map import (
+    ROLE_LABELS, STATUS_LABELS, can_manage as graph_can_manage, can_import as graph_can_import,
+    credential_access, inventory_access, graph_by_id, graph_entries, graph_organizations, graphs,
+    snapshot, change_entry, inventory_choices,
+)
 from flask import (Blueprint, flash, redirect, render_template, request,
                    url_for, jsonify, current_app, session)
 
@@ -31,14 +36,6 @@ DEVICE_ROLES = ('router', 'switch', 'server', 'cloud',
 
 
 # ========== УТИЛИТЫ ПАРОЛЕЙ ==========
-
-def graph_entries(graph):
-    return graph.devices.join(NetworkDevice).join(NetworkScan).filter(NetworkScan.organization_id == graph.organization_id)
-
-
-def graph_by_id(graph_id):
-    return scoped(NetworkGraph).filter_by(id=graph_id).first_or_404()
-
 
 def devices_query():
     return NetworkDevice.query.join(NetworkScan).filter(NetworkScan.organization_id.in_([o.id for o in organizations()]))
@@ -93,20 +90,6 @@ def _detect_device_role(device):
         return 'computer'
 
     return 'other'
-
-
-def _pick_router(devices):
-    """Возвращает device, который больше всего похож на роутер."""
-    # 1) по .1 / .254
-    for d in devices:
-        if d.ip_address and (d.ip_address.endswith('.1') or d.ip_address.endswith('.254')):
-            return d
-    # 2) по hostname/vendor
-    for d in devices:
-        if _detect_device_role(d) == 'router':
-            return d
-    # 3) самый первый
-    return devices[0] if devices else None
 
 
 # ========== СКАНЕР ==========
@@ -726,327 +709,182 @@ def delete_device(device_id):
     return jsonify({'success': True})
 
 
-# ========== МАРШРУТЫ: ГРАФЫ ==========
+# ========== МАРШРУТЫ: КАРТА СЕТИ ==========
+
+GRAPH_READ = [Permissions.network_graph_read, Permissions.network_graph_manage,
+              Permissions.network_scan_read, Permissions.network_scan_manage]
+GRAPH_MANAGE = [Permissions.network_graph_manage, Permissions.network_scan_manage]
+
 
 @bluprint_network_scan_routes.route('/network_graph')
-@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
+@permissions_required(GRAPH_READ)
 def graph_list():
-    graphs = scoped(NetworkGraph).all()
-    orgs = organizations()
+    visible = graphs().order_by(NetworkGraph.name, NetworkGraph.id).all()
     stats = {}
-    for g in graphs:
-        entries = graph_entries(g).all()
-        choices = vault_choices(g.organization_id)
-        stats[g.id] = {
-            'total': len(entries),
-            'with_credentials': sum(1 for e in entries if e.password_entry_id in choices),
-            'hierarchy': sum(1 for e in entries if e.parent_device_id),
+    for graph in visible:
+        data = snapshot(graph)
+        stats[graph.id] = {
+            'total': len(data['nodes']),
+            'confirmed': sum(1 for edge in data['edges'] if edge['confirmed']),
+            'legacy': sum(1 for edge in data['edges'] if not edge['confirmed']),
+            'down': sum(1 for node in data['nodes'] if node['status'] == 'down'),
+            'linked': sum(1 for node in data['nodes'] if node['inventory']),
         }
-    return render_template('network_scan/graph_list.html',
-                            graphs=graphs, organizations=orgs,
-                            graph_stats=stats)
+    return render_template('network_scan/graph_list.html', graphs=visible, graph_stats=stats,
+                           manage=graph_can_manage())
 
 
-@bluprint_network_scan_routes.route('/network_graph/create',
-                                     methods=['GET', 'POST'])
-@permissions_required(Permissions.network_scan_manage)
+@bluprint_network_scan_routes.route('/network_graph/create', methods=['GET', 'POST'])
+@permissions_required(GRAPH_MANAGE)
 def create_graph():
+    orgs = graph_organizations()
     if request.method == 'POST':
-        name = request.form.get('name')
-        if not name:
-            flash('Название обязательно', 'error')
-            return redirect(url_for('network_scan.create_graph'))
-        graph = NetworkGraph(
-            name=name,
-            organization_id=selected_org(),
-            description=request.form.get('description'),
-        )
+        name = request.form.get('name', '').strip()
+        description = request.form.get('description', '').strip()
+        if not name or len(name) > 200 or len(description) > 5000 or '\x00' in name + description:
+            abort(400, description='Укажите название до 200 символов и описание до 5000 символов')
+        org_id = request.form.get('organization_id', type=int)
+        if not any(org.id == org_id for org in orgs):
+            abort(400, description='Выберите доступную организацию')
+        graph = NetworkGraph(name=name, organization_id=org_id, description=description)
         db.session.add(graph)
         db.session.commit()
-        flash('Граф создан', 'success')
-        return redirect(url_for('network_scan.graph_list'))
-    return render_template('network_scan/create_graph.html',
-                            organizations=organizations())
+        return redirect(url_for('network_scan.view_graph', graph_id=graph.id))
+    return render_template('network_scan/create_graph.html', organizations=orgs)
 
 
 @bluprint_network_scan_routes.route('/network_graph/<int:graph_id>')
-@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
+@permissions_required(GRAPH_READ)
 def view_graph(graph_id):
     graph = graph_by_id(graph_id)
-    entries = graph_entries(graph).all()
-    choices = vault_choices(graph.organization_id)
-    devices = [e.device for e in entries]
-    scans = scoped(NetworkScan).filter_by(organization_id=graph.organization_id).order_by(desc(NetworkScan.created_at)).all()
-
-    # словарь: entry.id -> device.id (для иерархии на фронте)
-    entry_to_device = {e.id: e.device_id for e in entries}
-
-    devices_json = []
-    for entry in entries:
-        device = entry.device
-        parent_device_id = entry_to_device.get(entry.parent_device_id) if entry.parent_device_id else None
-        devices_json.append({
-            'id': device.id,
-            'ip_address': device.ip_address,
-            'hostname': device.hostname or 'Unknown',
-            'vendor': device.vendor or 'Unknown',
-            'os_info': device.os_info or 'Unknown',
-            'mac_address': device.mac_address or 'Unknown',
-            'response_time': device.response_time or 0,
-            'ports': json.loads(device.ports) if device.ports else [],
-            'comment': entry.comment or '',
-            'login': '',
-            'has_password': entry.password_entry_id in choices,
-            'password_entry_id': entry.password_entry_id if entry.password_entry_id in choices else None,
-            'parent_device_id': parent_device_id,
-            'device_role': entry.device_role or 'other',
-        })
-
-    return render_template('network_scan/view_graph.html',
-                            graph=graph, devices=devices, entries=entries, choices=choices,
-                            devices_json=devices_json, scans=scans,
-                            device_roles=DEVICE_ROLES)
+    scans = (scoped(NetworkScan).filter_by(organization_id=graph.organization_id)
+             .order_by(NetworkScan.created_at.desc()).all() if graph_can_import() else [])
+    data = snapshot(graph)
+    response = current_app.make_response(render_template(
+        'network_scan/view_graph.html', graph=graph, graph_data=data,
+        scans=scans, role_labels=ROLE_LABELS, status_labels=STATUS_LABELS,
+        manage=graph_can_manage(), can_import=graph_can_import(),
+        can_link_inventory=graph_can_manage() and inventory_access(),
+        can_link_vault=graph_can_manage() and credential_access(),
+        choices=vault_choices(graph.organization_id) if graph_can_manage() and credential_access() else {},
+    ))
+    response.cache_control.no_store = True
+    return response
 
 
-@bluprint_network_scan_routes.route('/network_graph/<int:graph_id>/add_scan',
-                                     methods=['POST'])
-@permissions_required(Permissions.network_scan_manage)
+@bluprint_network_scan_routes.post('/network_graph/<int:graph_id>/add_scan')
+@permissions_required(GRAPH_MANAGE)
 def add_scan_to_graph(graph_id):
-    scan_id = request.form.get('scan_id')
-    if not scan_id:
-        flash('Не выбрано сканирование', 'error')
-        return redirect(url_for('network_scan.view_graph', graph_id=graph_id))
-    scan = scoped(NetworkScan).filter_by(id=request.form.get("scan_id", type=int), organization_id=graph_by_id(graph_id).organization_id).first()
-    if not scan:
-        flash('Сканирование не найдено', 'error')
-        return redirect(url_for('network_scan.view_graph', graph_id=graph_id))
-
-    graph = graph_by_id(graph_id)
-    devices = NetworkDevice.query.filter_by(scan_id=scan_id).all()
-    if not devices:
-        flash('В сканировании нет устройств', 'info')
-        return redirect(url_for('network_scan.view_graph', graph_id=graph_id))
-
-    # Проход 1: создаём/находим записи
-    entries_by_device = {}
-    for device in devices:
-        entry = NetworkGraphDevice.query.filter_by(
-            graph_id=graph_id, device_id=device.id
-        ).first()
-        if not entry:
-            entry = NetworkGraphDevice(
-                graph_id=graph_id,
-                device_id=device.id,
-                device_role=_detect_device_role(device),
-            )
-            db.session.add(entry)
-            db.session.flush()
-        entries_by_device[device.id] = entry
-
-    # Проход 2: назначаем корень-роутер и подвешиваем к нему остальных
-    router_device = _pick_router(devices)
-    if router_device and router_device.id in entries_by_device:
-        router_entry = entries_by_device[router_device.id]
-        router_entry.device_role = 'router'
-        router_entry.parent_device_id = None  # корень
-        for device in devices:
-            if device.id == router_device.id:
-                continue
-            e = entries_by_device.get(device.id)
-            if e and not e.parent_device_id:
-                e.parent_device_id = router_entry.id
-
+    if not graph_can_import():
+        abort(403)
+    graph = graph_by_id(graph_id, lock=True)
+    scan = scoped(NetworkScan).filter_by(id=request.form.get('scan_id', type=int),
+                                        organization_id=graph.organization_id).first_or_404()
+    existing = {entry.device_id for entry in graph_entries(graph)}
+    added = 0
+    for device in NetworkDevice.query.filter_by(scan_id=scan.id):
+        if device.id not in existing:
+            db.session.add(NetworkGraphDevice(graph_id=graph.id, device_id=device.id,
+                                             device_role=_detect_device_role(device), parent_confirmed=False))
+            existing.add(device.id)
+            added += 1
+    # A scan is a historical list of hosts, not evidence of physical topology.
+    # Never infer a router/parent, and repeated imports never change saved links.
     db.session.commit()
-    flash(f'Добавлено устройств: {len(devices)}. '
-          f'Роутер в графе: {router_device.ip_address if router_device else "—"}',
-          'success')
-    return redirect(url_for('network_scan.view_graph', graph_id=graph_id))
+    flash(f'Добавлено устройств: {added}. Связи настраиваются вручную.', 'success')
+    return redirect(url_for('network_scan.view_graph', graph_id=graph.id))
 
 
-@bluprint_network_scan_routes.route(
-    '/network_graph/<int:graph_id>/remove_device/<int:device_id>',
-    methods=['POST'])
-@permissions_required(Permissions.network_scan_manage)
+@bluprint_network_scan_routes.post('/network_graph/<int:graph_id>/remove_device/<int:device_id>')
+@permissions_required(GRAPH_MANAGE)
 def remove_device_from_graph(graph_id, device_id):
-    entry = graph_entries(graph_by_id(graph_id)).filter(NetworkGraphDevice.device_id == device_id).first()
-    if not entry:
-        flash('Устройство не найдено в графе', 'error')
-        return redirect(url_for('network_scan.view_graph', graph_id=graph_id))
-
-    # перевешиваем детей на родителя удаляемого (чтобы не терять иерархию)
-    for child in NetworkGraphDevice.query.filter_by(
-            graph_id=graph_id, parent_device_id=entry.id).all():
-        child.parent_device_id = entry.parent_device_id
-
+    graph = graph_by_id(graph_id, lock=True)
+    entry = graph_entries(graph).filter(NetworkGraphDevice.device_id == device_id).order_by(NetworkGraphDevice.id).first_or_404()
+    # Removing a node does not prove that its former neighbours are connected.
+    for child in graph_entries(graph).filter(NetworkGraphDevice.parent_device_id == entry.id):
+        child.parent_device_id = None
+        child.parent_confirmed = False
     db.session.delete(entry)
     db.session.commit()
-    flash('Устройство удалено из графа (пароль в менеджере сохранён)', 'success')
-    return redirect(url_for('network_scan.view_graph', graph_id=graph_id))
+    flash('Устройство удалено из карты; его связи отсоединены. Пароль в менеджере сохранён.', 'success')
+    return redirect(url_for('network_scan.view_graph', graph_id=graph.id))
 
 
-@bluprint_network_scan_routes.route('/network_graph/<int:graph_id>/delete',
-                                     methods=['POST'])
-@permissions_required(Permissions.network_scan_manage)
+@bluprint_network_scan_routes.post('/network_graph/<int:graph_id>/delete')
+@permissions_required(GRAPH_MANAGE)
 def delete_graph(graph_id):
-    graph = graph_by_id(graph_id)
+    graph = graph_by_id(graph_id, lock=True)
     db.session.delete(graph)
     db.session.commit()
-    flash('Граф удалён (пароли в менеджере сохранены)', 'success')
+    flash('Карта удалена (пароли в менеджере сохранены)', 'success')
     return redirect(url_for('network_scan.graph_list'))
 
 
-@bluprint_network_scan_routes.route('/network_graph/<int:graph_id>/data')
-@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
+@bluprint_network_scan_routes.get('/network_graph/<int:graph_id>/data')
+@permissions_required(GRAPH_READ)
 def graph_data(graph_id):
-    graph = graph_by_id(graph_id)
-    choices = vault_choices(graph.organization_id)
-    entries = graph_entries(graph).all()
-    entry_to_device = {e.id: e.device_id for e in entries}
-
-    nodes, edges = [], []
-
-    role_styles = {
-        'router':   {'color': '#0d6efd', 'shape': 'hexagon'},
-        'switch':   {'color': '#198754', 'shape': 'box'},
-        'server':   {'color': '#dc3545', 'shape': 'database'},
-        'cloud':    {'color': '#6c757d', 'shape': 'cloud'},
-        'computer': {'color': '#6f42c1', 'shape': 'dot'},
-        'printer':  {'color': '#fd7e14', 'shape': 'triangle'},
-        'firewall': {'color': '#d63384', 'shape': 'diamond'},
-        'other':    {'color': '#20c997', 'shape': 'dot'},
-    }
-
-    for entry in entries:
-        device = entry.device
-        role = entry.device_role or 'other'
-        style = role_styles.get(role, role_styles['other'])
-        label = device.hostname if device.hostname != 'Unknown' else device.ip_address
-
-        title_parts = [
-            f"IP: {device.ip_address}",
-            f"Роль: {role}",
-            f"Vendor: {device.vendor or 'Unknown'}",
-            f"OS: {device.os_info or 'Unknown'}",
-        ]
-
-        parent_device_id = (entry_to_device.get(entry.parent_device_id)
-                            if entry.parent_device_id else None)
-
-        nodes.append({
-            'id': device.id,
-            'label': label,
-            'title': '<br>'.join(title_parts),
-            'shape': style['shape'],
-            'color': style['color'],
-            'size': 22 if role == 'router' else 14,
-            'role': role,
-            'parent_device_id': parent_device_id,
-            'login': '',
-            'has_password': entry.password_entry_id in choices,
-            'password_entry_id': entry.password_entry_id if entry.password_entry_id in choices else None,
-            'comment': entry.comment or '',
-        })
-
-        if parent_device_id:
-            edges.append({
-                'from': parent_device_id,
-                'to': device.id,
-                'title': 'Иерархия',
-                'arrows': 'to',
-                'color': {'color': '#333'},
-                'width': 2,
-                'smooth': {'type': 'cubicBezier'},
-            })
-
-    return jsonify({'nodes': nodes, 'edges': edges})
+    response = jsonify(snapshot(graph_by_id(graph_id)))
+    response.cache_control.no_store = True
+    return response
 
 
-@bluprint_network_scan_routes.route(
-    '/network_graph/<int:graph_id>/device/<int:device_id>/comment',
-    methods=['POST'])
-@permissions_required(Permissions.network_scan_manage)
-def update_device_comment(graph_id, device_id):
-    entry = graph_entries(graph_by_id(graph_id)).filter(NetworkGraphDevice.device_id == device_id).first()
-    if not entry:
-        return jsonify({'error': 'Устройство не найдено'}), 404
-    entry.comment = (request.get_json() or {}).get('comment', '')
+@bluprint_network_scan_routes.get('/network_graph/<int:graph_id>/inventory_options')
+@permissions_required(GRAPH_MANAGE)
+def graph_inventory_options(graph_id):
+    response = jsonify(inventory_choices(graph_by_id(graph_id), request.args.get('q', '').strip()[:100]))
+    response.cache_control.no_store = True
+    return response
+
+
+def edit_graph_entry(graph_id, device_id, data):
+    graph = graph_by_id(graph_id, lock=True)
+    entry = graph_entries(graph).filter(NetworkGraphDevice.device_id == device_id).order_by(NetworkGraphDevice.id).first_or_404()
+    change_entry(graph, entry, data)
     db.session.commit()
-    return jsonify({'success': True, 'comment': entry.comment})
+    return entry
 
 
-@bluprint_network_scan_routes.route(
-    '/network_graph/<int:graph_id>/device/<int:device_id>/credentials',
-    methods=['POST'])
-@permissions_required(Permissions.network_scan_manage)
-def update_device_credentials(graph_id, device_id):
-    graph = graph_by_id(graph_id)
-    entry = graph_entries(graph).filter(NetworkGraphDevice.device_id == device_id).first_or_404()
-    if Permissions.password_manager_read not in get_current_user_permissions():
-        abort(403)
-    data = request.get_json()
-    if not isinstance(data, dict) or set(data) != {'password_entry_id'}:
-        abort(400)
-    value = data['password_entry_id']
-    if value is not None and (type(value) is not int or value not in vault_choices(graph.organization_id)):
-        abort(404)
-    entry.password_entry_id = value
-    entry.password_encrypted = None
-    entry.login = ''
-    db.session.commit()
+@bluprint_network_scan_routes.post('/network_graph/<int:graph_id>/device/<int:device_id>/edit')
+@permissions_required(GRAPH_MANAGE)
+def edit_graph_device(graph_id, device_id):
+    edit_graph_entry(graph_id, device_id, request.get_json(silent=True))
     return jsonify(success=True)
 
 
-@bluprint_network_scan_routes.route(
-    '/network_graph/<int:graph_id>/device/<int:device_id>/hierarchy',
-    methods=['POST'])
-@permissions_required(Permissions.network_scan_manage)
+# Keep old authenticated endpoints for callers using saved bookmarks or scripts.
+@bluprint_network_scan_routes.post('/network_graph/<int:graph_id>/device/<int:device_id>/comment')
+@permissions_required(GRAPH_MANAGE)
+def update_device_comment(graph_id, device_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {'comment'}:
+        abort(400)
+    entry = edit_graph_entry(graph_id, device_id, data)
+    return jsonify(success=True, comment=entry.comment)
+
+
+@bluprint_network_scan_routes.post('/network_graph/<int:graph_id>/device/<int:device_id>/credentials')
+@permissions_required(GRAPH_MANAGE)
+def update_device_credentials(graph_id, device_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {'password_entry_id'}:
+        abort(400)
+    edit_graph_entry(graph_id, device_id, data)
+    return jsonify(success=True)
+
+
+@bluprint_network_scan_routes.post('/network_graph/<int:graph_id>/device/<int:device_id>/hierarchy')
+@permissions_required(GRAPH_MANAGE)
 def update_device_hierarchy(graph_id, device_id):
-    entry = graph_entries(graph_by_id(graph_id)).filter(NetworkGraphDevice.device_id == device_id).first()
-    if not entry:
-        return jsonify({'error': 'Устройство не найдено'}), 404
-
-    data = request.get_json() or {}
-    parent_device_id = data.get('parent_device_id')
-    role = data.get('device_role')
-
-    if role is not None:
-        if role not in DEVICE_ROLES:
-            return jsonify({'error': 'Неизвестная роль'}), 400
-        entry.device_role = role
-
-    if parent_device_id is None:
-        entry.parent_device_id = None
-    else:
-        try:
-            parent_device_id = int(parent_device_id)
-        except (TypeError, ValueError):
-            return jsonify({'error': 'Некорректный parent_device_id'}), 400
-
-        parent_entry = NetworkGraphDevice.query.filter_by(
-            graph_id=graph_id, device_id=parent_device_id).first()
-        if not parent_entry:
-            return jsonify({'error': 'Родитель не найден в графе'}), 400
-
-        # защита от циклов
-        current = parent_entry
-        seen = set()
-        while current:
-            if current.id == entry.id:
-                return jsonify({'error': 'Цикл иерархии'}), 400
-            if current.id in seen:
-                break
-            seen.add(current.id)
-            current = current.parent if current.parent_device_id else None
-
-        entry.parent_device_id = parent_entry.id
-
-    db.session.commit()
-    return jsonify({
-        'success': True,
-        'device_role': entry.device_role,
-        'parent_device_id': (NetworkGraphDevice.query.get(entry.parent_device_id).device_id
-                              if entry.parent_device_id else None),
-    })
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data or data.keys() - {'parent_device_id', 'device_role'}:
+        abort(400)
+    if 'parent_device_id' in data:
+        data['parent_confirmed'] = bool(data['parent_device_id'])
+    entry = edit_graph_entry(graph_id, device_id, data)
+    parent = (graph_entries(graph_by_id(graph_id)).filter(NetworkGraphDevice.id == entry.parent_device_id).first()
+              if entry.parent_device_id else None)
+    return jsonify(success=True, device_role=entry.device_role,
+                   parent_device_id=parent.device_id if parent else None)
 
 
 # ========== КОНТЕКСТНЫЙ ПРОЦЕССОР ==========
