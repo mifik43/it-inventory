@@ -121,6 +121,7 @@ jobs:
           python tests/marketing_browser.py
           python tests/publication_browser.py
           python tests/marketing_creatives_browser.py
+          python tests/workspace_browser.py
   docker-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20

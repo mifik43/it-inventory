@@ -99,6 +99,8 @@ def test_applicant_portal_isolated(app_and_db):
                  '/sites/', '/warehouse/', '/expenses/', '/notifications/unknown'):
         assert owner.get(path).status_code in (403, 404), path
     assert owner.get('/static/css/helpdesk.css').status_code == 200
+    assert owner.get('/static/css/workspace.css').status_code == 200
+    assert owner.get('/static/js/theme-toggle.js').status_code == 200
     assert owner.get('/static/uploads/secret.txt').status_code == 404
     assert owner.post(f'/helpdesk/chats/{tid}/action',
                       data={'csrf_token': token, 'action': 'claim'}).status_code == 403

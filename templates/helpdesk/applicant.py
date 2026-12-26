@@ -19,8 +19,8 @@ TICKET_ENDPOINTS = {
 }
 # The applicant layout has no public file browser; only its own code assets.
 ASSETS = {
-    'css/theme.css', 'css/base/base.css', 'css/utilities.css', 'css/helpdesk.css',
-    'js/initial-theme.js', 'js/helpdesk.js', 'js/support-chat.js',
+    'css/theme.css', 'css/base/base.css', 'css/utilities.css', 'css/helpdesk.css', 'css/workspace.css',
+    'js/initial-theme.js', 'js/theme-toggle.js', 'js/helpdesk.js', 'js/support-chat.js',
 }
 
 

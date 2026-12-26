@@ -1,6 +1,9 @@
+/* Keep weekends distinct without introducing a second palette. */
+:root { --calendar-weekend:#fff8ee; --calendar-weekend-hover:#ffeed9; }
+[data-theme="dark"] { --calendar-weekend:#312c28; --calendar-weekend-hover:#44382e; }
 .calendar-header {
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 4px;
     margin-bottom: 4px;
 }
@@ -8,47 +11,47 @@
     text-align: center;
     font-weight: 600;
     padding: 6px;
-    color: #555;
+    color: var(--text-muted);
     font-size: 0.85rem;
 }
 .calendar-grid {
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 4px;
 }
 .calendar-cell {
     min-height: 120px;
-    border: 1px solid #dee2e6;
-    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--control-radius);
     padding: 4px;
-    background: white;
+    background: var(--bg-card);
     cursor: pointer;
     transition: all 0.15s;
     overflow-y: auto;
     max-height: 160px;
 }
 .calendar-cell:hover {
-    background: #f8f9fa;
+    background: var(--bg-hover);
     box-shadow: 0 0 6px rgba(0,123,255,0.3);
 }
 .calendar-cell.empty {
-    background: #fafafa;
+    background: var(--bg-body);
     cursor: default;
-    border-color: #f0f0f0;
+    border-color: var(--border-color);
 }
 .calendar-cell.empty:hover {
     box-shadow: none;
-    background: #fafafa;
+    background: var(--bg-body);
 }
 .calendar-cell.weekend {
-    background: #fff8f0;
+    background: var(--calendar-weekend);
 }
 .calendar-cell.weekend:hover {
-    background: #fff0e0;
+    background: var(--calendar-weekend-hover);
 }
 .calendar-cell.today {
-    border: 2px solid #0d6efd;
-    background: #f0f7ff;
+    border: 2px solid var(--link-color);
+    background: var(--accent-soft);
 }
 .day-header {
     display: flex;
@@ -59,7 +62,7 @@
 .day-number {
     font-weight: 700;
     font-size: 0.95rem;
-    color: #333;
+    color: var(--text-primary);
 }
 .day-content {
     display: flex;
@@ -78,9 +81,9 @@
     gap: 3px;
 }
 .shift-badge {
-    background: #e7f1ff;
-    color: #0d6efd;
-    border: 1px solid #b8d4fe;
+    background: var(--accent-soft);
+    color: var(--link-color);
+    border: 1px solid var(--border-color);
 }
 .status-badge {
     cursor: pointer;
