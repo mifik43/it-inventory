@@ -166,6 +166,8 @@ from templates.activity.audit import audit_bp
 from templates.activity.notifications import notifications_bp
 app.register_blueprint(audit_bp)
 app.register_blueprint(notifications_bp)
+from templates.news.routes import news_bp
+app.register_blueprint(news_bp)
 from templates.search.routes import search_bp
 app.register_blueprint(search_bp)
 

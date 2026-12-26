@@ -54,7 +54,7 @@ def common():
 
 @deadlines_bp.app_context_processor
 def linked_deadlines():
-    if request.endpoint not in ('sites.detail', 'inventory.device') or not readable():
+    if request.endpoint not in ('sites.detail', 'inventory.device', 'devices.card') or not readable():
         return {}
     key = 'site_id' if request.endpoint == 'sites.detail' else 'device_id'
     if key == 'site_id' and not sites_enabled():

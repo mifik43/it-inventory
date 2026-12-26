@@ -17,8 +17,8 @@
             {% for site in sites %}
             <a class="mt-1" href="{{ url_for('sites.detail', site_id=site.id) }}">{{ site.name }}{% if site.archived %} · архив{% endif %}</a>
             {% endfor %}
-            {% if qr_access %}<a class="mt-2" href="{{ url_for('inventory.device', device_id=source.id) }}">Карточка и QR-код →</a>{% endif %}
-            <a class="mt-2" href="{{ url_for('devices.equipment', device_id=source.id) }}">Оборудование устройства →</a>
+            <a class="mt-2" href="{{ url_for('devices.card', device_id=source.id) }}">Карточка устройства →</a>
+            {% if qr_access %}<a class="small" href="{{ url_for('inventory.device', device_id=source.id, _anchor='device-labels') }}">Инвентарные наклейки</a>{% endif %}
             {% else %}
             <div>{{ balance(source) }}</div>
             {% endif %}

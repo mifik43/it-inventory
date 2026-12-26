@@ -153,7 +153,7 @@ def create_operations_menu():
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-pc-display", name="Устройства",
         url="devices.devices",
-        urls_to_be_active=["devices.devices", "devices.add_device", "devices.edit_device", "devices.equipment"],
+        urls_to_be_active=["devices.devices", "devices.card", "devices.add_device", "devices.edit_device", "devices.equipment"],
         permissions=[Permissions.devices_manage, Permissions.devices_read],
         module_key="devices",
     ))
@@ -514,7 +514,7 @@ def create_main_menu():
         if Permissions.monitoring_read in get_current_user_permissions():
             menu.add_item(MenuItem(
                 icon="bi-activity", name="Доступность устройств", url="availability.index",
-                urls_to_be_active=['availability.index', 'availability.detail', 'availability.configure'],
+                urls_to_be_active=['availability.index', 'availability.incidents', 'availability.detail', 'availability.configure'],
                 permissions=[Permissions.devices_read], module_key="monitoring",
             ))
         menu.add_item(MenuItem(
@@ -522,6 +522,11 @@ def create_main_menu():
             urls_to_be_active=['inventory.index', 'inventory.detail', 'inventory.device', 'inventory.labels'],
             permissions=[Permissions.devices_read], module_key="inventory",
         ))
+    menu.add_item(MenuItem(
+        icon="bi-newspaper", name="Новости", url="news.index",
+        urls_to_be_active=['news.index', 'news.detail', 'news.create', 'news.edit'],
+        permissions=[], module_key="news",
+    ))
     menu.add_item(create_chat_link())
     if searchable_modules(get_current_user_permissions()):
         menu.add_item(create_global_search_link())

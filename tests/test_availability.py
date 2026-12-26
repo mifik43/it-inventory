@@ -151,3 +151,87 @@ def test_sender_uses_https_and_does_not_follow_redirects(tmp_path, monkeypatch):
         'POST', '/monitoring/devices/signal', body='{"state": "up"}',
         headers={'Authorization': 'Bearer ' + 'a' * 43, 'Content-Type': 'application/json'})
     connection.return_value.close.assert_called_once()
+
+
+def test_incident_center_scope_filter_ticket_and_duration(app, admin):
+    path = ROOT + 'incidents'
+    token = key(configure(admin, auto_ticket='1', minutes=0))
+    assert signal(app, token, 'down').status_code == 204
+    with app.app_context():
+        now = utcnow()
+        DeviceOutage.query.one().started_at = now - timedelta(days=10)
+        db.session.add_all([
+            DeviceOutage(device_id=2, organization_id=2, started_at=now, reason='reported'),
+            DeviceOutage(device_id=1, organization_id=1, started_at=now - timedelta(days=100),
+                         ended_at=now - timedelta(days=99), reason='reported'),
+        ])
+        db.session.commit()
+    assert app.test_client().get(path).status_code == 403
+    response = admin.get(path + '?days=7&view=active')
+    assert response.status_code == 200 and 'Router1' in response.text and 'Router2' not in response.text
+    assert '10 д' in response.text and 'Заявка №1' in response.text
+    assert 'Заявка №1' not in login(app, 3).get(path).text
+    assert 'Router2' in login(app, 1, 'all').get(path).text
+    assert 'Router1' not in admin.get(path + '?view=recovered').text
+    assert 'Router1' not in admin.get(path + '?q=Router2').text
+    assert admin.get(path + '?days=1').status_code == 400
+    assert signal(app, token, 'up').status_code == 204
+    assert 'Router1' in admin.get(path + '?days=7&view=recovered').text
+    assert 'Router1' not in admin.get(path + '?view=active').text
+
+
+def test_office_tcp_agent_uses_one_local_target_no_credentials(monkeypatch):
+    from unittest.mock import MagicMock
+    from scripts import device_signal
+
+    sock = MagicMock()
+    monkeypatch.setattr(device_signal.socket, 'socket', sock)
+    assert device_signal.tcp_state('192.0.2.179', 22, '192.0.2.0/24') == 'up'
+    conn = sock.return_value.__enter__.return_value
+    conn.settimeout.assert_called_once_with(2.0)
+    conn.connect.assert_called_once_with(('192.0.2.179', 22))
+    conn.send.assert_not_called()
+    conn.connect.side_effect = TimeoutError()
+    assert device_signal.tcp_state('192.0.2.179', 22, '192.0.2.0/24') == 'down'
+    for host, port, network in [('198.51.100.156', 22, '192.0.2.0/24'),
+                                ('127.0.0.1', 22, '127.0.0.0/8'),
+                                ('192.0.2.255', 22, '192.0.2.0/24'),
+                                ('169.254.169.254', 80, '169.254.0.0/16'),
+                                ('router.example', 22, '192.0.2.0/24'),
+                                ('192.0.2.179', 0, '192.0.2.0/24'),
+                                ('192.0.2.179', 22, '0.0.0.0/0')]:
+        with pytest.raises(ValueError):
+            device_signal.tcp_state(host, port, network)
+    assert sock.call_count == 2
+
+
+def test_postgres_incident_center_full_app(logged_in_admin):
+    from models import Organization
+
+    client = logged_in_admin
+    now = utcnow()
+    org1, org2 = Organization(name='Test office A'), Organization(name='Test office B')
+    db.session.add_all([org1, org2])
+    db.session.flush()
+    device_a = Device(name='Synthetic incident A', type='router', location='Desk',
+                      organization_id=org1.id)
+    device_b = Device(name='Synthetic incident B', type='router', location='Desk',
+                      organization_id=org2.id)
+    db.session.add_all([device_a, device_b])
+    db.session.flush()
+    db.session.add_all([
+        DeviceOutage(device_id=device_a.id, organization_id=org1.id, started_at=now,
+                     reason='reported'),
+        DeviceOutage(device_id=device_b.id, organization_id=org2.id, started_at=now,
+                     reason='reported'),
+    ])
+    db.session.commit()
+    with client.session_transaction() as state:
+        state['current_org_id'] = org1.id
+    response = client.get(ROOT + 'incidents')
+    assert response.status_code == 200 and 'Synthetic incident A' in response.text
+    assert 'Synthetic incident B' not in response.text
+    with client.session_transaction() as state:
+        state['current_org_id'] = 'all'
+    response = client.get(ROOT + 'incidents?view=active')
+    assert response.status_code == 200 and 'Synthetic incident B' in response.text

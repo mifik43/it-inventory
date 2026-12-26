@@ -6,20 +6,22 @@
     <div>
         <h1 class="h3 mb-1">{{ 'Очередь заявок' if staff else 'Мои заявки' }}</h1>
         {% if site %}<a href="{{ url_for('sites.detail', site_id=site.id) }}">{{ site.name }}</a> · {% endif %}
+        {% if device %}<a href="{{ url_for('devices.card', device_id=device.id) }}">{{ device.name }}</a> · {% endif %}
         <span class="text-muted">HelpDesk · Время московское</span>
     </div>
     {% if not site or not site.archived %}
-    <a class="btn btn-primary" href="{{ url_for('helpdesk.create', organization_id=site.organization_id if site else none, site_id=filters.site_id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>
+    <a class="btn btn-primary" href="{{ url_for('helpdesk.create', organization_id=site.organization_id if site else device.organization_id if device else none, site_id=filters.site_id, device_id=filters.device_id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>
     {% endif %}
 </header>
 <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Очереди">
     {% for key, info in views.items() %}
     <a class="btn btn-sm {{ 'btn-primary' if key == view else 'btn-outline-secondary' }}"
-       href="{{ url_for('helpdesk.index', view=key, site_id=filters.site_id, q=filters.q, priority=filters.priority) }}">{{ info[0] }}</a>
+       href="{{ url_for('helpdesk.index', view=key, site_id=filters.site_id, device_id=filters.device_id, q=filters.q, priority=filters.priority) }}">{{ info[0] }}</a>
     {% endfor %}
 </nav>
 <form method="get" class="row g-2 mb-3">
     {% if site %}<input type="hidden" name="site_id" value="{{ site.id }}">{% endif %}
+    {% if device %}<input type="hidden" name="device_id" value="{{ device.id }}">{% endif %}
     <input type="hidden" name="view" value="{{ view }}">
     <div class="col-lg">
         <input type="search" class="form-control" aria-label="Поиск заявок" name="q" value="{{ filters.q }}" placeholder="Номер, тема, описание или решение" maxlength="100">

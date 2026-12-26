@@ -1,0 +1,164 @@
+{% extends 'base/base.html' %}
+{% from 'devices/connect.html' import connect with context %}
+{% from 'devices/diagnostic.html' import diagnostics with context %}
+{% block title %}{{ device_tag }} · {{ device.name }}{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/device-card.css') }}">
+{% endblock %}
+{% block content %}
+<div class="device-card">
+    <a class="small" href="{{ url_for('devices.devices') }}"><i class="bi bi-arrow-left"></i> Все устройства</a>
+    <header class="card device-hero p-3 p-md-4 mt-3 mb-3">
+        <div class="device-line">
+            <div class="device-identity">
+                <div class="device-icon" aria-hidden="true"><i class="bi bi-pc-display"></i></div>
+                <div>
+                    <div class="text-muted small font-monospace">{{ device_tag }} · {{ device.organization.name if device.organization else 'Без организации' }}</div>
+                    <h1 class="h3 my-1">{{ device.name }}</h1>
+                    <div class="text-muted">{{ device.type }}{% if device.model %} · {{ device.model }}{% endif %}</div>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                {% if manage_equipment %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('devices.edit_device', device_id=device.id) }}"><i class="bi bi-pencil"></i> Редактировать</a>{% endif %}
+                {% if card_helpdesk %}<a class="btn btn-primary btn-sm" href="{{ url_for('helpdesk.create', organization_id=device.organization_id, device_id=device.id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>{% endif %}
+            </div>
+        </div>
+        <div class="device-stats mt-4">
+            <div><small>Статус учёта</small><strong>{{ device.status }}</strong></div>
+            <div><small>IP-адрес</small><strong class="font-monospace">{% if card_ipam and device.ip_address %}<a href="{{ url_for('ipam.index', q=device.ip_address) }}">{{ device.ip_address }}</a>{% else %}{{ device.ip_address or '—' }}{% endif %}</strong></div>
+            {% if card_monitoring %}<div><small>Доступность</small><strong class="{{ 'text-danger' if monitor and monitor.state == 'down' else 'text-success' if monitor and monitor.state == 'up' }}">{{ monitor_states.get(monitor.state, 'Неизвестно') if monitor else 'Без контроля' }}</strong></div>{% endif %}
+            {% if card_helpdesk %}<div><small>Открытые заявки</small><strong><a href="#device-tickets">{{ active_count }}</a></strong></div>{% endif %}
+        </div>
+    </header>
+    <nav class="device-sections mb-3" aria-label="Разделы карточки">
+        <a href="#device-overview"><i class="bi bi-info-circle"></i> Обзор</a>
+        {% if card_monitoring %}<a href="#device-monitoring"><i class="bi bi-activity"></i> Мониторинг</a>{% endif %}
+        <a href="#device-access"><i class="bi bi-terminal"></i> Доступ</a>
+        {% if card_helpdesk %}<a href="#device-tickets"><i class="bi bi-headset"></i> Заявки</a>{% endif %}
+        {% if card_warehouse %}<a href="#device-history"><i class="bi bi-clock-history"></i> Движение и ремонт</a>{% endif %}
+        {% if linked_deadlines is defined %}<a href="#device-deadlines"><i class="bi bi-calendar-check"></i> Сроки и ТО</a>{% endif %}
+        {% if card_qr %}<a href="#device-labels"><i class="bi bi-qr-code"></i> Наклейки</a>{% endif %}
+    </nav>
+    <div class="device-grid">
+        <section class="card p-3 p-md-4" id="device-overview">
+            <h2 class="h5">Паспорт устройства</h2>
+            <dl class="device-facts mb-0">
+                {% for label, value in [('Серийный номер', device.serial_number), ('MAC-адрес', device.mac_address),
+                                        ('Расположение', device.location), ('Сотрудник', device.assigned_to),
+                                        ('Дата постановки в реестр', device.created_at.strftime('%d.%m.%Y') if device.created_at else none),
+                                        ('Характеристики (вручную)', device.specifications)] %}
+                <dt>{{ label }}</dt><dd class="{{ 'device-preserve' if label == 'Характеристики (вручную)' }}">{{ value or '—' }}</dd>
+                {% endfor %}
+            </dl>
+            {% for site in card_sites %}
+            <div class="device-line border-top mt-2 pt-2">
+                <a href="{{ url_for('sites.detail', site_id=site.id) }}"><i class="bi bi-geo-alt"></i> {{ site.name }}</a>
+                {% if card_check_access %}<a class="small" href="{{ url_for('inventory.index', site_id=site.id) }}">Проверки объекта</a>{% endif %}
+            </div>
+            {% endfor %}
+        </section>
+        {% if card_monitoring %}
+        <section id="device-monitoring" class="device-monitoring">
+            <div class="card p-3 p-md-4 mb-3">
+                <div class="device-line mb-2">
+                    <h2 class="h5 mb-0">Доступность и аварии</h2>
+                    <a class="small" href="{{ url_for('availability.detail', device_id=device.id) }}">История и настройки →</a>
+                </div>
+                {% if monitor %}
+                <div class="small text-muted">Последний сигнал · {{ moscow(monitor.last_signal) }} МСК</div>
+                {% else %}<p class="small text-muted mb-2">Мониторинг не настроен.</p>{% endif %}
+                {% for outage in outages %}
+                <article class="device-row">
+                    <div class="device-line"><strong>{{ outage_reasons.get(outage.reason, outage.reason) }}</strong>
+                        <span class="badge {{ 'bg-danger' if not outage.ended_at else 'bg-secondary' }}">{{ 'Продолжается' if not outage.ended_at else 'Контроль отключён' if outage.stopped else 'Завершена' }}</span>
+                    </div>
+                    <div class="small text-muted">{{ moscow(outage.started_at) }}{% if outage.ended_at %} — {{ moscow(outage.ended_at) }}{% endif %} МСК</div>
+                    {% if outage.ticket_id in outage_ticket_ids %}<a class="small" href="{{ url_for('helpdesk.detail', ticket_id=outage.ticket_id) }}">Заявка №{{ outage.ticket_id }}</a>{% endif %}
+                </article>
+                {% else %}<p class="text-muted mb-0 mt-2 small">Аварий пока нет.</p>{% endfor %}
+            </div>
+            {% if profile %}{% include 'availability/profile.html' %}
+            {% else %}<div class="card p-3"><h2 class="h6">Характеристики компьютера</h2><p class="small text-muted mb-0">Отчёт агента пока не получен.</p></div>{% endif %}
+        </section>
+        {% endif %}
+        <section class="card p-3 p-md-4 device-wide" id="device-access">
+            <div class="device-line mb-2">
+                <h2 class="h5 mb-0">Оборудование и удалённый доступ</h2>
+                {% if manage_equipment %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('devices.equipment', device_id=device.id) }}">Настроить SSH, RDP, VNC</a>{% endif %}
+            </div>
+            <p class="small text-muted">Подключения открываются в новой вкладке. Пароли и приватные ключи на карточке не раскрываются.</p>
+            {% for item in device.equipment if item.id in endpoints and (item.entry_id in by_id or manage_equipment) %}
+            {% set endpoint = endpoints[item.id] %}
+            {% set account = by_id.get(item.entry_id) %}
+            {% set reason = 'Учётная запись не привязана' if not item.entry_id else 'Нет доступа к записи хранилища' if not account else endpoint.error or gateway_error %}
+            <article class="device-profile device-row" id="profile-{{ item.id }}">
+                <div>
+                    <strong>{{ item.name }}</strong> <span class="badge bg-secondary">{{ item.kind|upper }}</span>
+                    {% if not endpoint.error %}<div class="small font-monospace">{{ endpoint.hostname }} · порт {{ endpoint.port }}</div>{% endif %}
+                    {% if account %}<div class="small text-muted">Учётная запись: {% if card_vault_link %}<a href="{{ url_for('password_manager.view_entry', entry_id=account.id) }}">{{ account.name }}</a>{% else %}{{ account.name }}{% endif %}</div>{% endif %}
+                </div>
+                {% if account and not endpoint.error %}{{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, manage_equipment, true) }}{% endif %}
+                <div>
+                    {% if reason %}<button class="btn btn-outline-secondary btn-sm" disabled>Подключиться · {{ item.kind|upper }}</button><div class="small text-muted mt-1">{{ reason }}</div>
+                    {% elif can_connect %}{{ connect(device, endpoint) }}{% endif %}
+                </div>
+            </article>
+            {% else %}<p class="text-muted mb-0">Нет доступных подключений.</p>{% endfor %}
+            {% for item in device.equipment if item.id not in endpoints and (item.entry_id in by_id or manage_equipment) %}
+            <article class="device-row">
+                <strong>{{ item.kind }} · {{ item.name }}</strong>
+                {% if item.entry_id in by_id %}<div class="small">Учётная запись: {% if card_vault_link %}<a href="{{ url_for('password_manager.view_entry', entry_id=item.entry_id) }}">{{ by_id[item.entry_id].name }}</a>{% else %}{{ by_id[item.entry_id].name }}{% endif %}</div>{% endif %}
+            </article>
+            {% endfor %}
+        </section>
+        {% if card_helpdesk %}
+        <section class="card p-3 p-md-4" id="device-tickets">
+            <div class="device-line mb-2">
+                <h2 class="h5 mb-0">Заявки HelpDesk</h2>
+                <a class="small" href="{{ url_for('helpdesk.index', view='all', device_id=device.id) }}">Все заявки устройства →</a>
+            </div>
+            {% for item in tickets %}
+            <article class="device-row">
+                <div class="device-line"><a class="fw-bold" href="{{ url_for('helpdesk.detail', ticket_id=item.id) }}">№{{ item.id }} · {{ item.title }}</a>
+                    <span class="badge {{ 'bg-primary' if item.status in open_statuses else 'bg-secondary' }}">{{ ticket_statuses.get(item.status, item.status) }}</span></div>
+                <div class="small text-muted">{{ ticket_priorities.get(item.priority, item.priority) }} · {{ moscow(item.updated_at) }} МСК</div>
+            </article>
+            {% else %}<p class="text-muted mb-0">Доступных заявок нет.</p>{% endfor %}
+        </section>
+        {% endif %}
+        {% if card_warehouse %}
+        <section class="card p-3 p-md-4" id="device-history">
+            <div class="device-line mb-2">
+                <h2 class="h5 mb-0">Движение и ремонт</h2>
+                <a class="small" href="{{ url_for('warehouse.device', device_id=device.id) }}">Склад и история движения →</a>
+            </div>
+            {% for item in movements %}
+            <article class="device-row">
+                <strong>{{ stock_actions.get(item.action, item.action) }}</strong>
+                <div class="small text-muted">{{ moscow(item.created_at) }} МСК · {{ item.actor_name }}</div>
+                <div>{{ item.before ~ ' → ' if item.before and item.before != item.after else '' }}{{ item.after }}</div>
+                {% if item.note %}<div class="small device-preserve">{{ item.note }}</div>{% endif %}
+            </article>
+            {% else %}<p class="text-muted mb-0">Складских операций пока нет.</p>{% endfor %}
+        </section>
+        {% endif %}
+    </div>
+    {% if linked_deadlines is defined %}<div id="device-deadlines">{% include 'deadlines/linked.html' %}</div>{% endif %}
+    {% if card_qr %}
+    <section class="card p-3 p-md-4 mt-3" id="device-labels">
+        <div class="device-line mb-3"><h2 class="h5 mb-0">Инвентарные наклейки · {{ device_tag }}</h2><a href="{{ url_for('inventory.index') }}" class="small">Инвентаризация →</a></div>
+        <div class="device-grid">
+        {% for kind, title, hint in [('qr', 'QR-код', 'Открывает карточку после входа на сайт.'), ('code128', 'Штрихкод Code 128', 'Для сверки по номеру устройства.')] %}
+            <div class="device-label text-center">
+                <h3 class="h6">{{ title }}</h3>
+                {% set png = url_for('inventory.png', device_id=device.id, kind=kind) %}
+                <img class="{{ 'device-qr' if kind == 'qr' else 'device-barcode' }}" src="{{ png }}" alt="{{ title }} · {{ device_tag }}" loading="lazy">
+                <p class="small text-muted mt-2">{{ hint }}</p>
+                <div class="d-flex flex-wrap gap-2 justify-content-center"><a class="btn btn-primary btn-sm" href="{{ url_for('inventory.labels', device_id=device.id, format=kind) }}">Печать наклейки</a><a class="btn btn-outline-primary btn-sm" href="{{ png }}" download>Скачать PNG</a></div>
+            </div>
+        {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

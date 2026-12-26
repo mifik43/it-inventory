@@ -1,4 +1,4 @@
-{% macro diagnostics(device, endpoint, checks, config_error, labels, can_check) %}
+{% macro diagnostics(device, endpoint, checks, config_error, labels, can_check, return_to_card=false) %}
     {% set result = checks.get(endpoint.id) %}
     <div class="d-flex flex-column align-items-start gap-1">
         {% if result and result.profile_version == endpoint.version and result.organization_id == device.organization_id %}
@@ -16,6 +16,7 @@
             <form method="post" class="d-inline" action="{{ url_for('devices.diagnose_equipment', device_id=device.id, item_id=endpoint.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ session['equipment_connect_csrf'] }}">
                 <input type="hidden" name="profile_version" value="{{ endpoint.version }}">
+                {% if return_to_card %}<input type="hidden" name="return_to_card" value="1">{% endif %}
                 <button class="btn btn-outline-secondary btn-sm" type="submit"
                         {% if config_error %}disabled{% endif %}
                         title="TCP-проверка с сервера IT Inventory без передачи учётных данных">

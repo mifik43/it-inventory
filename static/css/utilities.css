@@ -71,3 +71,9 @@
 [data-ui="width-50px-height-50px-object-fit-cover-cursor-pointer"] { width:50px;height:50px;object-fit:cover;cursor:pointer; }
 [data-ui="width-70px"] { width:70px; }
 [data-ui="width-auto"] { width:auto; }
+
+/* Corporate news */
+[data-ui="news-widget-title"] { overflow-wrap:anywhere; min-width:0; }
+[data-ui="news-title"] { overflow-wrap:anywhere; }
+[data-ui="news-content"] { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.75; }
+[data-ui="news-preview"] { white-space:pre-line; overflow-wrap:anywhere; }

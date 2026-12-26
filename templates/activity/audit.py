@@ -17,6 +17,7 @@ DIRECT = {
     m.InventoryCheck: 'Инвентаризация', m.ServiceDeadline: 'Сроки и ТО', m.IpSubnet: 'Подсети',
     m.User: 'Пользователи', m.Document: 'Документы', m.InternalExpense: 'Расходы',
     m.Article: 'Статьи', m.Shift: 'Смены', m.TimeRecord: 'Учёт времени',
+    m.NewsPost: 'Корпоративные новости',
 }
 RELATED = {
     m.DeviceEquipment: ('Оборудование и доступ', m.Device, 'device_id'),

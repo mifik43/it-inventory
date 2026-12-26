@@ -43,6 +43,7 @@ def _ensure_permissions(db):
             # Seed built-in roles once on upgrade. Later revocations must survive restarts.
             if p in (permissions.Permissions.audit_view, permissions.Permissions.sites_read, permissions.Permissions.sites_manage,
                      permissions.Permissions.helpdesk_submit, permissions.Permissions.helpdesk_manage,
+                     permissions.Permissions.news_manage, permissions.Permissions.news_publish_global,
                      permissions.Permissions.inventory_read, permissions.Permissions.inventory_manage,
                      permissions.Permissions.warehouse_read, permissions.Permissions.warehouse_manage):
                 names = ['SuperAdmin', 'Reader'] if p.value.endswith('_read') else ['SuperAdmin']

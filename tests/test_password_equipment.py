@@ -474,7 +474,7 @@ def test_browser_connect_from_card(vault, protocol, port, host, login, identity)
         'server_identity': identity, 'csrf_token': csrf,
     })
     assert result.status_code == 302
-    for page in ('/devices/1/equipment', '/inventory/d/1'):
+    for page in ('/devices/1/equipment', '/inventory/d/1', '/devices/1/card'):
         html = client.get(page).text
         assert 'Подключиться · ' + protocol in html and 'target="_blank"' in html
         assert 'vault-secret' not in html and 'Администрирование' in html

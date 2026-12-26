@@ -145,8 +145,13 @@ def main():
                     popup.close()
                     return entry['parameters']
 
+                page.goto(base+'/devices/1/card')
+                expect(page.get_by_text('TCP-порт доступен', exact=True)).to_be_visible()
+                expect(page.get_by_role('heading', name='Паспорт устройства')).to_be_visible()
+                assert 'vault-secret' not in page.locator('body').inner_text()
                 rdp=launch('rdp')
                 assert rdp['security']=='nla' and rdp['resize-method']=='display-update'
+                page.goto(base+'/devices/connections?q=192.0.2.179')
                 page.get_by_role('link',name='Редактировать',exact=True).click()
                 form=page.locator('[data-remote-profile]')
                 form.locator('[name=kind]').select_option('VNC')
@@ -191,7 +196,7 @@ def main():
                     assert RemoteAccessEvent.query.filter_by(kind='launch').count()==3
                 assert not errors,errors
                 browser.close()
-                print('PASS: IP discovery without profile, saved credential prefill, RDP/VNC/SSH editing and launch from HTTPS browser, vault key import and mobile.')
+                print('PASS: IP discovery without profile, saved credential prefill, Unified device card, RDP/VNC/SSH editing and launch from HTTPS browser, vault key import and mobile.')
         finally:
             server.shutdown();thread.join(timeout=3)
             mock_server.shutdown();mock_thread.join(timeout=3)

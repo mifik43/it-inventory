@@ -2,7 +2,7 @@
 """Send one availability signal, optionally with a local computer inventory."""
 import argparse
 from http.client import HTTPSConnection, HTTPException
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 import json
 from pathlib import Path
 import platform
@@ -100,6 +100,36 @@ def collect_inventory():
                 ram=psutil.virtual_memory().total, disks=_disks(psutil), network=_network(psutil))
 
 
+def tcp_state(host, port, network):
+    """Check one numeric address on an explicitly configured office network.
+
+    No DNS, scans, login, protocol data or server-controlled target lists.
+    """
+    try:
+        addr = ip_address(host)
+        subnet = ip_network(network, strict=True)
+        if (addr.version != subnet.version or addr not in subnet or subnet.prefixlen == 0
+                or addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_unspecified
+                or addr.is_reserved or getattr(addr, 'ipv4_mapped', None) is not None
+                or getattr(addr, 'scope_id', None) is not None
+                or addr in (ip_address('fd00:ec2::254'), ip_address('100.100.100.200'))
+                or (addr.version == 4 and subnet.prefixlen < 31
+                    and addr in (subnet.network_address, subnet.broadcast_address))
+                or not 1 <= port <= 65535):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise ValueError('Укажите один допустимый IP, TCP-порт и точную разрешённую подсеть.') from None
+    family = socket.AF_INET if addr.version == 4 else socket.AF_INET6
+    endpoint = (str(addr), port) if addr.version == 4 else (str(addr), port, 0, 0)
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as conn:
+            conn.settimeout(2.0)
+            conn.connect(endpoint)
+        return 'up'
+    except OSError:
+        return 'down'
+
+
 def send_signal(origin, token_file, state, *, inventory=False):
     url = urlsplit(origin)
     if (url.scheme != 'https' or not url.hostname or url.username is not None or url.port == 0
@@ -130,8 +160,18 @@ if __name__ == '__main__':
     parser.add_argument('token_file', type=Path, help='Файл с токеном устройства')
     parser.add_argument('state', choices=['up', 'down'], nargs='?', default='up')
     parser.add_argument('--inventory', action='store_true', help='Передать характеристики компьютера вместе с up')
+    parser.add_argument('--tcp-host', help='Один числовой IP контролируемого устройства')
+    parser.add_argument('--tcp-port', type=int, help='TCP-порт сервиса')
+    parser.add_argument('--network', help='Разрешённая подсеть CIDR, например 192.0.2.0/24')
     args = parser.parse_args()
     try:
-        send_signal(args.origin, args.token_file, args.state, inventory=args.inventory)
+        probe = (args.tcp_host, args.tcp_port, args.network)
+        if any(value is not None for value in probe):
+            if any(value is None for value in probe) or args.inventory or args.state != 'up':
+                raise ValueError('TCP: задайте все три параметра, без --inventory и состояния down.')
+            state = tcp_state(*probe)
+        else:
+            state = args.state
+        send_signal(args.origin, args.token_file, state, inventory=args.inventory)
     except (OSError, ValueError, HTTPException) as exc:
         parser.exit(1, f'Сигнал не отправлен. {exc}\n')

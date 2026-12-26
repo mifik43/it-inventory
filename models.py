@@ -1591,6 +1591,30 @@ class PrinterEvent(db.Model):
     movement = relationship('StockMovement', backref=backref('printer_event', uselist=False))
 
 
+class NewsPost(db.Model):
+    """Internal news; NULL organization is a deliberate company-wide audience."""
+    __tablename__ = 'news_posts'
+    __table_args__ = (
+        db.Index('ix_news_org_feed', 'organization_id', 'pinned', 'published_at', 'id'),
+        db.CheckConstraint('NOT pinned OR published_at IS NOT NULL', name='ck_news_pin_published'),
+        db.CheckConstraint('version >= 1', name='ck_news_version'),
+    )
+
+    id = Column(Integer, primary_key=True)
+    # RESTRICT organization deletion: do not accidentally convert its private news to global.
+    organization_id = Column(Integer, ForeignKey('organizations.id', ondelete='RESTRICT'))
+    title = Column(String(200), nullable=False)
+    body = Column(Text, nullable=False)
+    author_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    author_name = Column(String(200), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    published_at = Column(DateTime)
+    pinned = Column(Boolean, nullable=False, default=False)
+    version = Column(Integer, nullable=False, default=1)
+    organization = relationship('Organization')
+
+
 class AuditEvent(db.Model):
     """Identifiers are snapshots and must survive deletion of the source records."""
     __tablename__ = 'audit_events'
