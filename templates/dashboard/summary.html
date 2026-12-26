@@ -20,6 +20,9 @@
             {% if overdue_tickets is defined %}
             {{ metric(url_for('helpdesk.index', view='overdue'), 'headset', 'Просрочен первый ответ', overdue_tickets, 'danger') }}
             {% endif %}
+            {% if overdue_resolution_tickets is defined %}
+            {{ metric(url_for('helpdesk.index', view='resolution_overdue'), 'hourglass-bottom', 'Просрочено решение', overdue_resolution_tickets, 'danger') }}
+            {% endif %}
             {% if has_kkm %}
             {{ metric('#kkm-problems', 'receipt', 'Проблемы ККМ · все организации', kkm_stats.problems|length, 'danger') }}
             {% endif %}

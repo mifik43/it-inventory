@@ -78,6 +78,7 @@ def test_monitor_outage_helpdesk_recovery_and_deduplication(app, admin):
         ticket = Ticket.query.one()
         assert (ticket.site_id, ticket.device_id, ticket.organization_id, ticket.priority) == (1, 1, 1, 'high')
         assert ticket.response_due_at - ticket.created_at == timedelta(hours=1)
+        assert ticket.resolution_due_at - ticket.created_at == timedelta(hours=8)
         assert DeviceOutage.query.one().ticket_id == ticket.id
         assert TicketEvent.query.one().source == 'monitoring'
         assert TicketNotification.query.one().user_id == 1
@@ -101,6 +102,8 @@ def test_monitor_outage_helpdesk_recovery_and_deduplication(app, admin):
     assert configure(admin, 'stop').status_code == 302
     with app.app_context():
         assert Ticket.query.count() == 1 and DeviceOutage.query.count() == 2
+        ticket = Ticket.query.one()
+        assert ticket.resolution_due_at == ticket.created_at + timedelta(hours=8)
         assert DeviceOutage.query.filter_by(stopped=True).one().ended_at
 
 

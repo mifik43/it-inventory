@@ -8,7 +8,7 @@
 <select class="form-select" name="priority" id="priority" aria-label="Приоритет">
     {% if blank %}<option value="">Любой приоритет</option>{% endif %}
     {% for key, label in priorities.items() %}
-    <option value="{{ key }}" {% if value == key %}selected{% endif %}>{{ label }}{% if not blank %} · {{ response_minutes[key] }} мин{% endif %}</option>
+    <option value="{{ key }}" {% if value == key %}selected{% endif %}>{{ label }}{% if not blank %} · ответ {{ response_minutes[key] }} мин / решение {{ resolution_hours[key] }} ч{% endif %}</option>
     {% endfor %}
 </select>
 {% endmacro %}
@@ -22,6 +22,15 @@
     {% set late = ticket.response_due_at < now %}
     <span class="{{ 'text-danger fw-bold' if late else '' }}">{{ 'Ответ просрочен' if late else 'Ответ до' }} · {{ moscow(ticket.response_due_at) }}</span>
 {% endif %}
+{% endmacro %}
+
+{% macro resolution_sla(ticket) %}
+{% set state = resolution_state(ticket, now) %}
+<span class="{{ 'text-danger fw-bold' if state in ['overdue', 'late'] else 'text-success' if state == 'on_time' else 'text-muted' }}">
+    {% if state == 'pending' %}Решить до · {{ moscow(ticket.resolution_due_at) }}
+    {% elif state == 'overdue' %}{{ resolution_labels[state] }} · {{ moscow(ticket.resolution_due_at) }}
+    {% else %}{{ resolution_labels[state] }}{% endif %}
+</span>
 {% endmacro %}
 
 {% macro badges(ticket) %}

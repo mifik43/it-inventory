@@ -4,6 +4,12 @@
 {% endblock %}
 {% block content %}
 <div class="desk">
+    {% if staff %}
+    <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Разделы HelpDesk">
+        <a class="btn btn-sm {{ 'btn-primary' if request.endpoint == 'helpdesk.index' else 'btn-outline-secondary' }}" href="{{ url_for('helpdesk.index') }}"><i class="bi bi-list-ul"></i> Очередь</a>
+        <a class="btn btn-sm {{ 'btn-primary' if request.endpoint == 'helpdesk.statistics' else 'btn-outline-secondary' }}" href="{{ url_for('helpdesk.statistics') }}"><i class="bi bi-bar-chart"></i> Статистика</a>
+    </nav>
+    {% endif %}
     {% block desk_content %}{% endblock %}
 </div>
 {% endblock %}

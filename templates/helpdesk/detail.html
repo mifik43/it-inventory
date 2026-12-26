@@ -1,5 +1,5 @@
 {% extends 'helpdesk/base.html' %}
-{% from 'helpdesk/fields.html' import files, badges, priority_select, response with context %}
+{% from 'helpdesk/fields.html' import files, badges, priority_select, response, resolution_sla with context %}
 {% block title %}Заявка №{{ ticket.id }}{% endblock %}
 {% block desk_content %}
 <div class="desk-line mb-3">
@@ -29,8 +29,11 @@
                 <dt>Трудозатраты</dt><dd>{{ ticket.spent_minutes }} мин</dd>
                 <dt>Срок ответа</dt><dd>{{ moscow(ticket.response_due_at) }}</dd>
                 {% if ticket.first_response_at %}<dt>Первый ответ</dt><dd>{{ moscow(ticket.first_response_at) }}</dd>{% endif %}
+                {% if ticket.resolution_due_at %}<dt>Срок решения</dt><dd>{{ moscow(ticket.resolution_due_at) }}</dd>{% endif %}
+                {% if ticket.resolved_at %}<dt>Время решения</dt><dd>{{ moscow(ticket.resolved_at) }}</dd>{% endif %}
             </dl>
             <div class="small border-top pt-3">{{ response(ticket) }} · МСК</div>
+            <div class="small mt-1">{{ resolution_sla(ticket) }}</div>
             {% if staff and ticket.status in active_statuses and not ticket.assignee_id %}
             <form method="post" class="mt-3">
                 <input type="hidden" name="version" value="{{ events[-1].id }}">

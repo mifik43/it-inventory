@@ -86,7 +86,8 @@ def test_ticket_and_repair_links_match_visible_lists(app, admin):
                                             (1, 3, 'new', True), (1, 3, 'resolved', False)]:
             db.session.add(Ticket(title='Ticket', description='Details', organization_id=oid, requester_id=uid,
                                   status=status, priority='high', created_at=now, updated_at=now,
-                                  response_due_at=now - timedelta(minutes=5), first_response_at=now if answered else None))
+                                  response_due_at=now - timedelta(minutes=5), first_response_at=now if answered else None,
+                                  resolution_due_at=now - timedelta(minutes=5)))
         for did in (1, 2):
             db.session.get(Device, did).status = REPAIR
             db.session.add(StockItem(name=f'Ink{did}', category='supply', quantity=1, minimum=1,
@@ -100,6 +101,9 @@ def test_ticket_and_repair_links_match_visible_lists(app, admin):
         html = client.get('/notifications/').text
         path = metric_link(html, 'Просрочен первый ответ', count)
         assert f'Найдено заявок · {count}' in client.get(path).text
+        resolution_count = {2: 3, 1: 2, 3: 4}[count]
+        resolution_path = metric_link(html, 'Просрочено решение', resolution_count)
+        assert f'Найдено заявок · {resolution_count}' in client.get(resolution_path).text
     path = metric_link(admin.get('/notifications/').text, 'Техника в ремонте', 1)
     result = admin.get(path).text
     assert 'Router1' in result and 'Router2' not in result and 'Untracked' not in result

@@ -54,7 +54,7 @@
                 <textarea class="form-control" id="description" name="description" rows="5" maxlength="10000" required placeholder="Что произошло, когда и кому это мешает работать?">{{ request.form.get('description', '') }}</textarea>
             </div>
             <div class="col-md-6">
-                <label class="form-label" for="priority">Приоритет и срок первого ответа</label>
+                <label class="form-label" for="priority">Приоритет и сроки SLA</label>
                 {{ priority_select(request.form.get('priority', 'normal')) }}
             </div>
             <div class="col-md-6">

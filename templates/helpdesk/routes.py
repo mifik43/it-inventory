@@ -13,6 +13,7 @@ from templates.base.requirements import get_current_user, get_current_user_permi
 from templates.helpdesk.files import directory
 from templates.helpdesk.scope import (OPEN, PRIORITIES, RESPONSE_MINUTES, STATUSES, can_access,
                                       is_staff, overdue_response, search_tickets, staff_for, unread_ids, visible_tickets)
+from templates.helpdesk.sla import RESOLUTION_HOURS, RESOLUTION_LABELS, overdue_resolution, resolution_filters, resolution_state
 from templates.helpdesk.workflow import change_ticket, commit_event, mark_read, new_ticket, transitions
 from templates.roles.permissions import Permissions as P
 
@@ -44,6 +45,7 @@ def can_link(module, permission):
 @helpdesk_bp.context_processor
 def labels():
     return dict(statuses=STATUSES, priorities=PRIORITIES, response_minutes=RESPONSE_MINUTES,
+                resolution_hours=RESOLUTION_HOURS, resolution_labels=RESOLUTION_LABELS, resolution_state=resolution_state,
                 staff=is_staff(), actor=get_current_user(), now=datetime.utcnow(), active_statuses=OPEN,
                 show_sites=can_link('sites', P.sites_read), show_devices=can_link('devices', P.devices_read),
                 moscow=lambda t: (t + timedelta(hours=3)).strftime('%d.%m.%Y %H:%M'))
@@ -84,6 +86,7 @@ def index():
     view = args.get('view', 'open')
     priority = args.get('priority', '')
     status = args.get('status', '')
+    sla = args.get('sla', '')
     site = site_from(args.get('site_id'))
     device = device_from(args.get('device_id'))
     query = visible_tickets()
@@ -92,17 +95,22 @@ def index():
     if device:
         query = query.filter_by(device_id=device.id, organization_id=device.organization_id)
     active = Ticket.status.in_(OPEN)
-    overdue = overdue_response(datetime.utcnow())
+    now = datetime.utcnow()
+    overdue = overdue_response(now)
+    resolution_overdue = overdue_resolution(now)
+    sla_filters = resolution_filters(now)
     views = {
         'open': ('Открытые', active),
         'unread': ('Новые события', Ticket.id.in_(unread_ids())),
         'overdue': ('Просрочен ответ', overdue),
+        'resolution_overdue': ('Просрочено решение', resolution_overdue),
     }
     if is_staff():
         views.update(mine=('Назначены мне', and_(active, Ticket.assignee_id == get_current_user().id)),
                      free=('Без исполнителя', and_(active, Ticket.assignee_id.is_(None))))
     views['all'] = ('Все', True)
-    if view not in views or (priority and priority not in PRIORITIES) or (status and status not in STATUSES):
+    if (view not in views or (priority and priority not in PRIORITIES)
+            or (status and status not in STATUSES) or (sla and sla not in sla_filters)):
         abort(400)
     if term:
         query = search_tickets(query, term)
@@ -110,15 +118,29 @@ def index():
         query = query.filter_by(priority=priority)
     if status:
         query = query.filter_by(status=status)
+    if sla:
+        query = query.filter(sla_filters[sla])
     page = query.filter(views[view][1]).options(
         joinedload(Ticket.organization), joinedload(Ticket.assignee), joinedload(Ticket.site),
-    ).order_by(overdue.desc(), Ticket.updated_at.desc(), Ticket.id.desc()).paginate(
+    ).order_by(overdue.desc(), resolution_overdue.desc().nulls_last(), Ticket.updated_at.desc(), Ticket.id.desc()).paginate(
         page=max(1, args.get('page', 1, type=int)), per_page=25, error_out=False)
     unread = set(db.session.scalars(unread_ids().where(TicketEvent.ticket_id.in_([t.id for t in page.items]))))
     return render_template('helpdesk/index.html', page=page, views=views, view=view, unread=unread, site=site,
-                           device=device, filters={'q': term, 'priority': priority, 'status': status,
+                           device=device, filters={'q': term, 'priority': priority, 'status': status, 'sla': sla,
                                                    'site_id': site.id if site else None,
                                                    'device_id': device.id if device else None})
+
+
+@helpdesk_bp.get('/board')
+def board():
+    from templates.helpdesk.board import render_board
+    return render_board(site_from, device_from)
+
+
+@helpdesk_bp.post('/board/<int:ticket_id>/move')
+def board_move(ticket_id):
+    from templates.helpdesk.board import move_ticket
+    return move_ticket(ticket_id)
 
 
 @helpdesk_bp.route('/new', methods=['GET', 'POST'])
@@ -224,3 +246,9 @@ def download(ticket_id, file_id):
     ).first_or_404()
     return send_from_directory(directory(), file.storage_key, as_attachment=True,
                                download_name=file.filename, mimetype='application/octet-stream')
+
+
+@helpdesk_bp.get('/statistics')
+def statistics():
+    from templates.helpdesk.statistics import statistics_view
+    return statistics_view()

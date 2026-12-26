@@ -11,3 +11,8 @@
 .desk dt { font-weight: normal; color: var(--text-muted); }
 .desk dd { margin: 0; }
 @media (max-width: 960px) { .desk-row { grid-template-columns: 1fr; } }
+
+.desk-progress { height: .6rem; border-radius: .4rem; accent-color: var(--bs-primary,#0d6efd); border: 0; overflow: hidden; }
+.desk-daily { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap: .45rem 1rem; }
+.desk-day { display: grid; grid-template-columns: minmax(2.6rem,auto) minmax(3rem,1fr) minmax(1.7rem,auto); gap: .45rem; align-items: center; }
+.desk-day progress { width:100%; min-width:0; }

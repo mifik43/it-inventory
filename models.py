@@ -1368,6 +1368,7 @@ class Ticket(db.Model):
     __tablename__ = 'helpdesk_tickets'
     __table_args__ = (
         db.Index('ix_helpdesk_queue', 'organization_id', 'status', 'updated_at'),
+        db.Index('ix_helpdesk_resolution', 'organization_id', 'status', 'resolution_due_at'),
     )
 
     id = Column(Integer, primary_key=True)
@@ -1384,6 +1385,7 @@ class Ticket(db.Model):
     created_at = Column(DateTime, nullable=False)
     updated_at = Column(DateTime, nullable=False)
     response_due_at = Column(DateTime, nullable=False)
+    resolution_due_at = Column(DateTime)  # NULL: created before the resolution SLA was active
     first_response_at = Column(DateTime)
     resolved_at = Column(DateTime)
     closed_at = Column(DateTime)

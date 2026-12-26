@@ -8,6 +8,7 @@ from sqlalchemy import and_
 from models import Device, DeviceMonitor, DeviceOutage, SITE_LINKS, Site, Ticket, TicketEvent, db
 from templates.base.module_registry import is_module_enabled
 from templates.helpdesk.scope import OPEN, RESPONSE_MINUTES
+from templates.helpdesk.sla import resolution_deadline
 from templates.helpdesk.workflow import record_event
 
 STATES = {'down': 'Нет связи', 'up': 'На связи', 'waiting': 'Ожидаем сигнал'}
@@ -52,7 +53,8 @@ def report_outage(device, outage, now):
         ticket = Ticket(organization_id=device.organization_id, device_id=device.id, site=active_site(device),
                         title=f'Нет связи · {device.name}'[:200], description=reason,
                         priority='high', created_at=now,
-                        response_due_at=now + timedelta(minutes=RESPONSE_MINUTES['high']))
+                        response_due_at=now + timedelta(minutes=RESPONSE_MINUTES['high']),
+                        resolution_due_at=resolution_deadline(now, 'high'))
         db.session.add(ticket)
         changes = 'Мониторинг создал заявку'
     else:
