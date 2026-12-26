@@ -2,6 +2,7 @@ from functools import wraps
 from flask import flash, redirect, url_for, session, abort, request, g
 from hmac import compare_digest
 from templates.auth.session_security import credential_stamp
+from templates.auth.login_sessions import session_valid
 from templates.base.database_helper import db
 from models import User
 import inspect
@@ -19,6 +20,7 @@ def get_current_user():
     user = User.query.get(int(user_id)) if user_id else None
     if user_id and (not user or not user.is_active or (
         not compare_digest(session.get('credential_stamp', ''), credential_stamp(user))
+        or not session_valid(user.id, session.get('login_nonce'))
     )):
         session.clear()
         user = None

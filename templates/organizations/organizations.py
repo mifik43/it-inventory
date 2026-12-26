@@ -1,33 +1,95 @@
-from flask import render_template, request, redirect, url_for, flash, session, Blueprint, current_app, abort
-from sqlalchemy import func, distinct
+from flask import render_template, request, redirect, url_for, flash, session, Blueprint, abort
+from datetime import datetime, timedelta
+from hmac import compare_digest
+from urllib.parse import urlsplit, unquote
+from sqlalchemy import select, func, distinct
 from logger import logger
 from templates.base.database_helper import db
 from templates.base.requirements import permissions_required, login_required, get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
-from models import Organization, User, Log, Todo, Site
+from models import Organization, User, AuditEvent
 from templates.base.organization_utils import get_user_visible_organizations, get_all_children, ALL_ORGANIZATIONS
-from templates.organizations.history_utils import (log_organization_create, log_organization_delete, log_organization_changes, get_organization_snapshot,)
+
 
 bluprint_organizations_routes = Blueprint("organizations", __name__)
 
 
+def _global_manage():
+    return Permissions.organizations_manage_all in get_current_user_permissions()
+
+
 def _visible_organization_query(*, manage=False):
     permissions = get_current_user_permissions()
-    if manage:
-        if Permissions.organizations_manage_all in permissions:
-            return Organization.query
-        if Permissions.organizations_manage_children not in permissions:
-            abort(403)
-    if manage:
-        user = get_current_user()
-        root = Organization.query.filter_by(id=user.organization_id).first() if user and user.organization_id else None
-        ids = ({root.id} | {child.id for child in get_all_children(root)}) if root else set()
-        return Organization.query.filter(Organization.id.in_(ids))
-    visible = get_user_visible_organizations(get_current_user())
-    if Permissions.organizations_manage_all in permissions:
+    user = get_current_user()
+    if _global_manage():
         return Organization.query
-    ids = [org.id for org in visible if isinstance(org, Organization)]
+    if manage and Permissions.organizations_manage_children not in permissions:
+        abort(403)
+    root = db.session.get(Organization, user.organization_id) if user and user.organization_id else None
+    if root is None:
+        return Organization.query.filter(Organization.id == -1)
+    ids = {root.id}
+    if Permissions.organizations_manage_children in permissions:
+        ids.update(child.id for child in get_all_children(root))
     return Organization.query.filter(Organization.id.in_(ids))
+
+
+def _lock_hierarchy():
+    # Serialize edits/reparenting/deletion on PostgreSQL, including simultaneous
+    # moves that could otherwise both pass a stale cycle check.
+    db.session.execute(select(Organization.id).order_by(Organization.id).with_for_update()).all()
+
+
+def _validate_parent(raw, org=None):
+    # A scoped manager may edit their scope root but never move it, detach its
+    # descendants or create unrelated roots. Missing edit field preserves parent.
+    if raw is None and org is not None:
+        return org.parent_id
+    if raw in (None, ''):
+        parent_id = None
+    elif raw.isascii() and raw.isdecimal() and len(raw) <= 10 and 0 < int(raw) <= 2147483647:
+        parent_id = int(raw)
+    else:
+        abort(400, 'Некорректная родительская организация')
+    # An unchanged existing parent remains valid for field-only edits.
+    if org is not None and parent_id == org.parent_id:
+        return parent_id
+    if not _global_manage():
+        if parent_id is None or (org is not None and org.id == get_current_user().organization_id):
+            abort(403, 'Перемещение за пределы доступной иерархии запрещено')
+    if parent_id is None:
+        return None
+    parent = _visible_organization_query(manage=True).filter_by(id=parent_id).first()
+    if parent is None:
+        abort(404)
+    # Check the whole prospective ancestor chain; legacy cycles cannot be
+    # extended and self/descendant parents are rejected.
+    seen = set()
+    while parent is not None:
+        if parent.id in seen or (org is not None and parent.id == org.id):
+            abort(400, 'Циклическая иерархия организаций недопустима')
+        seen.add(parent.id)
+        parent = parent.parent
+    return parent_id
+
+
+def _parent_choices(org=None):
+    query = _visible_organization_query(manage=True)
+    if org is not None:
+        excluded = {org.id, *(child.id for child in get_all_children(org))}
+        query = query.filter(~Organization.id.in_(excluded))
+    return query.order_by(Organization.name).all()
+
+
+def _organization_is_referenced(org_id):
+    # ORM backrefs can null out foreign keys on deletion; protect the data,
+    # including modules not listed here, instead of silently orphaning records.
+    for table in db.metadata.tables.values():
+        for fk in table.foreign_keys:
+            if fk.target_fullname == 'organizations.id':
+                if db.session.execute(select(fk.parent).where(fk.parent == org_id).limit(1)).first():
+                    return True
+    return False
 
 # ========== ОСНОВНЫЕ МАРШРУТЫ ==========
 
@@ -43,12 +105,16 @@ def organizations():
         ),
         Organization.name
     ).all()
-    return render_template('organizations/organizations.html', organizations=organizations_list)
+    return render_template('organizations/organizations.html', organizations=organizations_list,
+                           visible_ids={org.id for org in organizations_list})
 
 @bluprint_organizations_routes.route('/add_organization', methods=['GET', 'POST'])
 @permissions_required([Permissions.organizations_manage])
 def add_organization():
+    _visible_organization_query(manage=True)
     if request.method == 'POST':
+        _lock_hierarchy()
+        parent_id = _validate_parent(request.form.get('parent_id'))
         name = (request.form.get('name') or '').strip()
         full_name = (request.form.get('full_name') or '').strip()
 
@@ -70,9 +136,6 @@ def add_organization():
         bank_corr_account = (request.form.get('bank_corr_account') or '').strip()
         notes = (request.form.get('notes') or '').strip()
 
-        parent_id = request.form.get('parent_id')
-        parent_id = int(parent_id) if parent_id and parent_id.isdigit() else None
-
         # Валидация
         errors = []
         if not name:
@@ -91,9 +154,9 @@ def add_organization():
         if errors:
             for e in errors:
                 flash(e, 'error')
-            all_orgs = _visible_organization_query(manage=True).order_by(Organization.name).all()
+            all_orgs = _parent_choices()
             return render_template('organizations/add_organization.html',
-                                   organizations=all_orgs)
+                                   organizations=all_orgs, can_create_root=_global_manage())
 
         try:
             org = Organization(
@@ -123,21 +186,24 @@ def add_organization():
             flash('Организация успешно добавлена!', 'success')
             return redirect(url_for('organizations.organizations'))
 
-        except Exception as e:
+        except Exception:
             db.session.rollback()
-            flash(f'Ошибка при добавлении: {e}', 'error')
+            logger.exception('Ошибка добавления организации')
+            flash('Не удалось добавить организацию.', 'error')
 
-    all_orgs = _visible_organization_query(manage=True).order_by(Organization.name).all()
+    all_orgs = _parent_choices()
     return render_template('organizations/add_organization.html',
-                           organizations=all_orgs)
+                           organizations=all_orgs, can_create_root=_global_manage())
 
 @bluprint_organizations_routes.route('/edit_organization/<int:org_id>', methods=['GET', 'POST'])
 @permissions_required([Permissions.organizations_manage])
 def edit_organization(org_id):
+    if request.method == 'POST':
+        _lock_hierarchy()
     org = _visible_organization_query(manage=True).filter_by(id=org_id).first_or_404()
 
     if request.method == 'POST':
-        old_snapshot = get_organization_snapshot(org)
+        parent_id = _validate_parent(request.form.get('parent_id'), org)
         org.name = request.form.get('name', '').strip()
         org.full_name = request.form.get('full_name', '').strip()
         org.type = request.form.get('type', 'ООО')
@@ -158,15 +224,7 @@ def edit_organization(org_id):
         org.bank_corr_account = request.form.get('bank_corr_account', '').strip()
         org.notes = request.form.get('notes', '').strip()
 
-        parent_id = request.form.get('parent_id')
-        if parent_id and parent_id.isdigit():
-            pid = int(parent_id)
-            if not _visible_organization_query(manage=True).filter_by(id=pid).first():
-                abort(400, 'Недоступная родительская организация')
-            if pid != org.id:  # защита от самоссылки
-                org.parent_id = pid
-        else:
-            org.parent_id = None
+        org.parent_id = parent_id
 
         if not org.name:
             flash('Краткое название обязательно', 'error')
@@ -179,40 +237,36 @@ def edit_organization(org_id):
                 db.session.commit()
                 flash('Данные организации обновлены!', 'success')
                 return redirect(url_for('organizations.organizations'))
-            except Exception as e:
+            except Exception:
                 db.session.rollback()
-                flash(f'Ошибка при обновлении: {str(e)}', 'error')
+                logger.exception('Ошибка обновления организации')
+                flash('Не удалось обновить организацию.', 'error')
+        db.session.rollback()
 
-    all_orgs = _visible_organization_query(manage=True).filter(Organization.id != org_id).order_by(Organization.name).all()
-    return render_template('organizations/edit_organization.html', org=org, organizations=all_orgs)
+    all_orgs = _parent_choices(org)
+    can_reparent = _global_manage() or org.id != get_current_user().organization_id
+    return render_template('organizations/edit_organization.html', org=org, organizations=all_orgs,
+                           can_reparent=can_reparent, can_create_root=_global_manage())
 
 @bluprint_organizations_routes.post('/delete_organization/<int:org_id>')
 @permissions_required([Permissions.organizations_manage])
 def delete_organization(org_id):
+    _lock_hierarchy()
     org = _visible_organization_query(manage=True).filter_by(id=org_id).first_or_404()
-
-    if Site.query.filter_by(organization_id=org_id).first():
-        flash('Организация используется в паспортах объектов, включая архив.', 'error')
-        return redirect(url_for('organizations.organizations'))
-
-    # Проверяем, используется ли организация в задачах
-    tasks_count = Todo.query.filter_by(organization_id=org_id).count()
-    if tasks_count > 0:
-        flash('Невозможно удалить организацию, так как она используется в задачах', 'error')
-        return redirect(url_for('organizations.organizations'))
-
-    # Проверяем, есть ли дочерние организации
-    children = Organization.query.filter_by(parent_id=org_id).count()
-    if children > 0:
-        flash('Невозможно удалить организацию, так как у неё есть дочерние организации', 'error')
+    if not _global_manage() and org_id == get_current_user().organization_id:
+        abort(403)
+    if _organization_is_referenced(org_id):
+        flash('Невозможно удалить организацию: есть связанные записи. Сначала перенесите или удалите их.', 'error')
         return redirect(url_for('organizations.organizations'))
 
     try:
         db.session.delete(org)
         db.session.commit()
         flash('Организация успешно удалена!', 'success')
-    except Exception as e:
-        flash(f'Ошибка при удалении организации: {str(e)}', 'error')
+    except Exception:
+        db.session.rollback()
+        logger.exception('Ошибка удаления организации')
+        flash('Не удалось удалить организацию.', 'error')
 
     return redirect(url_for('organizations.organizations'))
 
@@ -222,23 +276,32 @@ def delete_organization(org_id):
 @permissions_required([Permissions.organizations_manage])
 def hierarchy():
     """Древовидная структура организаций"""
-    visible_ids = {org.id for org in _visible_organization_query().all()}
-    roots = Organization.query.filter(Organization.parent_id.is_(None)).order_by(Organization.name).all()
-    root_orgs = [org for org in roots if org.id in visible_ids]
+    visible = _visible_organization_query().order_by(Organization.name).all()
+    visible_ids = {org.id for org in visible}
+    children = {}
+    for org in visible:
+        children.setdefault(org.parent_id, []).append(org)
+    visited = set()
 
     def build_tree(orgs, level=0):
         result = []
         for org in orgs:
+            if org.id in visited:
+                continue
+            visited.add(org.id)
             result.append({
                 'id': org.id,
                 'name': org.name,
                 'type': org.type,
                 'level': level,
-                'children': build_tree([child for child in org.children if child.id in visible_ids], level+1)
+                'children': build_tree(children.get(org.id, ()), level + 1)
             })
         return result
 
-    tree = build_tree(root_orgs)
+    # Start at the boundary of the visible branch, not the global roots.
+    tree = build_tree([org for org in visible if org.parent_id not in visible_ids])
+    # A corrupt cycle has no root; do not loop or omit the visible records.
+    tree.extend(build_tree(visible))
     return render_template('organizations/hierarchy.html', tree=tree)
 
 @bluprint_organizations_routes.route('/users')
@@ -276,34 +339,34 @@ def activity_report():
     date_from = request.args.get('date_from')
     date_to = request.args.get('date_to')
 
-    visible_ids = [org.id for org in _visible_organization_query().all()]
-    query = db.session.query(
-        Log.timestamp,
-        Log.user,
-        Log.action,
-        Organization.name.label('org_name')
-    ).join(User, User.username == Log.user).join(Organization, User.organization_id == Organization.id)
-
-    query = query.filter(Organization.id.in_(visible_ids))
-    if org_id:
-        if org_id not in visible_ids:
-            abort(404)
-        query = query.filter(Organization.id == org_id)
-    if date_from:
-        query = query.filter(Log.timestamp >= date_from)
-    if date_to:
-        query = query.filter(Log.timestamp <= date_to)
-
-    logs = query.order_by(Log.timestamp.desc()).limit(100).all()
-
-    stats = db.session.query(
-        Organization.id,
-        Organization.name,
-        func.count(Log.id).label('log_count'),
-        func.count(distinct(User.id)).label('active_users')
-    ).filter(Organization.id.in_(visible_ids)).join(User, User.organization_id == Organization.id).join(Log, Log.user == User.username).group_by(Organization.id).order_by(func.count(Log.id).desc()).all()
-
     orgs = _visible_organization_query().order_by(Organization.name).all()
+    visible_ids = {org.id for org in orgs}
+    if org_id is not None and org_id not in visible_ids:
+        abort(404)
+
+    # Legacy Log only stores usernames: joining against a user's *current*
+    # organization discloses historic actions from previous organizations.
+    # Use immutable, organization-at-event audit records instead.
+    filters = [AuditEvent.organization_id.in_(visible_ids)]
+    if org_id is not None:
+        filters.append(AuditEvent.organization_id == org_id)
+    try:
+        if date_from:
+            filters.append(AuditEvent.created_at >= datetime.strptime(date_from, '%Y-%m-%d'))
+        if date_to:
+            filters.append(AuditEvent.created_at < datetime.strptime(date_to, '%Y-%m-%d') + timedelta(days=1))
+    except (ValueError, OverflowError):
+        abort(400)
+    logs = db.session.query(
+        AuditEvent.created_at.label('timestamp'), AuditEvent.actor.label('user'),
+        AuditEvent.action, Organization.name.label('org_name')
+    ).join(Organization, Organization.id == AuditEvent.organization_id).filter(*filters)\
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(100).all()
+    stats = db.session.query(
+        Organization.id, Organization.name, func.count(AuditEvent.id).label('log_count'),
+        func.count(distinct(AuditEvent.actor_id)).label('active_users')
+    ).join(AuditEvent, AuditEvent.organization_id == Organization.id).filter(*filters)\
+        .group_by(Organization.id).order_by(func.count(AuditEvent.id).desc()).all()
 
     return render_template('organizations/activity_report.html',
                            logs=logs,
@@ -313,47 +376,28 @@ def activity_report():
                            date_from=date_from,
                            date_to=date_to)
 
-@bluprint_organizations_routes.route('/switch/<org_id>')
+@bluprint_organizations_routes.post('/switch/<org_id>')
 @login_required
 def switch_organization(org_id):
-    # Keep the user on the page where the organization switch was initiated.
-    # Accept only local paths to prevent an open-redirect vulnerability.
-    next_url = request.args.get('next', '')
-    if not next_url.startswith('/') or next_url.startswith('//') or '\\' in next_url:
+    token = session.get('browser_csrf_token', '')
+    supplied = request.form.get('csrf_token', '')
+    if not token or not supplied or not supplied.isascii() or not compare_digest(token, supplied):
+        abort(403)
+    # Require a same-site local path, including after percent decoding.
+    next_url = request.form.get('next', '')
+    decoded = unquote(next_url)
+    try:
+        parts = urlsplit(decoded)
+        safe = (decoded.startswith('/') and not decoded.startswith('//')
+                and not parts.netloc and not parts.scheme and '\\' not in decoded
+                and all(ord(ch) >= 32 and ord(ch) != 127 for ch in decoded))
+    except ValueError:
+        safe = False
+    if not safe:
         next_url = url_for('index')
-    user = get_current_user()
-    user_permissions = get_current_user_permissions()
-    logger.info(f"Переключение организации: пользователь {user.username}, роль {user}, целевая организация {org_id}")
-    if Permissions.organizations_manage_all in user_permissions:
-    # Для суперадмина — доступ ко всему
-        if org_id == ALL_ORGANIZATIONS:
-            session['current_org_id'] = org_id
-            session.modified = True
-            return redirect(next_url)
-        org = Organization.query.get(org_id)
-        if org:
-            session['current_org_id'] = org_id
-            session.modified = True
-            return redirect(next_url)
-        else:
-            flash('Организация не найдена', 'error')
-            return redirect(next_url)
-
-    # Для остальных — проверка доступа
-    visible = get_user_visible_organizations(user)
-    visible_ids = []
-    for v in visible:
-        if isinstance(v, dict):
-            visible_ids.append(str(v.get('id')))
-        else:
-            visible_ids.append(str(v.id))
-
-    if str(org_id) not in visible_ids:
-        flash('Нет доступа к этой организации', 'error')
-        return redirect(next_url)
-
-    
-
-    session['current_org_id'] = org_id
-    session.modified = True
+    visible = get_user_visible_organizations(get_current_user())
+    ids = {str(v['id'] if isinstance(v, dict) else v.id) for v in visible}
+    if org_id not in ids:
+        abort(403)
+    session['current_org_id'] = org_id if org_id == ALL_ORGANIZATIONS else int(org_id)
     return redirect(next_url)

@@ -100,11 +100,11 @@
                         </button>
                         <ul class="dropdown-menu dropdown-menu-end">
                             {% for org in visible_organizations %}
-                                {% if org.id == 'all' %}
-                                    <li><a class="dropdown-item {% if current_organization and current_organization.id == 'all' %}active{% endif %}" href="{{ url_for('organizations.switch_organization', org_id='all', next=request.full_path) }}">Все организации {% if current_organization and current_organization.id == 'all' %}<i class="bi bi-check ms-2"></i>{% endif %}</a></li>
-                                {% else %}
-                                    <li><a class="dropdown-item {% if current_organization and org.id == current_organization.id %}active{% endif %}" href="{{ url_for('organizations.switch_organization', org_id=org.id, next=request.full_path) }}">{{ org.name }}{% if current_organization and org.id == current_organization.id %}<i class="bi bi-check ms-2"></i>{% endif %}</a></li>
-                                {% endif %}
+                                <li><form method="post" action="{{ url_for('organizations.switch_organization', org_id=org.id) }}">
+                                    {% include 'base/browser_csrf_input.html' %}
+                                    <input type="hidden" name="next" value="{{ request.full_path }}">
+                                    <button type="submit" class="dropdown-item {% if current_organization and org.id == current_organization.id %}active{% endif %}">{{ org.name }}{% if current_organization and org.id == current_organization.id %}<i class="bi bi-check ms-2"></i>{% endif %}</button>
+                                </form></li>
                             {% endfor %}
                         </ul>
                     </div>

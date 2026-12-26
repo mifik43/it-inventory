@@ -67,7 +67,11 @@
         <div class="card-header site-line py-3">
             <h2 class="h6 mb-0"><i class="bi {{ section.icon }} me-1"></i>{{ section.label }} · {{ section.rows|length }}</h2>
             {% if kind == 'cubes' and needs_cube_selection %}
-            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('organizations.switch_organization', org_id=site.organization_id, next=request.path) }}">Выбрать организацию</a>
+            <form method="post" action="{{ url_for('organizations.switch_organization', org_id=site.organization_id) }}">
+                {% include 'base/browser_csrf_input.html' %}
+                <input type="hidden" name="next" value="{{ request.path }}">
+                <button class="btn btn-sm btn-outline-primary" type="submit">Выбрать организацию</button>
+            </form>
             {% elif can_manage and not site.archived %}
             <a href="{{ url_for('sites.choose', site_id=site.id, kind=kind) }}" class="btn btn-sm btn-outline-primary">Привязать</a>
             {% endif %}

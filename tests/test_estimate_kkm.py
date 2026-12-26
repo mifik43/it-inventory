@@ -27,7 +27,7 @@ def app(monkeypatch, tmp_path):
 
     @app.before_request
     def user():
-        g._cached_user = SimpleNamespace(organization_id=None)
+        g._cached_user = SimpleNamespace(organization_id=None, is_active=True)
         g._cached_permissions = app.config['PERMS']
 
     monkeypatch.setattr(kkm_config, 'OBJECTS_FILE', tmp_path / 'objects.json')

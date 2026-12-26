@@ -21,10 +21,10 @@
             {% for role in roles %}
             <tr>
                 <td>{{ role.id }}</td>
-                <td><a href="{{ url_for('roles.edit_role', role_id=role.id) }}">{{ role.name }}</a></td>
+                <td>{% if role.id in editable_ids %}<a href="{{ url_for('roles.edit_role', role_id=role.id) }}">{{ role.name }}</a>{% else %}{{ role.name }} <span class="badge bg-secondary">Защищена</span>{% endif %}</td>
                 <td>{{ role.description }}</td>
                 <td>{{ role.permissions|length }}</td>
-                <td><form method="post" action="{{ url_for('roles.delete_role', role_id=role.id) }}" onsubmit="return confirm('Удалить роль {{ role.name }}? Назначенную пользователям роль сначала нужно снять с пользователей.')"><button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button></form></td>
+                <td>{% if role.id in editable_ids %}<form method="post" action="{{ url_for('roles.delete_role', role_id=role.id) }}" data-confirm="Удалить роль {{ role.name }}? Назначенную роль сначала нужно снять с пользователей." onsubmit="return confirm(this.dataset.confirm)">{% include 'base/browser_csrf_input.html' %}<button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button></form>{% endif %}</td>
             </tr>
             {% else %}
             <tr>

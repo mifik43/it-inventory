@@ -6,6 +6,7 @@
         <h2><i class="bi bi-building-add me-2"></i>Добавить новую организацию</h2>
 
         <form method="POST">
+            {% include 'base/browser_csrf_input.html' %}
             <!-- ========== ОСНОВНЫЕ ДАННЫЕ ========== -->
             <div class="card shadow-sm mb-3">
                 <div class="card-header"><h6 class="mb-0">Основные данные</h6></div>
@@ -45,8 +46,8 @@
                         <div class="col-md-6">
                             <div class="mb-3">
                                 <label for="parent_id" class="form-label">Родительская организация</label>
-                                <select class="form-select" id="parent_id" name="parent_id">
-                                    <option value="">Нет (корневая организация)</option>
+                                <select class="form-select" id="parent_id" name="parent_id" {% if not can_create_root %}required{% endif %}>
+                                    {% if can_create_root %}<option value="">Нет (корневая организация)</option>{% else %}<option value="">Выберите организацию</option>{% endif %}
                                     {% for org in organizations %}
                                     <option value="{{ org.id }}">{{ org.name }}</option>
                                     {% endfor %}

@@ -17,7 +17,6 @@ from .chat_models import (
     ChatAttachment,
     ChatAttachmentChunk,
     ChatMessage,
-    Contact,
     ChatRoom,
     ChatRoomMember,
     FavoriteMessage,
@@ -237,16 +236,9 @@ def register_delivery(bp):
         room = ChatRoom.query.filter_by(id=rid).with_for_update().first()
         if not user_can_access_room(user, room):
             abort(403)
-        if room.is_private and not room.is_group and room.saved_owner_id is None:
-            peer_ids = [uid for (uid,) in db.session.query(ChatRoomMember.user_id)
-                        .filter_by(room_id=rid).all() if uid != user.id]
-            blocked = any(
-                Contact.query.filter_by(user_id=blocker, contact_id=blocked_id, is_blocked=True).first()
-                for blocker, blocked_id in [(user.id, peer_id) for peer_id in peer_ids]
-                + [(peer_id, user.id) for peer_id in peer_ids]
-            )
-            if blocked:
-                return jsonify(error='Отправка в этот личный чат невозможна: один из участников заблокировал другого.'), 403
+        from .chat_permissions import can_send_to_room
+        if not can_send_to_room(user, room):
+            return jsonify(error='Отправка в этот личный чат невозможна: один из участников заблокировал другого.'), 403
         packet = request.get_json()
         if "broadcast" in packet:
             if room.saved_owner_id is not None:
@@ -383,7 +375,8 @@ def register_delivery(bp):
         if not msg or msg.sender_id != user.id:
             abort(404)
         room = db.session.get(ChatRoom, msg.room_id)
-        if not user_can_access_room(user, room):
+        from .chat_permissions import can_send_to_room
+        if not can_send_to_room(user, room):
             abort(403)
         if msg.key_version != -1:
             return jsonify(error="Редактирование этого формата сообщения не поддерживается"), 409

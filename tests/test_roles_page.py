@@ -26,13 +26,13 @@ def sqlite_roles_client():
     app.context_processor(lambda: {'menu': []})
     @app.before_request
     def set_test_admin_permissions():
-        g._cached_permissions = [Permissions.roles_read, Permissions.roles_manage]
+        g._cached_permissions = [Permissions.roles_read, Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.users_read]
     with app.app_context():
         flask_db.create_all()
         create_roles_tables(flask_db.session)
         admin = User(id=1, username='admin-test', password_hash='test-hash', is_active=True)
         flask_db.session.add(admin)
-        role = DomainRole(None, 'AdminTest', permissions={Permissions.roles_read, Permissions.roles_manage})
+        role = DomainRole(None, 'AdminTest', permissions={Permissions.roles_read, Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.users_read})
         save_role(role, db=flask_db.session)
         flask_db.session.add(UserRole(user_id=admin.id, role_id=role.id))
         unused = DomainRole(None, 'Unused', permissions={Permissions.users_read})
@@ -52,19 +52,27 @@ def test_role_deletion_requires_post_and_blocks_assigned(sqlite_roles_client):
     with client.session_transaction() as session:
         session['user_id'] = 1
         session['credential_stamp'] = stamp
+        session['browser_csrf_token'] = 'test-csrf'
+        from auth_fixture import fixture_login
+        fixture_login(client, session)
     assert client.get(f"/delete_role/{ids['Unused']}").status_code == 405
-    blocked = client.post(f"/delete_role/{ids['AdminTest']}")
+    blocked = client.post(f"/delete_role/{ids['AdminTest']}", data={"csrf_token": "test-csrf"})
     assert blocked.status_code == 302
     with client.session_transaction() as session:
         assert any('сначала переназначьте' in message for category, message in session['_flashes'])
     with app.app_context():
         from models import Role as ORMRole
         assert flask_db.session.get(ORMRole, ids['AdminTest']) is not None
-    deleted = client.post(f"/delete_role/{ids['Unused']}")
+    deleted = client.post(f"/delete_role/{ids['Unused']}", data={"csrf_token": "test-csrf"})
     assert deleted.status_code == 302
     with app.app_context():
         from models import Role as ORMRole
         assert flask_db.session.get(ORMRole, ids['Unused']) is None
+
+def csrf_data(client, **values):
+    with client.session_transaction() as state:
+        token = state.setdefault('browser_csrf_token', 'test-csrf')
+    return {'csrf_token': token, **values}
 
 def create_role_in_db(name, description, permissions=None):
     from templates.roles.database_roles import save_role
@@ -95,12 +103,12 @@ def test_create_role_get(logged_in_admin):
 def test_create_role_post_creates_role(logged_in_admin):
     response = logged_in_admin.post(
         '/create_role',
-        data={
+        data=csrf_data(logged_in_admin, **{
             'name': 'TestRole',
             'description': 'Тестовая роль',
             'roles_read': 'on',
             'roles_manage': 'on',
-        },
+        }),
         follow_redirects=True,
     )
 
@@ -130,12 +138,12 @@ def test_edit_role_get_and_post(logged_in_admin):
 
     response = logged_in_admin.post(
         f'/edit_role/{role_id}',
-        data={
+        data=csrf_data(logged_in_admin, **{
             'name': 'EditableRole',
             'description': 'After edit',
             'roles_read': 'on',
             'roles_manage': 'on',
-        },
+        }),
         follow_redirects=True,
     )
 
@@ -156,7 +164,7 @@ def test_delete_role(logged_in_admin):
     role_id = role.id
 
     assert logged_in_admin.get(f'/delete_role/{role_id}').status_code == 405
-    response = logged_in_admin.post(f'/delete_role/{role_id}', follow_redirects=True)
+    response = logged_in_admin.post(f'/delete_role/{role_id}', data=csrf_data(logged_in_admin), follow_redirects=True)
     assert response.status_code == 200
     assert b'DeletableRole' not in response.data
 
@@ -175,7 +183,7 @@ def test_delete_assigned_role_is_blocked(logged_in_admin):
     db.session.add(UserRole(user_id=user.id, role_id=role.id))
     db.session.commit()
 
-    response = logged_in_admin.post(f'/delete_role/{role.id}', follow_redirects=True)
+    response = logged_in_admin.post(f'/delete_role/{role.id}', data=csrf_data(logged_in_admin), follow_redirects=True)
     assert response.status_code == 200
     assert 'сначала переназначьте' in response.get_data(as_text=True)
     assert ORMRole.query.get(role.id) is not None

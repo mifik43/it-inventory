@@ -4,7 +4,7 @@ from sqlalchemy import or_
 
 from templates.base.database_helper import db
 from templates.base.requirements import permissions_required, get_current_user
-from templates.organizations.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS
+from templates.base.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS, selected_organization_key
 from templates.roles.permissions import Permissions
 from models import Shift, User, WorkPattern, EmployeeStatus, TimeTrackingEmployee, Organization
 from io import BytesIO
@@ -20,7 +20,7 @@ def visible_shift_organizations():
     all_access = any(isinstance(org, dict) and org.get('id') == ALL_ORGANIZATIONS for org in visible)
     organizations = [org for org in visible if isinstance(org, Organization)]
     # Должно совпадать с приоритетом организации в контексте базового шаблона.
-    active = request.cookies.get('current_org_id') or session.get('current_org_id')
+    active = selected_organization_key(get_current_user())
     requested = request.args.get('organization_id', type=int)
     if active not in (None, '', ALL_ORGANIZATIONS):
         try:
@@ -63,7 +63,7 @@ def calendar_shifts_in_scope(organizations):
 
 def all_organizations_mode():
     return (
-        (request.cookies.get('current_org_id') or session.get('current_org_id')) == ALL_ORGANIZATIONS
+        (selected_organization_key(get_current_user())) == ALL_ORGANIZATIONS
         and any(isinstance(item, dict) and item.get('id') == ALL_ORGANIZATIONS
                 for item in get_user_visible_organizations(get_current_user()))
     )
@@ -71,7 +71,7 @@ def all_organizations_mode():
 
 def shift_scope_for_current_user():
     organizations, selected_org_id = visible_shift_organizations()
-    active_org_id = request.cookies.get('current_org_id') or session.get('current_org_id')
+    active_org_id = selected_organization_key(get_current_user())
     all_mode = active_org_id == ALL_ORGANIZATIONS and selected_org_id is None
     if all_mode:
         organizations = Organization.query.order_by(Organization.name).all()

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, render_template, jsonify, request
 from sqlalchemy import text
 from templates.base.database_helper import db
-from templates.base.requirements import get_current_user_permissions, permissions_required
+from templates.base.requirements import get_current_user_permissions, permissions_required_all
 from templates.base.module_registry import is_module_enabled
 from templates.monitoring.backups import backup_status
 from templates.roles.permissions import Permissions
@@ -200,20 +200,20 @@ def get_indexes_info(limit=10):
 
 @bluprint_db_monitoring.app_context_processor
 def dashboard_backup_status():
-    if (request.endpoint in ('index', 'notifications.index') and Permissions.roles_manage in get_current_user_permissions()
+    if (request.endpoint in ('index', 'notifications.index') and {Permissions.roles_manage, Permissions.organizations_manage_all}.issubset(get_current_user_permissions())
             and is_module_enabled('monitoring')):
         return {'backup': backup_status()}
     return {}
 
 
 @bluprint_db_monitoring.route('/')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def index():
     return render_template('monitoring/db.html', backup=backup_status())
 
 
 @bluprint_db_monitoring.route('/api/summary')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def api_summary():
     return jsonify({
         'backup': backup_status(),
@@ -225,7 +225,7 @@ def api_summary():
 
 
 @bluprint_db_monitoring.route('/api/tables')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def api_tables():
     return jsonify({
         'top_tables': get_top_tables(),
@@ -234,7 +234,7 @@ def api_tables():
 
 
 @bluprint_db_monitoring.route('/api/queries')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def api_queries():
     return jsonify({
         'active': get_active_queries(),
@@ -243,6 +243,6 @@ def api_queries():
 
 
 @bluprint_db_monitoring.route('/api/indexes')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def api_indexes():
     return jsonify(get_indexes_info())

@@ -7,7 +7,7 @@ import socket
 import psutil
 from flask import Blueprint, render_template, jsonify, session, request
 from templates.base.database_helper import db
-from templates.base.requirements import permissions_required, login_required, get_current_user
+from templates.base.requirements import permissions_required, permissions_required_all, login_required, get_current_user
 from templates.roles.permissions import Permissions
 from models import User, Log
 
@@ -154,14 +154,14 @@ def get_active_sessions_data():
 # ========== МАРШРУТЫ ==========
 
 @bluprint_monitoring_routes.route('/')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def index():
     """Главная страница мониторинга."""
     return render_template('monitoring/index.html', info=get_system_info())
 
 
 @bluprint_monitoring_routes.route('/api/summary')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def api_summary():
     """Быстрые метрики для автобновления."""
     return jsonify({
@@ -174,21 +174,21 @@ def api_summary():
 
 
 @bluprint_monitoring_routes.route('/api/processes')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def api_processes():
     """Топ процессов."""
     return jsonify({'processes': get_top_processes(15)})
 
 
 @bluprint_monitoring_routes.route('/api/sessions')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def api_sessions():
     """Активные сессии."""
     return jsonify({'sessions': get_active_sessions_data()})
 
 
 @bluprint_monitoring_routes.route('/api/full')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def api_full():
     """Полная информация."""
     return jsonify({

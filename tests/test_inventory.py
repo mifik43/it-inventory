@@ -74,6 +74,8 @@ def login(app, uid=1):
         stamp = credential_stamp(db.session.get(User, uid))
     with client.session_transaction() as state:
         state.update(user_id=uid, credential_stamp=stamp, current_org_id=1)
+        from auth_fixture import fixture_login
+        fixture_login(client, state)
     return client
 
 

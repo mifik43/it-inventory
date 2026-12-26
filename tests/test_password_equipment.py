@@ -57,6 +57,8 @@ def vault(monkeypatch):
     with app.app_context(), client.session_transaction() as s:
         s['credential_stamp'] = credential_stamp(db.session.get(User, 1))
         s['user_id'] = 1
+        from auth_fixture import fixture_login
+        fixture_login(client, s)
     return app, client
 
 
@@ -408,6 +410,9 @@ def test_excel_scope(vault):
 
     with app.test_request_context('/'):
         session.update(user_id=1, current_org_id='all', credential_stamp=credential_stamp(db.session.get(User, 1)))
+        from templates.auth.login_sessions import issue_session
+        issue_session(session["user_id"], session)
+        db.session.commit()
         kind = 'devices.devices'
         _, output = export_any_type_to_exel(kind)
         assert pd.read_excel(output)['name'].tolist() == ['D1']
@@ -664,6 +669,8 @@ def test_reassign_changes_org_view_access_but_preserves_explicit_grants(vault):
         state.clear()
         state['user_id'] = 2
         state['credential_stamp'] = credential_stamp(db.session.get(User, 2))
+        from auth_fixture import fixture_login
+        fixture_login(client, state)
     assert client.get('/passwords/entry/1').status_code == 200
 
 

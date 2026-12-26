@@ -116,6 +116,8 @@ def provider_client(app, user_id):
         session['user_id'] = user_id
         session['credential_stamp'] = stamp
         session['current_org_id'] = {1: 1, 2: 2, 3: None}.get(user_id, 'all')
+        from auth_fixture import fixture_login
+        fixture_login(client, session)
     return client
 
 
@@ -212,6 +214,9 @@ def test_cube_export_scopes_organization_and_global_admin_can_see_legacy(provide
         from flask import session
         session.update(user_id=1, current_org_id=1,
                        credential_stamp=credential_stamp(database.session.get(User, 1)))
+        from templates.auth.login_sessions import issue_session
+        issue_session(session["user_id"], session)
+        db.session.commit()
         _, query = scoped_export_query('cubes.cubes')
         assert [cube.name for cube in query.all()] == ['Cube A']
 
@@ -219,6 +224,9 @@ def test_cube_export_scopes_organization_and_global_admin_can_see_legacy(provide
         from flask import session
         session.update(user_id=4, current_org_id='all',
                        credential_stamp=credential_stamp(database.session.get(User, 4)))
+        from templates.auth.login_sessions import issue_session
+        issue_session(session["user_id"], session)
+        db.session.commit()
         _, query = scoped_export_query('cubes.cubes')
         assert {cube.name for cube in query.all()} == {'Cube A', 'Cube B', 'Cube Legacy'}
 
@@ -240,6 +248,9 @@ def test_cube_excel_import_uses_selected_org_and_rejects_foreign_org(provider_sc
         from flask import session
         session.update(user_id=1, current_org_id=1,
                        credential_stamp=credential_stamp(database.session.get(User, 1)))
+        from templates.auth.login_sessions import issue_session
+        issue_session(session["user_id"], session)
+        db.session.commit()
         success, _ = import_from_excel(workbook(2), 'cubes.cubes')
         assert not success
         success, _ = import_from_excel(workbook(None), 'cubes.cubes')
@@ -277,11 +288,12 @@ def test_organization_management_honors_child_scope(provider_scope_app):
         assert database.session.get(Organization, 2) is not None
     assert client.post('/delete_organization/2').status_code == 302
     with provider_scope_app.app_context():
-        assert database.session.get(Organization, 2) is None
+        assert database.session.get(Organization, 2) is not None
+        assert database.session.get(User, 2).organization_id == 2
     users_response = client.get('/users')
     report_response = client.get('/reports/activity')
-    assert users_response.status_code == 200 and 'ИП Бирюкова' not in users_response.text
-    assert report_response.status_code == 200 and 'ИП Бирюкова' not in report_response.text
+    assert users_response.status_code == 200 and 'ИП Бирюкова' in users_response.text
+    assert report_response.status_code == 200 and 'ИП Бирюкова' in report_response.text
 
 
 def test_organization_dashboard_query_excludes_foreign_and_unassigned_records(provider_scope_app):
@@ -514,6 +526,9 @@ def test_kkm_permission_alone_does_not_grant_cross_organization_access(provider_
         with provider_scope_app.app_context():
             user = database.session.get(User, 1)
             session['credential_stamp'] = credential_stamp(user)
+            from templates.auth.login_sessions import issue_session
+            issue_session(session["user_id"], session)
+            database.session.commit()
     with provider_scope_app.test_request_context('/kkm/'):
         from flask import g
         from werkzeug.exceptions import Forbidden
@@ -670,6 +685,9 @@ def test_provider_excel_export_is_scoped_and_superadmin_can_export_unassigned(pr
 
             session['user_id'] = admin.id
             session['credential_stamp'] = credential_stamp(admin)
+            from templates.auth.login_sessions import issue_session
+            issue_session(session["user_id"], session)
+            database.session.commit()
             session['current_org_id'] = 'all'
             g._cached_user = admin
             g._cached_permissions = [P.providers_read, P.providers_manage, P.organizations_manage_all]
@@ -688,6 +706,9 @@ def test_provider_excel_import_rejects_foreign_and_unassigned_rows(provider_scop
         g._cached_permissions = [P.providers_manage]
         session['user_id'] = user.id
         session['credential_stamp'] = credential_stamp(user)
+        from templates.auth.login_sessions import issue_session
+        issue_session(session["user_id"], session)
+        database.session.commit()
         session['current_org_id'] = 1
         foreign = BytesIO()
         pd.DataFrame([{
@@ -723,6 +744,9 @@ def test_provider_excel_import_assigns_blank_org_to_current_org(provider_scope_a
         g._cached_permissions = [P.providers_manage]
         session['user_id'] = user.id
         session['credential_stamp'] = credential_stamp(user)
+        from templates.auth.login_sessions import issue_session
+        issue_session(session["user_id"], session)
+        database.session.commit()
         session['current_org_id'] = 1
         file = BytesIO()
         pd.DataFrame([{
@@ -733,3 +757,78 @@ def test_provider_excel_import_assigns_blank_org_to_current_org(provider_scope_a
         success, _ = import_from_excel(file, 'providers.providers')
         assert success
         assert Provider.query.filter_by(name='Провайдер из Excel').one().organization_id == 1
+
+def test_organization_parent_mutations_are_scoped(provider_scope_app):
+    client = provider_client(provider_scope_app, 1)
+    payload = {'name': 'Synthetic', 'inn': '1234567890', 'email': 'sample@example.test'}
+    assert client.post('/add_organization', data={**payload, 'parent_id': '2'}).status_code == 404
+    assert client.post('/add_organization', data=payload).status_code == 403
+    assert client.post('/add_organization', data={**payload, 'parent_id': 'junk'}).status_code == 400
+    assert client.post('/add_organization', data={**payload, 'parent_id': '1'}).status_code == 302
+    with provider_scope_app.app_context():
+        child_id = Organization.query.filter_by(name='Synthetic').one().id
+    assert client.post('/edit_organization/1', data={**payload, 'parent_id': str(child_id)}).status_code == 403
+    assert client.post(f'/edit_organization/{child_id}', data={**payload, 'parent_id': ''}).status_code == 403
+    assert client.post(f'/edit_organization/{child_id}', data={**payload, 'parent_id': str(child_id)}).status_code == 400
+    assert client.post(f'/edit_organization/{child_id}', data={**payload, 'parent_id': '2'}).status_code == 404
+    assert client.post('/edit_organization/1', data={**payload, 'name': 'Renamed'}).status_code == 302
+    with provider_scope_app.app_context():
+        assert database.session.get(Organization, 1).parent_id == 10
+        assert database.session.get(Organization, child_id).parent_id == 1
+    page = client.get('/hierarchy')
+    assert 'Renamed' in page.text and 'Synthetic' in page.text
+    assert 'Головная организация' not in page.text
+    assert 'Головная организация' not in client.get('/organizations').text
+
+
+def test_switch_requires_post_csrf_and_visible_organization(provider_scope_app):
+    client = provider_client(provider_scope_app, 1)
+    with client.session_transaction() as state:
+        state['browser_csrf_token'] = 'test-token'
+    assert client.get('/switch/all').status_code == 405
+    assert client.post('/switch/1').status_code == 403
+    assert client.post('/switch/2', data={'csrf_token': 'test-token'}).status_code == 403
+    assert client.post('/switch/all', data={'csrf_token': 'test-token'}).status_code == 403
+    response = client.post('/switch/1', data={'csrf_token': 'test-token', 'next': '/organizations'})
+    assert response.status_code == 302 and response.location == '/organizations'
+    response = client.post('/switch/1', data={'csrf_token': 'test-token', 'next': '/%2fother.example'})
+    assert response.status_code == 302 and response.location == '/'
+    with client.session_transaction() as state:
+        assert state['current_org_id'] == 1
+
+
+def test_global_manager_cannot_create_cycle_or_self_parent(provider_scope_app):
+    with provider_scope_app.app_context():
+        role = Role(None, 'Global org manager', permissions={
+            P.organizations_read, P.organizations_manage, P.organizations_manage_all,
+        })
+        save_role(role, db=database.session)
+        database.session.add(UserRole(user_id=4, role_id=role.id))
+        database.session.get(Organization, 2).parent_id = 1
+        database.session.commit()
+    client = provider_client(provider_scope_app, 4)
+    payload = {'name': 'Cycle attempt', 'inn': '1234567890', 'email': 'sample@example.test'}
+    assert client.post('/edit_organization/1', data={**payload, 'parent_id': '2'}).status_code == 400
+    assert client.post('/edit_organization/1', data={**payload, 'parent_id': '1'}).status_code == 400
+    with provider_scope_app.app_context():
+        assert database.session.get(Organization, 1).parent_id == 10
+        assert database.session.get(Organization, 2).parent_id == 1
+    assert client.post('/edit_organization/2', data={**payload, 'parent_id': '10'}).status_code == 302
+
+
+def test_activity_report_uses_organization_at_event(provider_scope_app):
+    from models import AuditEvent, Log
+    with provider_scope_app.app_context():
+        # User 1 worked in org 2 before moving to 1; old logs contain no org.
+        database.session.add_all([
+            Log(user='akhmarova', action='HISTORICAL_PRIVATE_DETAIL'),
+            AuditEvent(actor='akhmarova', actor_id=1, organization_id=2,
+                       resource='accounts', action='FOREIGN_ACTION', record_id=1),
+            AuditEvent(actor='akhmarova', actor_id=1, organization_id=1,
+                       resource='accounts', action='LOCAL_ACTION', record_id=1),
+        ])
+        database.session.commit()
+    client = provider_client(provider_scope_app, 1)
+    result = client.get('/reports/activity')
+    assert result.status_code == 200 and 'LOCAL_ACTION' in result.text
+    assert 'HISTORICAL_PRIVATE_DETAIL' not in result.text and 'FOREIGN_ACTION' not in result.text

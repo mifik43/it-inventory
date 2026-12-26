@@ -1,7 +1,6 @@
 from flask import abort, session
 from models import Organization
-from logger import logger
-from templates.auth.users import User
+from models import User
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
 ALL_ORGANIZATIONS = 'all'  # Специальное значение для режима "все организации"
@@ -12,6 +11,8 @@ def get_user_visible_organizations(user:User):
     Для суперадмина добавляется специальный элемент 'Все организации'.
     """
     
+    if user is None or not user.is_active:
+        return []
     user_permissions = get_current_user_permissions()
     if Permissions.organizations_manage_all in user_permissions:
         orgs = Organization.query.all()
@@ -25,13 +26,20 @@ def get_user_visible_organizations(user:User):
         if Permissions.organizations_manage_children in user_permissions:
             children = get_all_children(main_org)
             orgs.update(children)
-    return list(orgs)
+    return sorted(orgs, key=lambda org: (org.name, org.id))
 
 def get_all_children(org):
+    # Do not recurse forever or grant traversal through corrupted cyclic data.
+    visited = {org.id}
     result = []
-    for child in org.children:
+    pending = list(org.children)
+    while pending:
+        child = pending.pop()
+        if child.id in visited:
+            return []
+        visited.add(child.id)
         result.append(child)
-        result.extend(get_all_children(child))
+        pending.extend(child.children)
     return result
 
 def filter_by_organization(query, model_class, org_id):
@@ -47,10 +55,15 @@ def filter_by_organization(query, model_class, org_id):
 
 
 def selected_organization_key(user):
-    selected = session.get('current_org_id', user.organization_id)
-    if selected is None and Permissions.organizations_manage_all in get_current_user_permissions():
+    # A separate browser cookie is never an authorization or selection source.
+    # An explicit stale/invalid session is not promoted to all organizations.
+    if 'current_org_id' in session:
+        return session['current_org_id']
+    if user is None:
+        return None
+    if user.organization_id is None and Permissions.organizations_manage_all in get_current_user_permissions():
         return ALL_ORGANIZATIONS
-    return selected
+    return user.organization_id
 
 
 def selected_organization_scope():

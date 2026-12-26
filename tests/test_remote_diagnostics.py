@@ -155,6 +155,8 @@ def test_history_launch_and_scope_are_not_claimed_as_connected(diagnostic_client
         state.clear()
         state['user_id'] = 2
         state['credential_stamp'] = credential_stamp(db.session.get(User, 2))
+        from auth_fixture import fixture_login
+        fixture_login(client, state)
     html = client.get('/devices/connections/history').text
     assert 'Cross tenant activity' in html and 'Same org activity' not in html
 

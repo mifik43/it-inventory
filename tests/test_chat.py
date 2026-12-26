@@ -75,6 +75,8 @@ def signed_in(app, uid):
     with app.app_context(), c.session_transaction() as sess:
         sess["credential_stamp"] = credential_stamp(db.session.get(User, uid))
         sess["user_id"] = uid
+        from auth_fixture import fixture_login
+        fixture_login(c, sess)
     c.environ_base["HTTP_X_CHAT_USER"] = str(uid)
     return c
 
@@ -96,7 +98,12 @@ def test_isolation(chat):
     )
     assert a.get("/chat/api/rooms", headers={"X-Chat-User": "2"}).status_code == 403
     a.set_cookie("current_org_id", "2")
-    assert a.post("/chat/api/rooms", json={"name": "x"}).status_code == 403
+    # The unsigned cookie must not override a server-authorized default.
+    created = a.post("/chat/api/rooms", json={"name": "x", "is_private": True})
+    assert created.status_code == 201
+    with app.app_context():
+        from templates.chat.chat_models import ChatRoom
+        assert db.session.get(ChatRoom, created.json["id"]).organization_id == 1
     a.delete_cookie("current_org_id")
     assert a.post("/chat/api/dm/3").status_code == 403
     rid = a.post("/chat/api/rooms", json={"name": "private", "is_private": True}).json[
@@ -483,13 +490,15 @@ def test_superadmin_lists_users_and_creates_room(chat):
         save_role(role, db=db.session)
         save_roles_to_user_by_id(1, [role.id], db=db.session)
     admin = signed_in(app, 1)
-    admin.set_cookie('current_org_id', 'all')
+    with admin.session_transaction() as state:
+        state['current_org_id'] = 'all'
     response = admin.get('/chat/api/users')
     assert response.status_code == 200
     assert {u['id'] for u in response.json} == {1, 2, 3}
     assert admin.get('/chat/api/rooms').json == []
     assert admin.get('/chat/api/contacts').status_code == 200
-    admin.set_cookie('current_org_id', '2')
+    with admin.session_transaction() as state:
+        state['current_org_id'] = 2
     result = admin.post('/chat/api/rooms', json={'name':'Команда', 'member_ids':[3], 'is_private':True})
     assert result.status_code == 201
     assert signed_in(app, 3).get('/chat/api/rooms').json[0]['id'] == result.json['id']
@@ -512,6 +521,9 @@ def test_chat_menu_without_role(chat, social_enabled):
     with app.test_request_context('/chat/'):
         session['credential_stamp'] = credential_stamp(db.session.get(User, 2))
         session['user_id'] = 2
+        from templates.auth.login_sessions import issue_session
+        issue_session(session["user_id"], session)
+        db.session.commit()
         menu = create_chat_link().draw('chat.chat_page') + create_social_menu().draw('chat.chat_page')
         assert 'href="/chat/"' in menu and 'Чат' in menu
         assert 'Настройки платформ' not in menu and 'История публикаций' not in menu
@@ -1446,3 +1458,78 @@ def test_chat_folder_count_limit_and_multiple_membership(chat):
     assert len(a.get('/chat/api/folders').json) == 20
     assert all(f['room_ids'] == [rid] for f in a.get('/chat/api/folders').json)
     assert a.post('/chat/api/folders', json={'name':'Extra', 'room_ids':[]}).status_code == 409
+
+
+def test_logout_revokes_copied_cookie_and_open_socket(chat):
+    app, socket = chat
+    a, b = [signed_in(app, i) for i in (1, 2)]
+    room = a.post('/chat/api/dm/2').json['id']
+    ac = socket.test_client(app, flask_test_client=a)
+    bc = socket.test_client(app, flask_test_client=b)
+    copied = app.test_client()
+    name = app.config['SESSION_COOKIE_NAME']
+    copied.set_cookie(name, a.get_cookie(name).value)
+    assert copied.get('/chat/api/rooms').status_code == 200
+    assert a.post('/users/logout').status_code == 302
+    assert not ac.is_connected()
+    assert copied.get('/chat/api/rooms').status_code == 401
+    assert bc.is_connected()
+    assert bc.emit('typing', {'room_id':room}, callback=True) == {'ok':True}
+
+
+def test_admin_revocation_survives_reactivation(chat):
+    from templates.auth.login_sessions import revoke_user_sessions
+    app, socket = chat
+    a = signed_in(app, 1)
+    ac = socket.test_client(app, flask_test_client=a)
+    with app.app_context():
+        db.session.get(User, 1).is_active = False
+        revoke_user_sessions(1)
+        db.session.commit()
+        db.session.get(User, 1).is_active = True
+        db.session.commit()
+    assert not ac.is_connected()
+    assert a.get('/chat/api/rooms').status_code == 401
+    assert signed_in(app, 1).get('/chat/api/rooms').status_code == 200
+
+
+def test_blocked_contact_cannot_create_or_complete_attachment(chat):
+    app, _ = chat
+    a, b = [signed_in(app, i) for i in (1, 2)]
+    keys = [PrivateKey.generate(), PrivateKey.generate()]
+    b64 = lambda value: base64.b64encode(value).decode()
+    pubs = {str(i): b64(bytes(key.public_key)) for i, key in enumerate(keys, 1)}
+    for i, client in enumerate((a,b),1):
+        assert client.post('/chat/api/me/key', json={'public_key':pubs[str(i)], 'private_key':b64(bytes(keys[i-1]))}).status_code == 200
+    room = b.post('/chat/api/dm/1').json['id']
+    env = {str(i):b64(Box(keys[1], key.public_key).encrypt(random(32))) for i,key in enumerate(keys,1)}
+    packet = dict(keys=pubs, envelopes=env, file_envelopes=env, ciphertext=b64(bytes(41)), size=1, chunk_count=1)
+    aid = b.post(f'/chat/api/rooms/{room}/attachments', json=packet).json['id']
+    assert b.put(f'/chat/api/attachments/{aid}/chunks/0', data=random(41), headers={'Content-Type':'application/octet-stream'}).status_code == 204
+    assert a.post('/chat/api/contacts',json={'user_id':2}).status_code == 200
+    assert a.patch('/chat/api/contacts/2',json={'is_blocked':True}).status_code == 200
+    for client in (a,b):
+        assert client.post(f'/chat/api/rooms/{room}/attachments',json=packet).status_code == 403
+    assert b.post(f'/chat/api/attachments/{aid}/complete',json={}).status_code == 404
+    assert a.get(f'/chat/api/attachments/{aid}/chunks/0').status_code == 404
+
+
+def test_login_form_issues_session_and_legacy_cookie_fails_closed(chat):
+    from templates.auth.policy import hash_password
+    app, socket = chat
+    with app.app_context():
+        user = db.session.get(User, 1)
+        user.password_hash = hash_password('synthetic-password-123')
+        db.session.commit()
+    legacy = app.test_client()
+    with app.app_context(), legacy.session_transaction() as state:
+        state.update(user_id=1, credential_stamp=credential_stamp(db.session.get(User, 1)))
+    assert legacy.get('/chat/api/rooms').status_code == 401
+    browser = app.test_client()
+    response = browser.post('/users/login',data={'username':'u1','password':'synthetic-password-123'})
+    assert response.status_code == 302
+    assert browser.get('/chat/api/rooms').status_code == 200
+    conn = socket.test_client(app, flask_test_client=browser)
+    assert conn.is_connected()
+    browser.post('/users/logout')
+    assert not conn.is_connected()

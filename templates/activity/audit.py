@@ -30,7 +30,7 @@ RELATED = {
 RESOURCES = {model.__tablename__: label for model, label in DIRECT.items()}
 RESOURCES.update({model.__tablename__: data[0] for model, data in RELATED.items()})
 RESOURCES.update(accounts='Вход и выход', connections='Удалённые подключения', vault='Выдача пароля',
-                 organizations='Организации')
+                 organizations='Организации', roles='Роли', user_permissions='Права и учётные записи')
 ACTIONS = {'create': 'Создание', 'update': 'Изменение', 'delete': 'Удаление',
            'login': 'Вход', 'logout': 'Выход', 'connect': 'Выдана ссылка Guacamole', 'reveal': 'Выдан пароль'}
 

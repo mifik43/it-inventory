@@ -196,6 +196,8 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
     client.environ_base['HTTP_X_CHAT_USER'] = '1'
     with client.session_transaction() as browser_session:
         browser_session.update(user_id=1, credential_stamp=stamp)
+        from auth_fixture import fixture_login
+        fixture_login(client, browser_session)
     assert client.put('/chat/api/rooms/1/preference', json={'state':'pinned'}).json['state'] == 'pinned'
     assert client.put('/chat/api/rooms/1/preference', json={'state':'archived'}).json['state'] == 'archived'
     endpoint = '/chat/api/rooms/1/read-cursor'
@@ -321,6 +323,8 @@ def test_finance_migrations_and_concurrent_posting(migration_database):
         c.environ_base['HTTP_ORIGIN'] = 'http://localhost'
         with c.session_transaction() as state:
             state.update(user_id=1, credential_stamp=stamp, browser_csrf_token=token)
+            from auth_fixture import fixture_login
+            fixture_login(c, state)
         return c
 
     c = client()
@@ -404,6 +408,8 @@ def test_purchase_receipt_migration_and_concurrent_retry(migration_database):
             c.environ_base['HTTP_ORIGIN'] = 'http://localhost'
             with c.session_transaction() as state:
                 state.update(user_id=1, credential_stamp=stamp, current_org_id=1, browser_csrf_token=csrf)
+                from auth_fixture import fixture_login
+                fixture_login(c, state)
             barrier.wait(timeout=10)
             return c.post(f'/expenses/1/purchases/{purchase_id}/receipt/item', data=data).status_code
 
@@ -474,6 +480,8 @@ def test_asset_deadline_indexes_and_planning_on_postgresql(migration_database):
     client = app.test_client()
     with client.session_transaction() as state:
         state.update(user_id=1, current_org_id=1, credential_stamp=credential_stamp(db.session.get(User, 1)))
+        from auth_fixture import fixture_login
+        fixture_login(client, state)
     response = client.get('/deadlines/assets')
     assert response.status_code == 200 and 'Synthetic router' in response.text and '01.01.2030' in response.text
 
@@ -531,6 +539,8 @@ def test_concurrent_support_claim_and_message_retry(migration_database):
         c.environ_base['HTTP_ORIGIN'] = 'http://localhost'
         with c.session_transaction() as state:
             state.update(user_id=uid, credential_stamp=stamps[uid], current_org_id=1, browser_csrf_token=csrf)
+            from auth_fixture import fixture_login
+            fixture_login(c, state)
         return c
 
     barrier = Barrier(2)
@@ -633,6 +643,8 @@ def test_marketing_migration_and_concurrent_approval(migration_database):
         with client.session_transaction() as state:
             state.update(user_id=uid, current_org_id=1, credential_stamp=credential_stamp(db.session.get(User, uid)),
                          browser_csrf_token='test-csrf')
+            from auth_fixture import fixture_login
+            fixture_login(client, state)
         clients.append(client)
     db.session.remove()
     barrier = Barrier(2)
@@ -801,6 +813,8 @@ def test_marketing_asset_version_concurrency_and_scope(migration_database, tmp_p
         with client.session_transaction() as state:
             state.update(user_id=uid,current_org_id=1,credential_stamp=credential_stamp(db.session.get(User,uid)),
                          browser_csrf_token='test-csrf')
+            from auth_fixture import fixture_login
+            fixture_login(client, state)
         clients.append(client)
     db.session.remove()
     barrier=Barrier(2)
@@ -839,6 +853,9 @@ def test_marketing_asset_version_concurrency_and_scope(migration_database, tmp_p
     db.session.commit()
     with app.test_request_context('/social/analytics/'):
         web_session.update(user_id=1,current_org_id=1,credential_stamp=credential_stamp(db.session.get(User,1)))
+        from templates.auth.login_sessions import issue_session
+        issue_session(web_session["user_id"], web_session)
+        db.session.commit()
         query,_=report()
         result=aggregate(query)
         assert result['posts']==1 and result['views']==200 and result['clicks']==30

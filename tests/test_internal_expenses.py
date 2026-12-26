@@ -34,6 +34,8 @@ def ledger():
             client.environ_base['HTTP_ORIGIN'] = 'http://localhost'
             with client.session_transaction() as s:
                 s.update(user_id=i, credential_stamp=credential_stamp(user))
+                from auth_fixture import fixture_login
+                fixture_login(client, s)
             clients.append(client)
     return app, clients
 
