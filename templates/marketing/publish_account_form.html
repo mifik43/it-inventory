@@ -1,0 +1,51 @@
+{% extends 'marketing/base.html' %}
+{% block title %}{{ 'Настроить канал' if account else 'Добавить социальную платформу' }}{% endblock %}
+{% block marketing_content %}
+<div class="marketing-form">
+    <a href="{{ url_for('publication.accounts') }}">← Подключения</a> · <a href="{{ url_for('publication.platform_catalog') }}">Каталог и документация</a>
+    <h1 class="h3 my-3">{{ 'Настроить канал' if account else 'Добавить социальную платформу' }}</h1>
+    {% if not org %}
+    {% if organizations %}<form method="get" class="card p-4">
+        <input type="hidden" name="channel" value="{{ selected }}"><input type="hidden" name="mode" value="{{ selected_mode }}">
+        <label class="form-label">Организация<select name="organization_id" class="form-select" required>{% for o in organizations %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select></label>
+        <button class="btn btn-primary align-self-start">Продолжить</button>
+    </form>{% else %}<p>Выберите доступную организацию или обратитесь к администратору.</p>{% endif %}
+    {% else %}
+    <form method="post" class="card p-4" id="platform-form" data-edit="{{ '1' if account else '0' }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="organization_id" value="{{ org.id }}">
+        {% if account %}<input type="hidden" name="version" value="{{ account.version }}">{% endif %}<p class="text-muted">{{ org.name }}</p>
+        <label class="form-label">Название<input class="form-control" name="name" required maxlength="200" value="{{ account.name if account else '' }}" placeholder="Канал ресторана"></label>
+        {% if account %}
+            <p class="text-muted">{{ channels[account.channel] }} · {{ account.target }} · {{ 'API' if account.mode == 'auto' else 'Ручной профиль' }}. Для смены ID или режима создайте отдельную запись.</p>
+            <input type="hidden" name="channel" value="{{ selected }}"><input type="hidden" name="mode" value="{{ selected_mode }}">
+        {% else %}
+            <label class="form-label">Платформа<select class="form-select" name="channel" id="platform-channel">
+            {% for p in platform_catalog %}<option value="{{ p.key }}" {% if p.key == selected %}selected{% endif %} data-auto="{{ '1' if p.auto else '0' }}">{{ p.name }}</option>{% endfor %}</select></label>
+            <label class="form-label">Режим подключения<select class="form-select" name="mode" id="platform-mode"><option value="manual" {% if selected_mode == 'manual' %}selected{% endif %}>Ручной профиль (без токена)</option><option value="auto" {% if selected_mode == 'auto' %}selected{% endif %}>Публикация через API</option></select></label>
+            <label class="form-label"><span id="platform-target-label">ID / название профиля</span><input class="form-control" name="target" required maxlength="100" placeholder="ID или @имя профиля"></label>
+        {% endif %}
+        {% for p in platform_catalog %}
+        <section class="border rounded p-3 mb-3" data-platform-info="{{ p.key }}" data-is-auto="{{ '1' if p.auto else '0' }}" {% if p.fields %}data-target-label="{{ p.fields[0] }}" data-target-placeholder="{{ p.fields[1] }}" data-token-label="{{ p.fields[2] }}" data-token-placeholder="{{ p.fields[3] }}"{% endif %} {% if p.key != selected %}hidden{% endif %}>
+            <strong>{{ p.method }}</strong>
+            <p class="small text-muted mb-2">{{ p.requirements }}</p>
+            <p class="small mb-1">API площадки: {{ p.capabilities }}.</p>
+            {% if p.auto %}<small>В IT Inventory: согласованные текстовые посты, лимит {{ p.limit }}. {{ 'Для X доступный токен обновляется вручную.' if p.key == 'twitter' else '' }}</small>{% else %}<small>В IT Inventory: ручное размещение. API-адаптер не подключён, токены не требуются.</small>{% endif %}
+            {% if p.docs %}<div class="mt-2"><a href="{{ p.docs }}" target="_blank" rel="noopener noreferrer">Официальная документация ↗</a></div>{% endif %}
+            {% if p.key == 'vk' %}<a href="https://github.com/VKCOM/vk-api-schema/blob/master/wall/methods.json" target="_blank" rel="noopener noreferrer">Официальная схема API VK</a>{% endif %}
+            {% if p.key == 'twitter' %}<a href="https://docs.x.com/x-api/posts/create-post" target="_blank" rel="noopener noreferrer">Метод создания поста</a>{% endif %}
+        </section>
+        {% endfor %}
+        <div id="platform-secret" {% if selected_mode != 'auto' %}hidden{% endif %}>
+            {% if not key_ready %}<div class="alert alert-warning">Ключ MARKETING_PUBLISH_KEY не настроен. Для API обратитесь к администратору.</div>{% endif %}
+            <label class="form-label w-100"><span id="platform-token-label">Токен / секрет подключения</span><input class="form-control" type="password" name="token" autocomplete="new-password" maxlength="1024" {% if selected_mode != 'auto' %}disabled{% elif not account %}required{% endif %} placeholder="{{ 'Пусто = оставить прежний секрет' if account else 'Секрет' }}"></label>
+            <p class="small text-muted">Секрет шифруется. Проверка адресата проводится перед отправкой планировщиком. Сохранение формы ничего не отправляет.</p>
+        </div>
+        <label class="form-label">Публичная ссылка на профиль (необязательно)<input class="form-control" name="public_url" type="url" maxlength="2048" placeholder="https://…" value="{{ account.public_url if account else '' }}"></label>
+        <p class="small text-muted">Только публичная HTTPS-ссылка без параметров и секретов. Не вставляйте webhook URL в это поле.</p>
+        {% if account %}<label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="active" value="1" {% if account.active %}checked{% endif %}> Активен</label><p class="small text-muted">Изменение настроек блокирует ранее подготовленные задания до повторного подтверждения.</p>{% endif %}
+        <button class="btn btn-primary align-self-start">{{ 'Сохранить' if account else 'Добавить' }}</button>
+    </form>
+    <script defer src="{{ url_for('static', filename='js/social-platforms.js') }}"></script>
+    {% endif %}
+</div>
+{% endblock %}

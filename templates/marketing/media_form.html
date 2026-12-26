@@ -1,0 +1,15 @@
+{% extends 'marketing/base.html' %}
+{% block title %}{{ 'Настроить макет' if asset else 'Добавить файл' }}{% endblock %}
+{% block marketing_content %}
+<div class="marketing-form"><a href="{{ url_for('marketing_media.index') }}">← Медиатека</a><h1 class="h3 my-3">{{ 'Настроить макет' if asset else 'Добавить файл' }}</h1>
+{% if not org %}{% include 'marketing/org_choice.html' %}{% else %}
+<form method="post" class="card p-4" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="organization_id" value="{{ org.id }}">
+{% if asset %}<input type="hidden" name="version" value="{{ asset.version }}">{% else %}<input type="hidden" name="request_key" value="{{ request_key }}">{% endif %}
+<p class="text-muted">{{ org.name }}</p>
+<label class="form-label w-100">Название<input class="form-control" name="title" maxlength="200" required value="{{ asset.title if asset else '' }}" placeholder="Например, баннер акции"></label>
+<label class="form-label w-100">Категория<select class="form-select" name="category">{% for k,v in categories.items() %}<option value="{{ k }}" {% if asset and asset.category==k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+<label class="form-label w-100">Теги<input class="form-control" name="tags" maxlength="300" value="{{ asset.tags if asset else '' }}" placeholder="новый год, ресторан, акция"></label>
+<label class="form-label w-100">Описание<textarea class="form-control" name="description" rows="3" maxlength="10000">{{ asset.description if asset else '' }}</textarea></label>
+{% if not asset %}<label class="form-label w-100">Файл<input type="file" class="form-control" name="file" accept=".png,.jpg,.jpeg,.webp,.pdf,.mp4" required></label><p class="small text-muted">PNG/JPEG/WebP — до 15 МБ, PDF — до 25 МБ, MP4 — до 50 МБ. Изображения получают отдельный безопасный предпросмотр; оригиналы скачиваются.</p><label class="form-label w-100">Комментарий к версии<textarea class="form-control" name="note" rows="2" maxlength="2000"></textarea></label>{% endif %}
+<button class="btn btn-primary align-self-start">{{ 'Сохранить' if asset else 'Загрузить файл' }}</button></form>{% endif %}</div>
+{% endblock %}

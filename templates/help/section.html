@@ -1,0 +1,57 @@
+{% extends "base/base.html" %}
+{% block title %}{{ section.title }} — Справка{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/help/help.css') }}">{% endblock %}
+{% block content %}
+<div class="container-fluid">
+    <a href="{{ url_for('help.index') }}">← Все разделы справки</a>
+    <header class="d-flex flex-wrap justify-content-between align-items-start gap-3 my-3">
+        <div>
+            <h1 class="h3"><i class="bi {{ section.icon }} me-2"></i>{{ section.title }}</h1>
+            <p class="text-muted mb-0">{{ section.description or '' }}</p>
+        </div>
+        {% if is_admin %}<a href="{{ url_for('help.edit_section', key=section.key) }}" class="btn btn-outline-primary"><i class="bi bi-pencil"></i> Редактировать</a>{% endif %}
+    </header>
+    {% if links %}
+    <nav class="d-flex flex-wrap gap-2 mb-4" aria-label="Перейти к разделу сайта">
+        {% for link in links %}<a class="btn btn-outline-primary btn-sm" href="{{ link.url }}">{{ link.label }} →</a>{% endfor %}
+    </nav>
+    {% endif %}
+    <div class="row g-3">
+        <div class="col-lg-8">
+            {% for b in section.blocks %}
+            <article class="card mb-3" id="block-{{ loop.index }}">
+                <div class="card-header"><h2 class="h6 mb-0">{{ b.title }}</h2></div>
+                <div class="card-body"><div class="help-block-content">{{ b.content }}</div></div>
+            </article>
+            {% else %}
+            <div class="alert alert-warning">В этом разделе пока нет описания.</div>
+            {% endfor %}
+        </div>
+        <aside class="col-lg-4">
+            <div class="card mb-3">
+                <div class="card-header"><h2 class="h6 mb-0">Содержание</h2></div>
+                <div class="card-body">
+                    <ul class="list-unstyled mb-0">
+                        {% for b in section.blocks %}<li class="mb-2"><a href="#block-{{ loop.index }}">{{ b.title }}</a></li>{% endfor %}
+                    </ul>
+                </div>
+                {% if is_admin %}
+                <div class="card-footer small text-muted">
+                    {% if built_in %}{{ 'Ручная версия · сохраняется при обновлении' if section.updated_by else 'Встроенная версия' }}{% else %}Дополнительная инструкция{% endif %}
+                </div>
+                {% endif %}
+            </div>
+            <div class="card">
+                <div class="card-header"><h2 class="h6 mb-0">Другие доступные разделы</h2></div>
+                <div class="card-body">
+                    <ul class="list-unstyled mb-0">
+                        {% for other in help_all if other.key != section.key %}
+                        <li class="mb-2"><a href="{{ url_for('help.section', key=other.key) }}" class="small"><i class="bi {{ other.icon }} me-1"></i>{{ other.title }}</a></li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </div>
+        </aside>
+    </div>
+</div>
+{% endblock %}

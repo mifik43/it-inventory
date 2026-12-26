@@ -1,0 +1,34 @@
+.device-card { max-width: 1280px; margin-inline: auto; overflow-wrap: anywhere; }
+.device-card .card { border-radius: .8rem; min-width: 0; }
+.device-card [id] { scroll-margin-top: 5rem; }
+.device-hero { border-top: 3px solid var(--bs-primary); }
+.device-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.device-identity { display: flex; align-items: center; gap: 1rem; min-width: 0; }
+.device-icon { flex: 0 0 3rem; display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: .9rem; color: var(--link-color); background: var(--bg-hover); font-size: 1.65rem; }
+.device-stats, .device-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; align-items: start; }
+.device-stats { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; }
+.device-stats > div { background: var(--bg-hover); border-radius: .55rem; padding: .8rem; min-width: 0; }
+.device-stats small { display: block; color: var(--text-muted); margin-bottom: .2rem; }
+.device-sections { display: flex; flex-wrap: wrap; gap: .45rem; }
+.device-sections a { border: 1px solid var(--border-color); border-radius: .5rem; padding: .55rem .8rem; font-size: .9rem; background: var(--bg-card); text-decoration: none; }
+.device-sections a:hover, .device-sections a:focus-visible { background: var(--bg-hover); }
+.device-wide { grid-column: 1/-1; }
+.device-facts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .55rem .8rem; }
+.device-facts dt { color: var(--text-muted); font-weight: 500; }
+.device-facts dd { margin: 0; }
+.device-preserve { white-space: pre-wrap; }
+.device-row { padding-block: .7rem; border-top: 1px solid var(--border-color); }
+.device-row:last-child { padding-bottom: 0; }
+.device-profile { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem 1rem; }
+.device-profile > div:first-child { flex: 1 1 14rem; min-width: 0; }
+.device-profile > div:not(:first-child) { flex: 0 1 14rem; min-width: 0; }
+.device-label { padding: .8rem; background: var(--bg-hover); border-radius: .7rem; }
+.device-qr, .device-barcode { display: block; margin-inline: auto; max-width: 100%; image-rendering: pixelated; }
+.device-qr { width: 10rem; }
+.device-barcode { width: 18rem; }
+@media (max-width: 480px) {
+  .device-icon { display: none; }
+  .device-grid { grid-template-columns: minmax(0, 1fr); }
+  .device-facts { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
+  .device-facts dd { margin-bottom: .65rem; }
+}

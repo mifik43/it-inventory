@@ -14,7 +14,9 @@ def reorganize_templates():
         'templates/knowledge/articles',
         'templates/knowledge/notes',
         'templates/shifts',
-        'templates/dashboard'
+        'templates/dashboard',
+        'templates/roles',
+        'templates/internet',
     ]
     
     for folder in folders:
@@ -76,12 +78,12 @@ def reorganize_templates():
         'templates/edit_shift.html': 'templates/shifts/edit_shift.html',
         
         # Dashboard
-        'templates/index.html': 'templates/dashboard/index.html'
+        'templates/index.html': 'templates/dashboard/index.html',
 
         # roles
         'roles/roles.html': 'templates/roles/roles.html',
         'roles/create_role.html': 'templates/roles/create_role.html',
-        'roles/edit_role.html': 'templates/roles/edit_role.html'
+        'roles/edit_role.html': 'templates/roles/edit_role.html',
 
         # Internet
         'internet/internet.html': 'templates/internet/internet.html'

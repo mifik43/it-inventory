@@ -1,0 +1,47 @@
+{% extends 'base/base.html' %}
+{% block title %}{{ 'Изменить срок' if row else 'Добавить срок' }}{% endblock %}
+{% block content %}
+<a href="{{ url_for('deadlines.index') }}">← Сроки и ТО</a>
+<h1 class="h3 my-3">{{ self.title() }} · {{ org.name }}</h1>
+<form class="card p-3 gap-3" method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="organization_id" value="{{ org.id }}">
+    {% if row %}
+    <input type="hidden" name="version" value="{{ row.version }}">
+    <strong>{{ kinds[row.kind] }}</strong>
+    {% else %}
+    <label>Тип
+        <select class="form-select" name="kind">
+        {% for key, name in kinds.items() %}<option value="{{ key }}" {{ 'selected' if key == values.get('kind') }}>{{ name }}</option>{% endfor %}
+        </select>
+    </label>
+    {% endif %}
+    <label>Доменное имя без протокола или название работы / гарантии / замены
+        <input required class="form-control" name="title" maxlength="200" value="{{ values.get('title', row.title if row else '') }}">
+    </label>
+    <p class="small text-muted mb-0">Для гарантии и плановой замены выберите действующее устройство. Для каждого устройства допускается один активный срок каждого из этих типов.</p>
+    <label>Срок <input class="form-control" type="date" name="due_on" value="{{ values.get('due_on', row.due_on if row else '') }}"></label>
+    {% if not row or row.kind == 'tls' %}
+    <label>Только для SSL можно указать публичный сертификат вместо даты
+        <input type="file" class="form-control" name="certificate" accept=".pem,.crt,.der,.cer">
+        <small>PEM или DER до 64 КБ без закрытого ключа. Дата из файла имеет приоритет.</small>
+    </label>
+    {% endif %}
+    {% if not row or row.kind == 'maintenance' %}
+    <label>Интервал ТО в днях (0 для разовой работы)
+        <input class="form-control" name="interval_days" type="number" min="0" max="3650" value="{{ values.get('interval_days', row.interval_days if row else 0) }}">
+    </label>
+    {% endif %}
+    {% for key, name, options in [('site_id', 'Объект', sites), ('device_id', 'Устройство', devices)] if key != 'site_id' or show_sites %}
+    <label>{{ name }}
+        <select class="form-select" name="{{ key }}">
+            <option value="">Без привязки</option>
+            {% for option in options %}<option value="{{ option.id }}" {{ 'selected' if option.id == values.get(key, row[key] if row else '')|int }}>{{ option.name }} · №{{ option.id }}{{ ' (архив)' if key == 'site_id' and option.archived }}</option>{% endfor %}
+        </select>
+    </label>
+    {% endfor %}
+    <label>Ответственный <input class="form-control" name="owner" maxlength="120" value="{{ values.get('owner', row.owner or '' if row else '') }}"></label>
+    <label>Заметка <textarea class="form-control" name="note" maxlength="2000">{{ values.get('note', row.note or '' if row else '') }}</textarea></label>
+    <button class="btn btn-primary align-self-start">Сохранить</button>
+</form>
+{% endblock %}

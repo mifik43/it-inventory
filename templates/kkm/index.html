@@ -1,0 +1,16 @@
+{% extends 'kkm/base.html' %}
+
+{% block content %}
+    <main x-data="dashboard()" class="py-3">
+    {% include 'kkm/components/header.html' %}
+    {% include 'kkm/components/table.html' %}
+    {% include 'kkm/components/modal_device.html' %}
+    {% include 'kkm/components/modal_logs.html' %}
+    {% include 'kkm/components/modal_history.html' %}
+    {% if can_manage_kkm %}{% include 'kkm/components/modal_manage.html' %}{% endif %}
+    {% include 'kkm/components/modal_fn.html' %}
+    {% include 'kkm/components/modal_correction.html' %}
+    {% include 'kkm/components/modal_shifts.html' %}
+    {% include "kkm/components/modal_system_logs.html" %}
+    </main>
+{% endblock %}

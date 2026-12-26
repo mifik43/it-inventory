@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Мониторинг ККМ · IT Inventory</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261226') }}">
+    <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/theme-toggle.js', v='20261226') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/kkm/base.css', v='20261226') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
+</head>
+<body class="kkm-shell bg-slate-900 text-slate-100 min-h-screen font-sans">
+    <header class="kkm-workspace-bar">
+        <a class="kkm-back-link" href="/">← IT Inventory</a>
+        <span class="kkm-workspace-title">Мониторинг ККМ</span>
+        <button type="button" id="themeToggle" class="theme-toggle" aria-label="Переключить тему"><span id="themeIcon" data-text-icon aria-hidden="true">☾</span></button>
+    </header>
+    {% block content %}{% endblock %}
+    {% if request.endpoint in ['kkm.index', 'kkm.cards'] %}
+    <script src="{{ url_for('static', filename='kkm/js/dashboard.js', v='20261223') }}"></script>
+    {% endif %}
+</body>
+</html>

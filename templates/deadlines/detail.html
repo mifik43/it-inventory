@@ -1,0 +1,62 @@
+{% extends 'base/base.html' %}
+{% block title %}{{ row.title }} · Сроки и ТО{% endblock %}
+{% macro tokens() %}
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<input type="hidden" name="version" value="{{ row.version }}">
+{% endmacro %}
+{% block content %}
+<div class="d-flex flex-wrap gap-3"><a href="{{ url_for('deadlines.index') }}">← Сроки и ТО</a>{% if row.device and row.device.organization_id == row.organization_id and row.kind in ('maintenance', 'warranty', 'replacement') %}<a href="{{ url_for('deadlines.assets', q=row.device.name) }}">План по технике</a>{% endif %}</div>
+<section class="card my-3 p-3 gap-2">
+    <div>{{ row.organization.name }} · {{ kinds[row.kind] }} {{ '· Архив' if row.archived }}</div>
+    <h1 class="h3">{{ row.title }}</h1>
+    <strong class="{{ 'text-danger' if not row.archived and row.due_on < today }}">Срок {{ row.due_on.strftime('%d.%m.%Y') }}</strong>
+    {% if row.owner %}<div>Ответственный — {{ row.owner }}</div>{% endif %}
+    {% if show_sites and row.site and row.site.organization_id == row.organization_id %}
+    <a href="{{ url_for('sites.detail', site_id=row.site_id) }}">{{ row.site.name }}</a>
+    {% endif %}
+    {% if row.device and row.device.organization_id == row.organization_id %}
+    <a href="{{ url_for('devices.card', device_id=row.device_id) }}">{{ row.device.name }}</a>
+    {% endif %}
+    {% if row.kind == 'maintenance' %}
+    <div>{{ 'Интервал в днях — ' ~ row.interval_days if row.interval_days else 'Разовая работа' }}</div>
+    {% endif %}
+    <div data-ui="max-height-300px-overflow-y-auto-white-space-pre-wrap">{{ row.note or '' }}</div>
+    {% if manage %}
+    <form method="post">
+        {{ tokens() }}
+        {% if not row.archived %}<a class="btn btn-outline-primary" href="{{ url_for('deadlines.edit', record_id=row.id) }}">Изменить</a>{% endif %}
+        <button class="btn btn-outline-secondary" name="action" value="{{ 'restore' if row.archived else 'archive' }}">{{ 'Восстановить' if row.archived else 'В архив' }}</button>
+    </form>
+    {% endif %}
+</section>
+{% if manage and not row.archived %}
+{% set work = row.kind in ('maintenance', 'replacement') %}
+<form method="post" class="card p-3 gap-3 mb-3" enctype="multipart/form-data">
+    {{ tokens() }}
+    {% if row.kind == 'replacement' %}
+    <strong>После подтверждения план замены попадёт в архив. Состояние устройства и склад не изменятся автоматически.</strong>
+    {% elif work %}
+    <strong>{{ 'При выполнении сегодня следующий срок — ' ~ next_due.strftime('%d.%m.%Y') if next_due else 'После выполнения запись перейдёт в архив' }}</strong>
+    {% else %}
+    <label>Новый срок <input class="form-control" type="date" name="due_on" {{ 'required' if row.kind in ('domain', 'warranty') }}></label>
+    {% if row.kind == 'tls' %}
+    <label>Публичный сертификат PEM или DER вместо даты (до 64 КБ, без ключа)
+        <input class="form-control" type="file" name="certificate">
+    </label>
+    {% endif %}
+    {% endif %}
+    <label>{{ 'Результат замены' if row.kind == 'replacement' else 'Выполненные работы' if work else 'Комментарий' }}
+        <textarea class="form-control" name="result" maxlength="2000" {{ 'required' if work }}>{{ request.form.get('result', '') }}</textarea>
+    </label>
+    <button class="btn btn-primary align-self-start" name="action" value="complete">{{ 'Подтвердить замену' if row.kind == 'replacement' else 'Отметить выполнение' if work else 'Продлить' }}</button>
+</form>
+{% endif %}
+<h2 class="h5">История</h2>
+{% for item in history %}
+<article class="border-top py-2">
+    <small class="text-muted">{{ item.created_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ item.author.display_name if item.author else 'Удалённый пользователь' }}</small>
+    <div><strong>{{ item.action }}</strong> · {{ item.old_due.strftime('%d.%m.%Y') if item.old_due else '—' }} → {{ item.new_due.strftime('%d.%m.%Y') if item.new_due else '—' }}</div>
+    {% if item.result %}<div data-ui="max-height-300px-overflow-y-auto-white-space-pre-wrap">{{ item.result }}</div>{% endif %}
+</article>
+{% endfor %}
+{% endblock %}

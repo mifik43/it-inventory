@@ -3,9 +3,9 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2>Программное обеспечение</h2>
-    {% if session.role == 'admin' %}
+    
         <a href="{{ url_for('cubes.add_cube') }}" class="btn btn-primary">Добавить программу</a>
-    {% endif %}
+    
 </div>
 
 <form method="GET" action="{{ url_for('cubes.cube_search') }}" class="mb-4">
@@ -22,15 +22,15 @@
             <tr>
                 <th>Программа</th>
                 <th>Услуга</th>
+                    <th>Лицензия</th>
                 <th>Договор</th>
+                    <th>Пользователи</th>
                 <th>Стоимость</th>
                 <th>Объект</th>
                 <th>Город</th>
                 <th>Статус</th>
                 <th>Контакты</th>
-                {% if session.role == 'admin' %}
                     <th>Действия</th>
-                {% endif %}
             </tr>
         </thead>
         <tbody>
@@ -58,10 +58,12 @@
                     {% endif %}
                 </td>
                 <td>
-                    <span class="badge bg-info">{{ cube.users_count }} </span>
+                    <span class="badge bg-info">{{ cube.users_count if cube.users_count is not none else '—' }}</span>
                 </td>
                 <td>
-                    {% if cube.price and cube.price > 0 %}
+                    {% if cube.price is none %}
+                        Не указана
+                    {% elif cube.price != 0 %}
                         {{ "₽{:,.2f}".format(cube.price).replace(',', ' ') }}
                     {% else %}
                         Бесплатно
@@ -91,17 +93,18 @@
                         ✉️ {{ cube.email }}
                     {% endif %}
                 </td>
-                {% if session.role == 'admin' %}
                     <td>
                         <a href="{{ url_for('cubes.edit_cube', cube_id=cube.id) }}" class="btn btn-sm btn-outline-primary">Редактировать</a>
-                        <a href="{{ url_for('cubes.delete_cube', cube_id=cube.id) }}" class="btn btn-sm btn-outline-danger" 
-                           onclick="return confirm('Удалить программу?')">Удалить</a>
+                        <form method="POST" action="{{ url_for('cubes.delete_cube', cube_id=cube.id) }}" class="d-inline"
+                              data-confirm="Удалить программу?" onsubmit="return confirm(this.dataset.confirm)">
+                            {% include 'base/browser_csrf_input.html' %}
+                            <button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button>
+                        </form>
                     </td>
-                {% endif %}
             </tr>
             {% else %}
             <tr>
-                <td colspan="{% if session.role == 'admin' %}12{% else %}11{% endif %}" class="text-center">Программа не найдены</td>
+                <td  class="text-center">Программа не найдены</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -113,11 +116,9 @@
         <a href="{{ url_for('export_data', data_type='cubes.cubes') }}" class="btn btn-success me-2">
             <i class="bi bi-download"></i> Экспорт в Excel
         </a>
-        {% if session.role == 'admin' %}
         <a href="{{ url_for('import_data', data_type='cubes.cubes') }}" class="btn btn-primary me-2">
             <i class="bi bi-upload"></i> Импорт из Excel
         </a>
-        {% endif %}
         <a href="{{ url_for('cubes.add_cube') }}" class="btn btn-primary">
             <i class="bi bi-plus-circle"></i> Добавить программу
         </a>
@@ -135,9 +136,8 @@
                     <li><strong>Всего программ:</strong> {{ cubes|length }}</li>
                     <li><strong>Активных:</strong> {{ cubes|selectattr('status', 'equalto', 'Активен')|list|length }}</li>
                     <li><strong>Общая стоимость:</strong> 
-                        {{ "₽{:,.2f}".format(cubes|sum(attribute='price')).replace(',', ' ') }}
+                        {{ "₽{:,.2f}".format(cubes|rejectattr('price', 'none')|sum(attribute='price')).replace(',', ' ') }}
                     </li>
-                    <!--<li><strong>Всего лицензий:</strong> {{ cubes|sum(attribute='users_count') }}</li>-->
                 </ul>
             </div>
         </div>

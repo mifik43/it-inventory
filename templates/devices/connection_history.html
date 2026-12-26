@@ -1,0 +1,53 @@
+{% extends 'base/base.html' %}
+{% from 'warehouse/fields.html' import pagination %}
+{% block title %}Журнал удалённых подключений{% endblock %}
+{% block content %}
+<header class="d-flex justify-content-between align-items-center gap-2 flex-wrap mb-3">
+    <h1 class="h3 mb-0">Журнал удалённых подключений</h1>
+    <a class="btn btn-outline-primary" href="{{ url_for('devices.connections') }}">К подключениям</a>
+</header>
+<p class="text-muted">Запуск означает выдачу временной ссылки Guacamole, а не успешную авторизацию на удалённом устройстве.
+    TCP-проверка выполняется с сервера IT Inventory без пароля и не подтверждает доступ с узла guacd.
+    {% if not audit %}Показаны только ваши действия в доступных организациях.{% endif %}</p>
+<form class="d-flex gap-2 flex-wrap mb-3">
+    <input class="form-control flex-grow-1 w-auto" name="q" value="{{ term }}" maxlength="100" placeholder="Устройство, профиль, адрес, пользователь" aria-label="Поиск по журналу">
+    <select name="organization" class="form-select w-auto" aria-label="Организация">
+        <option value="">Все доступные организации</option>
+        {% for id, name in names.items() %}
+        <option value="{{ id }}" {% if id|string == org_id %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+    </select>
+    <select name="kind" class="form-select w-auto" aria-label="Тип события">
+        <option value="">Все события</option>
+        <option value="launch" {% if kind == 'launch' %}selected{% endif %}>Запуск через Guacamole</option>
+        <option value="diagnostic" {% if kind == 'diagnostic' %}selected{% endif %}>TCP-проверка</option>
+    </select>
+    <select name="protocol" class="form-select w-auto" aria-label="Протокол">
+        <option value="">Все протоколы</option>
+        {% for key in protocols %}<option value="{{ key }}" {% if protocol == key %}selected{% endif %}>{{ key|upper }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-primary">Найти</button>
+    <a class="btn btn-link" href="{{ url_for('devices.connection_history') }}">Сбросить</a>
+</form>
+<div class="card">
+<div class="table-responsive">
+    <table class="table align-middle mb-0">
+        <thead><tr><th>Время (UTC)</th><th>Пользователь</th><th>Организация</th><th>Устройство / профиль</th><th>Событие</th><th>Результат</th></tr></thead>
+        <tbody>
+        {% for event in page.items %}
+        <tr>
+            <td class="text-nowrap">{{ event.created_at.strftime('%d.%m.%Y %H:%M:%S') }}</td>
+            <td>{{ event.actor }}</td>
+            <td>{{ names.get(event.organization_id, '—') }}</td>
+            <td class="text-break"><strong>{{ event.device_name }}</strong> · {{ event.profile_name }}<br><small class="text-muted">{{ event.protocol }} · {{ event.hostname }} · порт {{ event.port }}</small></td>
+            <td>{{ 'TCP-проверка' if event.kind == 'diagnostic' else 'Запуск' }}</td>
+            <td><span class="badge {{ 'bg-success' if event.outcome == 'tcp_open' else 'bg-primary' if event.outcome == 'launch_issued' else 'bg-warning text-dark' }}">{{ labels.get(event.outcome, 'Неизвестный результат') }}</span>
+                {% if event.duration_ms is not none %}<small class="text-muted">{{ event.duration_ms }} мс</small>{% endif %}</td>
+        </tr>
+        {% else %}<tr><td colspan="6" class="text-muted p-3">Нет событий по выбранным условиям.</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+</div>
+{{ pagination(page, 'devices.connection_history', organization=org_id, kind=kind, protocol=protocol, q=term) }}
+{% endblock %}

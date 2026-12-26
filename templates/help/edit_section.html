@@ -1,0 +1,60 @@
+{% extends "base/base.html" %}
+{% block title %}{{ 'Редактировать' if section else 'Создать' }} раздел справки{% endblock %}
+{% block content %}
+<div class="container">
+    <a href="{{ url_for('help.index') }}">← Все разделы</a>
+    <h1 class="h3 my-3">{{ self.title() }}</h1>
+    {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+    {% if built_in %}<p class="alert alert-info">Правки встроенного раздела сохраняются при перезапуске и обновлениях. Чтобы снова использовать актуальный встроенный текст, нажмите «Восстановить встроенную версию».</p>{% endif %}
+    <form method="post" class="card p-3 p-md-4 gap-3" id="helpForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        {% if not section %}
+        <label>Ключ раздела *
+            <input type="text" class="form-control" name="key" maxlength="100" pattern="[a-z][a-z0-9_]*" required value="{{ submitted.get('key', '') }}" placeholder="internal_policy">
+            <small class="text-muted">Латинские строчные буквы, цифры и подчёркивание. Дополнительные инструкции предназначены для обычных авторизованных пользователей, не помещайте сюда секреты.</small>
+        </label>
+        {% endif %}
+        <label>Название *<input class="form-control" name="title" maxlength="200" required value="{{ submitted.get('title', section.title if section else '') }}"></label>
+        <label>Иконка Bootstrap Icons<input class="form-control" name="icon" maxlength="100" pattern="bi-[a-z0-9\-]+" value="{{ submitted.get('icon', section.icon if section else 'bi-question-circle') }}" placeholder="bi-question-circle"></label>
+        <label>Краткое описание<textarea class="form-control" name="description" rows="2" maxlength="2000">{{ submitted.get('description', section.description or '' if section else '') }}</textarea></label>
+        <h2 class="h5 mb-0">Подразделы</h2>
+        <p class="small text-muted mb-0">Только обычный текст. Не вставляйте пароли, токены или персональные данные. Порядок соответствует форме.</p>
+        <div id="blocksContainer" class="d-grid gap-2">
+            {% for b in blocks %}
+            <div class="card p-3 block-item">
+                <div class="d-flex gap-2 mb-2">
+                    <input class="form-control" name="block_title[]" maxlength="300" placeholder="Заголовок" aria-label="Заголовок подраздела" value="{{ b.title }}">
+                    <button type="button" class="btn btn-outline-danger" data-remove-block aria-label="Удалить подраздел"><i class="bi bi-trash"></i></button>
+                </div>
+                <textarea class="form-control" name="block_content[]" rows="3" maxlength="20000" placeholder="Текст" aria-label="Текст подраздела">{{ b.content }}</textarea>
+            </div>
+            {% endfor %}
+        </div>
+        <button type="button" class="btn btn-outline-primary align-self-start" id="addHelpBlock"><i class="bi bi-plus-circle"></i> Добавить подраздел</button>
+        <div class="d-flex gap-2 flex-wrap"><button type="submit" class="btn btn-primary">Сохранить</button><a href="{{ url_for('help.index') }}" class="btn btn-secondary">Отмена</a></div>
+    </form>
+    {% if section %}
+    {% if built_in %}
+    <form class="mt-4" method="post" action="{{ url_for('help.reset_section', key=section.key) }}" onsubmit="return confirm('Заменить ручную версию текущей встроенной инструкцией?')">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="btn btn-outline-warning" type="submit">Восстановить встроенную версию</button>
+    </form>
+    {% else %}
+    <form class="mt-4" method="post" action="{{ url_for('help.delete_section', key=section.key) }}" onsubmit="return confirm('Удалить дополнительную инструкцию?')">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="btn btn-outline-danger" type="submit">Удалить раздел</button>
+    </form>
+    {% endif %}
+    {% endif %}
+</div>
+<template id="helpBlockTemplate">
+    <div class="card p-3 block-item">
+        <div class="d-flex gap-2 mb-2">
+            <input class="form-control" name="block_title[]" maxlength="300" placeholder="Заголовок" aria-label="Заголовок подраздела">
+            <button type="button" class="btn btn-outline-danger" data-remove-block aria-label="Удалить подраздел"><i class="bi bi-trash"></i></button>
+        </div>
+        <textarea class="form-control" name="block_content[]" rows="3" maxlength="20000" placeholder="Текст" aria-label="Текст подраздела"></textarea>
+    </div>
+</template>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/help-editor.js') }}"></script>{% endblock %}

@@ -1,0 +1,27 @@
+{% extends 'marketing/base.html' %}
+{% block title %}{{ 'Редактировать материал' if row else 'Новый материал' }}{% endblock %}
+{% block marketing_content %}
+<div class="marketing-form">
+    <a href="{{ url_for('marketing.content_detail',content_id=row.id) if row else url_for('marketing.index') }}">← Контент-план</a>
+    <h1 class="h3 my-3">{{ 'Редактировать материал' if row else 'Новый материал' }}</h1>
+    {% if not org %}{% include 'marketing/org_choice.html' %}{% else %}
+    <form method="post" class="card p-4">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="organization_id" value="{{ org.id }}">
+        {% if row %}<input type="hidden" name="version" value="{{ row.version }}">{% else %}<input type="hidden" name="request_key" value="{{ request_key }}">{% endif %}
+        <p class="text-muted">{{ org.name }}</p>
+        <div class="row g-3">
+            <label class="col-12 form-label">Название<input class="form-control" name="title" required maxlength="200" value="{{ row.title if row else '' }}" placeholder="Например, акция на выходные"></label>
+            <label class="col-md-6 form-label">Кампания<select name="campaign_id" class="form-select"><option value="">Без кампании</option>{% for c in campaign_choices %}<option value="{{ c.id }}" {% if selected_campaign==c.id|string %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
+            <label class="col-md-6 form-label">Ответственный<select name="assignee_id" class="form-select"><option value="">Не назначен</option>{% for person in staff %}<option value="{{ person.id }}" {% if row and row.assignee_id == person.id %}selected{% endif %}>{{ person.display_name }} · {{ person.username }}</option>{% endfor %}</select></label>
+            <label class="col-md-6 form-label">Канал<select name="channel" class="form-select" required>{% for key,label in channels.items() %}<option value="{{ key }}" {% if row and row.channel==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+            <label class="col-md-6 form-label">Формат<select name="format" class="form-select" required>{% for key,label in formats.items() %}<option value="{{ key }}" {% if row and row.format==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+            <label class="col-md-6 form-label">Срок подготовки<input type="date" name="due_on" class="form-control" value="{{ row.due_on.isoformat() if row and row.due_on else '' }}"></label>
+            <label class="col-md-6 form-label">План размещения (МСК)<input type="datetime-local" name="planned_at" class="form-control" value="{{ row.planned_at.isoformat(timespec='minutes') if row and row.planned_at else '' }}"></label>
+            <label class="col-12 form-label">Бриф / ТЗ<textarea class="form-control" name="brief" rows="4" maxlength="10000" placeholder="Цель, аудитория, предложение, требования к макету">{{ row.brief if row else '' }}</textarea></label>
+            <label class="col-12 form-label">Текст публикации<textarea class="form-control" name="body" rows="6" maxlength="30000" placeholder="Текст, подпись, хештеги, призыв к действию">{{ row.body if row else '' }}</textarea></label>
+            <label class="col-12 form-label">Ссылка на макет / материалы<input type="url" name="asset_url" class="form-control" maxlength="2048" placeholder="https://…" value="{{ row.asset_url if row else '' }}"></label>
+            <div class="col-12"><button class="btn btn-primary">{{ 'Сохранить изменения' if row else 'Создать черновик' }}</button></div>
+        </div>
+    </form>{% endif %}
+</div>
+{% endblock %}

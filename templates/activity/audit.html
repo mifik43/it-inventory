@@ -1,0 +1,51 @@
+{% extends 'base/base.html' %}
+{% from 'warehouse/fields.html' import pagination %}
+{% block title %}Журнал действий{% endblock %}
+{% block content %}
+<h1 class="h3">Журнал действий</h1>
+<p class="text-muted">События выбранной организации с момента включения журнала. Время московское.</p>
+<form class="card p-3 mb-3">
+    <div class="row g-2">
+        <label class="col-md-4">Раздел
+            <select class="form-select" name="resource">
+                <option value="">Все разделы</option>
+                {% for code, label in resources|dictsort(by='value') %}
+                <option value="{{ code }}" {{ 'selected' if filters.resource == code }}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="col-md-4">Действие
+            <select class="form-select" name="action">
+                <option value="">Все действия</option>
+                {% for code, label in actions.items() %}
+                <option value="{{ code }}" {{ 'selected' if filters.action == code }}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="col-md-4">Логин<input class="form-control" type="search" name="actor" maxlength="100" value="{{ filters.actor }}"></label>
+        <label class="col-md-3">Номер записи<input class="form-control" name="record" inputmode="numeric" maxlength="10" value="{{ filters.record }}"></label>
+        <label class="col-md-3">С<input class="form-control" type="date" name="start" value="{{ filters.start }}"></label>
+        <label class="col-md-3">По<input class="form-control" type="date" name="end" value="{{ filters.end }}"></label>
+        <div class="col-md-3 align-self-end"><button class="btn btn-primary">Найти</button><a class="btn btn-link" href="{{ url_for('audit.index') }}">Сбросить</a></div>
+    </div>
+</form>
+<p>Найдено событий · {{ page.total }}</p>
+<div class="card table-responsive">
+<table class="table table-hover mb-0 align-middle">
+    <thead><tr><th>Дата и время</th><th>Пользователь</th><th>Организация</th><th>Раздел</th><th>Запись</th><th>Действие</th></tr></thead>
+    <tbody>
+        {% for row in page.items %}
+        <tr>
+            <td class="text-nowrap">{{ (row.created_at + offset).strftime('%d.%m.%Y %H:%M:%S') }}</td>
+            <td>{{ row.actor }} · №{{ row.actor_id }}</td>
+            <td>{{ names.get(row.organization_id, '№' ~ row.organization_id) if row.organization_id else 'Без организации' }}</td>
+            <td>{{ resources.get(row.resource, row.resource) }}</td>
+            <td><a href="{{ url_for('audit.index', resource=row.resource, record=row.record_id) }}">№{{ row.record_id }}</a></td>
+            <td>{{ actions.get(row.action, row.action) }}</td>
+        </tr>
+        {% else %}<tr><td class="text-center p-4 text-muted" colspan="6">Событий по этим условиям нет</td></tr>{% endfor %}
+    </tbody>
+</table>
+</div>
+{{ pagination(page, 'audit.index', **filters) }}
+{% endblock %}

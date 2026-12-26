@@ -1,0 +1,128 @@
+<!-- МОДАЛЬНОЕ ОКНО: ИСТОРИЯ ОПЕРАЦИЙ (С ЦВЕТОВЫМ ТОНИРОВАНИЕМ И ИТОГАМИ) -->
+<div x-show="modalHistory.show" 
+     class="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-cloak>
+
+    <div class="bg-[#0e1422] border border-gray-800 rounded-2xl shadow-2xl w-full max-w-6xl flex flex-col max-h-[90vh] overflow-hidden"
+         @click.away="modalHistory.show = false">
+        
+        <!-- Шапка окна -->
+        <div class="px-5 py-3.5 border-b border-gray-800 flex items-center justify-between bg-gray-900/60">
+            <div class="flex items-center gap-2.5">
+                <span class="text-xl">📜</span>
+                <div>
+                    <h3 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                        <span>История операций</span>
+                        <template x-if="modalHistory.obj">
+                            <span class="text-xs text-indigo-400 font-semibold" x-text="'• ' + modalHistory.obj.city + ' — ' + modalHistory.obj.name"></span>
+                        </template>
+                    </h3>
+                    <p class="text-[11px] text-gray-400">Нативный журнал кассовых чеков и банковских транзакций KKM Server (/OperationsHistory/)</p>
+                </div>
+            </div>
+
+            <button @click="modalHistory.show = false" 
+                    class="text-gray-400 hover:text-white text-lg font-bold px-2 py-1 transition">✕</button>
+        </div>
+
+        <!-- Панель фильтра даты и компактная финансовая сводка -->
+        <div class="px-5 py-2.5 bg-gray-950/80 border-b border-gray-800 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 text-xs">
+            
+            <!-- Выбор дат (по умолчанию сегодня) -->
+            <div class="flex items-center gap-2 text-gray-400">
+                <span class="text-[11px] font-semibold text-gray-500 uppercase">Период:</span>
+                <input type="date" 
+                       x-model="modalHistory.dateFrom" 
+                       class="bg-gray-900 border border-gray-700 text-gray-200 text-xs rounded-lg px-2 py-1 focus:outline-none focus:border-indigo-500">
+                <span class="text-gray-600">—</span>
+                <input type="date" 
+                       x-model="modalHistory.dateTo" 
+                       class="bg-gray-900 border border-gray-700 text-gray-200 text-xs rounded-lg px-2 py-1 focus:outline-none focus:border-indigo-500">
+                
+                <button @click="modalHistory.dateFrom = new Date().toISOString().split('T')[0]; modalHistory.dateTo = new Date().toISOString().split('T')[0];"
+                        class="px-2 py-1 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded text-[11px] transition">
+                    Сегодня
+                </button>
+                <button @click="modalHistory.dateFrom = ''; modalHistory.dateTo = '';"
+                        class="px-2 py-1 bg-gray-800/60 hover:bg-gray-700 text-gray-400 rounded text-[11px] transition">
+                    Все
+                </button>
+            </div>
+
+            <!-- Ненавязчивая текстовая сводка за день (без лишних плашек и эмодзи) -->
+            <div class="flex items-center gap-3 font-mono text-[11px] text-gray-400 justify-start md:justify-end">
+                <div>Чеки: <strong class="text-white" x-text="getHistoryTotals().checksSum + ' ₽'"></strong></div>
+                <span class="text-gray-700">•</span>
+                <div>Безнал: <strong class="text-emerald-400" x-text="getHistoryTotals().cardSum + ' ₽'"></strong></div>
+                <span class="text-gray-700">•</span>
+                <div>Нал: <strong class="text-amber-400" x-text="getHistoryTotals().cashSum + ' ₽'"></strong></div>
+            </div>
+
+        </div>
+
+        <!-- Контент / Таблица операций -->
+        <div class="p-4 bg-[#0a0e17] flex-1 overflow-y-auto font-mono text-xs text-gray-300 space-y-1 select-text">
+            
+            <template x-if="modalHistory.loading">
+                <div class="text-center py-16 text-gray-500">
+                    <span class="animate-spin inline-block text-2xl">🔄</span>
+                    <p class="text-xs mt-2">Загрузка истории операций с кассы...</p>
+                </div>
+            </template>
+
+            <template x-if="!modalHistory.loading && filteredHistoryRows().length <= 1">
+                <div class="text-center py-16 text-gray-500 font-sans">
+                    <p class="text-sm">За выбранный период операций не найдено</p>
+                    <p class="text-xs text-gray-600 mt-1">Попробуйте нажать кнопку «Все» или изменить дату</p>
+                </div>
+            </template>
+
+            <template x-if="!modalHistory.loading && filteredHistoryRows().length > 1">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-[11px] border-collapse">
+                        <!-- Шапка таблицы KKM Server -->
+                        <thead>
+                            <tr class="bg-gray-950 text-gray-400 font-sans font-bold uppercase text-[10px] border-b border-gray-800 select-none">
+                                <template x-for="(cell, cIdx) in filteredHistoryRows()[0]" :key="cIdx">
+                                    <th class="px-3 py-2" x-text="cell"></th>
+                                </template>
+                            </tr>
+                        </thead>
+                        <!-- Строки с тонированием фона -->
+                        <tbody class="divide-y divide-gray-800/40">
+                            <template x-for="(row, rIdx) in filteredHistoryRows().slice(1)" :key="rIdx">
+                                <tr class="transition" :class="getHistoryRowStyle(row, rIdx + 1, filteredHistoryRows())">
+                                    <template x-for="(cell, cIdx) in row" :key="cIdx">
+                                        <td class="px-3 py-1.5 whitespace-nowrap" x-text="cell"></td>
+                                    </template>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </template>
+
+        </div>
+
+        <!-- Подвал окна -->
+        <div class="px-5 py-2.5 bg-gray-950 border-t border-gray-800 flex justify-between items-center text-[11px] text-gray-500 font-sans">
+            <div class="flex items-center gap-3">
+                <span>Записей: <strong class="text-gray-300 font-mono" x-text="Math.max(0, filteredHistoryRows().length - 1)"></strong></span>
+                <span class="text-gray-700">•</span>
+                <span class="flex items-center gap-1.5 text-[10px]">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500/80"></span> Безнал
+                    <span class="w-2 h-2 rounded-full bg-amber-500/80 ml-1"></span> Нал
+                    <span class="w-2 h-2 rounded-full bg-red-500 ml-1"></span> Потенциальная аномалия
+                </span>
+            </div>
+            <button @click="modalHistory.show = false" 
+                    class="px-3 py-1 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded text-xs transition">
+                Закрыть
+            </button>
+        </div>
+
+    </div>
+</div>

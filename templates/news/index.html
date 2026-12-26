@@ -1,0 +1,66 @@
+{% extends 'base/base.html' %}
+{% block title %}Корпоративные новости{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+    <div>
+        <h1 class="h3 mb-1"><i class="bi bi-newspaper me-2 text-primary"></i>Корпоративные новости</h1>
+        <p class="text-muted mb-0">Объявления выбранной организации и новости для всех сотрудников.</p>
+    </div>
+    {% if can_create %}
+    <a class="btn btn-primary" href="{{ url_for('news.create') }}"><i class="bi bi-plus-lg me-1"></i>Создать новость</a>
+    {% endif %}
+</header>
+<nav class="nav nav-pills flex-wrap gap-1 mb-3" aria-label="Ленты новостей">
+    {% for key, label in feeds.items() %}
+    <a class="nav-link {{ 'active' if key == feed else '' }}" {% if key == feed %}aria-current="page"{% endif %}
+       href="{{ url_for('news.index', feed=key, q=term) }}">{{ label }}</a>
+    {% endfor %}
+</nav>
+<form method="get" class="d-flex flex-wrap gap-2 mb-3" role="search">
+    <input type="hidden" name="feed" value="{{ feed }}">
+    <input type="search" class="form-control flex-grow-1 w-auto" aria-label="Поиск по новостям"
+           placeholder="Найти по заголовку или тексту" name="q" value="{{ term }}" maxlength="100">
+    <button class="btn btn-outline-primary" type="submit">Найти</button>
+    {% if term %}<a class="btn btn-link" href="{{ url_for('news.index', feed=feed) }}">Сбросить</a>{% endif %}
+</form>
+<p class="text-muted small" role="status">Найдено записей: {{ page.total }}</p>
+<div class="row g-3">
+    {% for post in page.items %}
+    <article class="col-12 col-xl-6">
+        <div class="card h-100 {% if post.pinned %}border-primary{% endif %}">
+            <div class="card-body d-flex flex-column">
+                <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                    {% if post.organization_id is none %}
+                    <span class="badge bg-primary"><i class="bi bi-megaphone"></i> Общая новость</span>
+                    {% else %}
+                    <span class="badge bg-secondary">{{ post.organization.name }}</span>
+                    {% endif %}
+                    {% if post.pinned %}<span class="badge bg-warning text-dark"><i class="bi bi-pin-angle-fill"></i> Закреплено</span>{% endif %}
+                    {% if not post.published_at %}<span class="badge bg-secondary">Черновик</span>{% endif %}
+                </div>
+                <h2 class="h5" data-ui="news-title"><a href="{{ url_for('news.detail', post_id=post.id) }}">{{ post.title }}</a></h2>
+                <p data-ui="news-preview">{{ post.body|truncate(240, true, '…') }}</p>
+                <div class="mt-auto d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                    <small class="text-muted">{{ post.author_name }} · {{ moscow(post.published_at or post.updated_at) }}</small>
+                    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('news.detail', post_id=post.id) }}">Читать</a>
+                </div>
+            </div>
+        </div>
+    </article>
+    {% else %}
+    <div class="col-12">
+        <div class="card text-center p-5 text-muted">
+            <i class="bi bi-newspaper fs-2"></i>
+            <p class="mt-2 mb-0">{{ 'Черновиков пока нет.' if feed == 'drafts' else 'В этой ленте пока нет записей.' }}</p>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% if page.pages > 1 %}
+<nav class="d-flex flex-wrap justify-content-center align-items-center gap-2 mt-4" aria-label="Страницы новостей">
+    {% if page.has_prev %}<a class="btn btn-outline-secondary" href="{{ url_for('news.index', feed=feed, q=term, page=page.prev_num) }}">← Назад</a>{% endif %}
+    <span>{{ page.page }} из {{ page.pages }}</span>
+    {% if page.has_next %}<a class="btn btn-outline-secondary" href="{{ url_for('news.index', feed=feed, q=term, page=page.next_num) }}">Вперёд →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

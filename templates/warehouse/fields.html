@@ -1,0 +1,30 @@
+{% macro pagination(page, endpoint) %}
+{% if page.pages > 1 %}
+<nav class="stock-line mt-3" aria-label="Страницы">
+    {% if page.has_prev %}<a href="{{ url_for(endpoint, page=page.prev_num, **kwargs) }}">← Назад</a>{% endif %}
+    <span>{{ page.page }} из {{ page.pages }}</span>
+    {% if page.has_next %}<a href="{{ url_for(endpoint, page=page.next_num, **kwargs) }}">Вперёд →</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}
+
+{% macro text_input(key, title, size=200, required=false, initial='', hint='') %}
+<label class="form-label" for="{{ key }}">{{ title }}</label>
+<input class="form-control" id="{{ key }}" name="{{ key }}" value="{{ request.form.get(key, initial) }}" placeholder="{{ hint }}" maxlength="{{ size }}" {% if required %}required{% endif %}>
+{% endmacro %}
+
+{% macro amount(key, title, value='', minimum=0) %}
+<label class="form-label" for="{{ key }}">{{ title }}</label>
+<input class="form-control" type="number" step="1" min="{{ minimum }}" max="999999999" id="{{ key }}" name="{{ key }}" value="{{ request.form.get(key, value) }}" required>
+{% endmacro %}
+
+{% macro note(required=false) %}
+<label class="form-label" for="note">{{ 'Причина' if required else 'Комментарий или номер документа' }}</label>
+<textarea class="form-control" rows="2" name="note" id="note" maxlength="2000" {% if required %}required{% endif %}>{{ request.form.get('note', '') }}</textarea>
+{% endmacro %}
+
+{% macro balance(item) %}
+<div class="fw-bold {{ 'text-danger' if item.quantity <= item.minimum }}">{{ item.quantity }} {{ item.unit }}</div>
+<span class="small text-muted">Минимум {{ item.minimum }} {{ item.unit }}</span>
+{% if item.quantity <= item.minimum %}<span class="badge bg-warning text-dark">Пополнить</span>{% endif %}
+{% endmacro %}

@@ -1,0 +1,64 @@
+<div x-show="modalFn.show" x-cloak class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-5xl p-6 shadow-2xl relative max-h-[90vh] flex flex-col" @click.outside="modalFn.show = false">
+        <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-3">
+            <div>
+                <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                    📅 Мониторинг Фискальных Накопителей (ФН)
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">Сроки окончания действия ФН на кассах АТОЛ (сортировка по срочности)</p>
+            </div>
+            <button @click="modalFn.show = false" class="text-slate-400 hover:text-white text-xl">&times;</button>
+        </div>
+
+        <div class="overflow-y-auto border border-slate-700 rounded-lg flex-1">
+            <table class="w-full text-left text-xs text-slate-300">
+                <thead class="bg-slate-900 text-slate-400 uppercase font-mono border-b border-slate-700 sticky top-0">
+                    <tr>
+                        <th class="p-3">Площадка</th>
+                        <th class="p-3">Модель ККТ</th>
+                        <th class="p-3">Заводской № ККТ</th>
+                        <th class="p-3">Номер ФН</th>
+                        <th class="p-3">Дата сгорания ФН</th>
+                        <th class="p-3 text-right">Осталось дней</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-700/50">
+                    <template x-for="item in fnList" :key="item.id">
+                        <tr :class="{
+                                'bg-rose-950/50 text-rose-200 font-bold border-l-4 border-rose-500': item.daysLeft <= 14,
+                                'bg-amber-950/40 text-amber-200 font-semibold border-l-4 border-amber-500': item.daysLeft > 14 && item.daysLeft <= 30,
+                                'hover:bg-slate-750': item.daysLeft > 30
+                            }">
+                            <td class="p-3 font-semibold text-white" x-text="item.city + ' - ' + item.name"></td>
+                            <td class="p-3" x-text="item.devName"></td>
+                            <td class="p-3 font-mono" x-text="item.kktNumber || '-'"></td>
+                            <td class="p-3 font-mono text-slate-400" x-text="item.fnNumber || '-'"></td>
+                            <td class="p-3 font-mono font-bold" x-text="item.formattedEnd"></td>
+                            <td class="p-3 text-right font-mono">
+                                <span class="px-2 py-1 rounded text-xs" 
+                                      :class="{
+                                          'bg-rose-600 text-white font-bold': item.daysLeft <= 14,
+                                          'bg-amber-600 text-white font-bold': item.daysLeft > 14 && item.daysLeft <= 30,
+                                          'bg-slate-700 text-slate-300': item.daysLeft > 30
+                                      }"
+                                      x-text="item.daysLeft <= 0 ? 'ИСТЕК!' : item.daysLeft + ' дн.'"></span>
+                            </td>
+                        </tr>
+                    </template>
+                    <tr x-show="fnList.length === 0">
+                        <td colspan="6" class="p-6 text-center text-slate-500 italic">Фискальные регистраторы с зарегистрированным ФН не найдены</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="mt-4 flex justify-between items-center border-t border-slate-700 pt-3 text-xs text-slate-400">
+            <div class="flex items-center gap-4">
+                <span class="flex items-center gap-1.5"><span class="w-3 h-3 bg-rose-500 rounded"></span> Критично (&lt; 14 дней)</span>
+                <span class="flex items-center gap-1.5"><span class="w-3 h-3 bg-amber-500 rounded"></span> Скоро замена (&lt; 30 дней)</span>
+                <span class="flex items-center gap-1.5"><span class="w-3 h-3 bg-slate-600 rounded"></span> В норме (&gt; 30 дней)</span>
+            </div>
+            <button @click="modalFn.show = false" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded">Закрыть</button>
+        </div>
+    </div>
+</div>

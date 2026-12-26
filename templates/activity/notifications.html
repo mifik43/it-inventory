@@ -1,0 +1,25 @@
+{% extends 'base/base.html' %}
+{% from 'warehouse/fields.html' import pagination %}
+{% block title %}Центр уведомлений{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Центр уведомлений</h1>
+<section class="card mb-4 p-3">
+    <h2 class="h5">Непрочитанные · {{ page.total if page else 0 }}</h2>
+    {% for row in (page.items if page else []) %}
+    {% set ticket = row.kind == 'ticket' %}
+    <article class="d-flex flex-wrap gap-2 align-items-center border-top py-2">
+        <div class="me-auto text-break">
+            <small class="text-muted">{{ 'Заявка' if ticket else 'Документ' }} №{{ row.target }} · {{ (row.sent + offset).strftime('%d.%m.%Y %H:%M') }} МСК</small>
+            <div><a href="{{ url_for('helpdesk.detail', ticket_id=row.target) if ticket else url_for('documents.view', doc_id=row.target) }}">{{ row.message }}</a></div>
+        </div>
+        <form method="post" action="{{ url_for('helpdesk.read', ticket_id=row.target) if ticket else url_for('documents.read_notification', notification_id=row.version) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <input type="hidden" name="version" value="{{ row.version }}">
+            <button class="btn btn-sm btn-outline-primary">Прочитать и открыть</button>
+        </form>
+    </article>
+    {% else %}<p class="text-muted mb-0">Новых уведомлений на этой странице нет.</p>{% endfor %}
+    {% if page %}{{ pagination(page, 'notifications.index') }}{% endif %}
+</section>
+{% include 'dashboard/reminders.html' %}
+{% endblock %}

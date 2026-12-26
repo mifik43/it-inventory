@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Наклейки · IT Inventory</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/inventory-print.css') }}">
+</head>
+<body>
+    <header>
+        <a href="{{ url_for('inventory.labels') }}">← К списку</a>
+        <p>{% if kind == 'qr' %}Проверьте адрес на телефоне перед печатью — {{ origin }}.{% else %}Штрихкод Code 128.{% endif %} Выберите A4, масштаб 100% и отключите колонтитулы.</p>
+        <button type="button" disabled onclick="window.print()">Печать ({{ devices|length }})</button>
+        <span role="alert"></span>
+    </header>
+    <main class="{{ kind }}">
+        {% for device in devices %}
+        <article>
+            <img src="{{ url_for('inventory.png', device_id=device.id, kind=kind) }}" alt="{{ kind }} {{ tag(device.id) }}">
+            <div>
+                <strong>{{ tag(device.id) }}</strong>
+                <span>{{ device.name }}</span>
+                {% if device.serial_number %}<small>S/N {{ device.serial_number }}</small>{% endif %}
+            </div>
+        </article>
+        {% endfor %}
+    </main>
+    <script>
+        window.addEventListener('load', () => {
+            if (Array.from(document.images).every(img => img.naturalWidth)) {
+                document.querySelector('button').disabled = false;
+            } else {
+                document.querySelector('[role=alert]').textContent = 'Часть кодов не загрузилась. Обновите страницу перед печатью.';
+            }
+        });
+    </script>
+</body>
+</html>

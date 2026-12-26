@@ -64,7 +64,11 @@ def test_save_and_read_role_permissions(app_and_db):
 
 
 def test_save_roles_to_user_and_read_roles_for_user(app_and_db):
+    from models import User
+
     app, db_session = app_and_db
+    user = User(username='role-test', password_hash='unused')
+    db_session.add(user)
 
     role1 = Role(id=None, name='RoleA', description='Role A', permissions={Permissions.users_read})
     role2 = Role(id=None, name='RoleB', description='Role B', permissions={Permissions.users_manage})
@@ -72,9 +76,9 @@ def test_save_roles_to_user_and_read_roles_for_user(app_and_db):
     save_role(role1, db=db_session, commit=True)
     save_role(role2, db=db_session, commit=True)
 
-    save_roles_to_user_by_id(user_id=42, role_ids=[role1.id, role2.id], db=db_session, commit=True)
+    save_roles_to_user_by_id(user_id=user.id, role_ids=[role1.id, role2.id], db=db_session, commit=True)
 
-    roles = read_roles_for_user(42, db=db_session)
+    roles = read_roles_for_user(user.id, db=db_session)
     assert len(roles) == 2
 
     role_names = {r.name for r in roles}

@@ -1,0 +1,32 @@
+{% extends 'base/base.html' %}
+{% block title %}План закупок{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <h1 class="mb-0">План закупок</h1><a class="btn btn-outline-secondary" href="{{ url_for('expenses.report', org=org.id, month=month) }}">К бюджету</a>
+</div>
+<p>{{ org.name }} · Это внутренний план, а не отправка заказов поставщикам или оплата.</p>
+<form method="get" class="row g-2 align-items-end mb-3">
+  <label class="col-12 col-sm-auto">Плановый месяц<input type="month" name="month" value="{{ month }}" class="form-control" required></label>
+  <label class="col-12 col-sm-auto">Статус<select name="status" class="form-select"><option value="">Все</option>{% for key, label in statuses.items() %}<option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <div class="col-auto"><button class="btn btn-primary">Показать</button></div>
+</form>
+{% if can_manage %}<details class="card mb-3"><summary class="card-header">Новая закупка</summary>
+<form class="card-body row g-3" method="post" action="{{ url_for('expenses.purchase_add', org_id=org.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="key" value="{{ key }}"><input type="hidden" name="month" value="{{ month }}">
+  <label class="col-12 col-md-6">Что закупаем<input class="form-control" name="title" maxlength="200" required></label>
+  <label class="col-12 col-md-6">Поставщик (необязательно)<input class="form-control" name="supplier" maxlength="200"></label>
+  <label class="col-12 col-md-4">Категория<select class="form-select" name="category">{% for key, label in categories.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+  <label class="col-12 col-md-4">Плановая сумма, ₽<input class="form-control" name="amount" inputmode="decimal" required></label>
+  <label class="col-12">Обоснование<input class="form-control" name="reason" maxlength="250" required></label>
+  <div><button class="btn btn-primary">Добавить в план</button></div>
+</form></details>{% endif %}
+<div class="card"><div class="table-responsive"><table class="table align-middle mb-0">
+  <thead><tr><th>№ / Название</th><th>Категория</th><th>Поставщик</th><th>План, ₽</th><th>Статус</th></tr></thead>
+  <tbody>{% for row in pagination.items %}<tr><td><a href="{{ url_for('expenses.purchase_detail', org_id=org.id, purchase_id=row.id) }}">№{{ row.id }} · {{ row.title }}</a></td><td>{{ categories[row.category] }}</td><td>{{ row.supplier or '—' }}</td><td>{{ money(row.planned_kopecks) }}</td><td>{{ statuses[row.status] }}</td></tr>{% else %}<tr><td colspan="5" class="text-muted">Закупок по выбранным условиям нет.</td></tr>{% endfor %}</tbody>
+</table></div></div>
+<nav class="d-flex gap-2 align-items-center mt-3" aria-label="Страницы закупок">
+  {% if pagination.has_prev %}<a class="btn btn-outline-secondary" href="{{ url_for('expenses.purchases', org_id=org.id, month=month, status=status, page=pagination.prev_num) }}">Назад</a>{% endif %}
+  <span>Страница {{ pagination.page }} из {{ pagination.pages or 1 }} · {{ pagination.total }} закупок</span>
+  {% if pagination.has_next %}<a class="btn btn-outline-secondary" href="{{ url_for('expenses.purchases', org_id=org.id, month=month, status=status, page=pagination.next_num) }}">Далее</a>{% endif %}
+</nav>
+{% endblock %}
