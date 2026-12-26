@@ -26,6 +26,7 @@
                     </div>
                 </div>
                 <div class="card-body">
+                    <div class="table-responsive">
                     <table class="table table-bordered">
                         <tr><th>Логин</th><td>{{ entry.username or '-' }}</td></tr>
                         <tr><th>Адрес / URL</th><td class="text-break">{{ entry.url or '-' }}</td></tr>
@@ -74,6 +75,7 @@
                         <tr><th>Создано</th><td>{{ entry.created_at.strftime('%d.%m.%Y %H:%M') }}</td></tr>
                         <tr><th>Обновлено</th><td>{{ entry.updated_at.strftime('%d.%m.%Y %H:%M') }}</td></tr>
                     </table>
+                    </div>
                     <a href="{{ url_for('password_manager.folder_entries', folder_id=entry.folder_id) }}" class="btn btn-secondary">
                         <i class="bi bi-arrow-left"></i> Назад
                     </a>

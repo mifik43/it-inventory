@@ -85,7 +85,9 @@ class SimpleMenu(DrawableMenuItem):
         return any(i.is_allowed() for i in self.items)
 
     def is_active(self, url):
-        return any(i.is_active(url) for i in self.items)
+        return (not self.module_key or is_module_enabled(self.module_key)) and any(
+            i.is_active(url) and i.is_allowed() for i in self.items
+        )
 
 
 class DropDownMenu(SimpleMenu):
@@ -100,7 +102,8 @@ class DropDownMenu(SimpleMenu):
         if not links:
             return ""
         opened = ' open' if self.is_active(url) else ''
-        return f'<li><details{opened}><summary class="nav-link"><i class="bi {self.icon}"></i> {self.name}</summary><ul>{links}</ul></details></li>'
+        active = ' menu-current' if opened else ''
+        return f'<li><details class="menu-group{active}"{opened}><summary class="nav-link"><i class="bi {self.icon}" aria-hidden="true"></i> <span>{self.name}</span></summary><ul>{links}</ul></details></li>'
 
 # ========== БАЗА ЗНАНИЙ ==========
 
@@ -181,7 +184,7 @@ def create_operations_menu():
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-terminal", name="WTware Конфигурации",
         url="wtware.wtware_list",
-        urls_to_be_active=['wtware.wtware_list', 'add_wtware', 'edit_wtware'],
+        urls_to_be_active=['wtware.wtware_list', 'wtware.add_wtware', 'wtware.edit_wtware', 'wtware.wtware_revisions', 'wtware.import_wtware'],
         permissions=[Permissions.wtware_manage, Permissions.wtware_read],
         module_key="wtware",
     ))
@@ -264,7 +267,7 @@ def create_scanning_menu():
         urls_to_be_active=[
             'network_scan.network_scan',
             'network_scan.network_scan_results',
-            'network_scan.network_devices',
+            'network_scan.network_devices', 'network_scan.network_scan_progress',
         ],
         module_key="network_scan", permissions=[Permissions.network_scan_manage, Permissions.network_scan_read,
                                                 Permissions.security_scan_manage, Permissions.security_scan_read],
@@ -315,7 +318,8 @@ def create_administration_menu():
             'password_manager.folders',
             'password_manager.folder_entries',
             'password_manager.view_entry',
-            'password_manager.history',
+            'password_manager.history', 'password_manager.add_entry', 'password_manager.edit_entry',
+            'password_manager.search',
         ],
         permissions=[Permissions.password_manager_read, Permissions.password_manager_manage],
         module_key="password_manager",
@@ -354,7 +358,7 @@ def create_administration_menu():
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-calendar-x", name="Отсутствия",
         url="time_tracking.absences_list",
-        urls_to_be_active=['time_tracking.absences_list'], module_key='time_tracking',
+        urls_to_be_active=['time_tracking.absences_list', 'time_tracking.employee_absences'], module_key='time_tracking',
         permissions=[Permissions.roles_manage],
     ))
     return menu
@@ -367,7 +371,7 @@ def create_hr_menu():
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-calendar-week", name="График смен",
         url="shifts.shifts_list",
-        urls_to_be_active=['shifts.shifts_list', 'shifts.add_shift', 'shifts.edit_shift'],
+        urls_to_be_active=['shifts.shifts_list', 'shifts.add_shift', 'shifts.edit_shift', 'shifts.stats'],
         permissions=[Permissions.shifts_manage, Permissions.shifts_read],
         module_key="shifts",
     ))
@@ -438,7 +442,7 @@ def create_social_menu():
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-images", name="Медиатека",
         url="marketing_media.index", module_key="social",
-        urls_to_be_active=['marketing_media.index', 'marketing_media.detail', 'marketing_media.create', 'marketing_media.pick'],
+        urls_to_be_active=['marketing_media.index', 'marketing_media.detail', 'marketing_media.create', 'marketing_media.pick', 'marketing_media.edit'],
         permissions=rights,
     ))
     menu.add_item(MenuItem(
@@ -447,21 +451,23 @@ def create_social_menu():
         urls_to_be_active=['marketing_analytics.index', 'marketing_analytics.record'],
         permissions=[Permissions.social_analytics, Permissions.social_analytics_manage],
     ))
-    menu.add_item(MenuItem(
+    legacy = DropDownMenu("bi-archive", "Старые инструменты соцсетей", module_key="social")
+    menu.add_item(legacy)
+    legacy.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-clock-history", name="Старый журнал",
         url="social.social_history",
         module_key="social",
         urls_to_be_active=['social.social_history'],
         permissions=[Permissions.social_read, Permissions.social_manage],
     ))
-    menu.add_item(MenuItem(
+    legacy.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-calendar-event", name="Запланированные",
         url="social.scheduled_posts",
         module_key="social",
         urls_to_be_active=['social.scheduled_posts'],
         permissions=[Permissions.social_read, Permissions.social_manage],
     ))
-    menu.add_item(MenuItem(
+    legacy.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-gear", name="Настройки платформ",
         url="social.social_platforms",
         module_key="social",
@@ -482,7 +488,7 @@ def create_checklist_menu():
         urls_to_be_active=[
             'checklist.checklist',
             'checklist.add_checklist_task',
-            'checklist.edit_checklist_task',
+            'checklist.edit_checklist_task', 'checklist.import_checklist',
         ],
         permissions=[],
     ))
@@ -498,124 +504,105 @@ def create_checklist_menu():
 # ========== ГЛАВНОЕ МЕНЮ ==========
 
 def create_main_menu():
+    """Compact top-level workspaces; existing route and module checks stay on leaves."""
     menu = SimpleMenu(icon="bi-speedometer2")
 
-    # Дашборд
-    menu.add_item(MenuItem(
-        icon="bi-speedometer2", name="Главная",
-        url="index", urls_to_be_active=['index'], permissions=[],
-    ))
+    def link(icon, name, endpoint, active, permissions, module=None):
+        return MenuItem(icon, name, endpoint, active, permissions, module_key=module)
 
-    menu.add_item(MenuItem(
-        icon="bi-geo-alt", name="Объекты", url="sites.index",
-        urls_to_be_active=['sites.index', 'sites.detail', 'sites.create', 'sites.edit', 'sites.new_task', 'sites.choose'],
-        permissions=[Permissions.sites_read], module_key="sites",
-    ))
-    menu.add_item(MenuItem(
-        icon="bi-headset", name="Заявки", url="helpdesk.index",
-        urls_to_be_active=['helpdesk.index', 'helpdesk.detail', 'helpdesk.create', 'helpdesk.board', 'helpdesk.chats'],
-        permissions=[Permissions.helpdesk_submit, Permissions.helpdesk_manage], module_key="helpdesk",
-    ))
-    menu.add_item(MenuItem(
-        icon="bi-box-seam", name="Склад", url="warehouse.index",
-        urls_to_be_active=['warehouse.index', 'warehouse.device', 'warehouse.receive',
-                           'warehouse.create_item', 'warehouse.item', 'warehouse.history'],
-        permissions=[Permissions.warehouse_read], module_key="warehouse",
-    ))
-    if is_module_enabled('devices'):
-        menu.add_item(MenuItem(
-            icon="bi-display", name="Подключения · RDP, SSH, VNC", url="devices.connections",
-            urls_to_be_active=['devices.connections'], permissions=[Permissions.devices_read], module_key='devices',
-        ))
-        if Permissions.warehouse_read in get_current_user_permissions():
-            menu.add_item(MenuItem(
-                icon="bi-printer", name="Принтеры и картриджи", url="warehouse.printers",
-                urls_to_be_active=['warehouse.printers', 'warehouse.printer'],
-                permissions=[Permissions.devices_read], module_key='warehouse',
-            ))
-        menu.add_item(MenuItem(
-            icon="bi-diagram-3", name="IPAM · Подсети", url="ipam.index",
-            urls_to_be_active=['ipam.index', 'ipam.detail'],
-            permissions=[Permissions.devices_read], module_key="ipam",
-        ))
-        menu.add_item(MenuItem(
-            icon="bi-calendar-check", name="Сроки и ТО", url="deadlines.index",
-            urls_to_be_active=['deadlines.index', 'deadlines.assets', 'deadlines.detail', 'deadlines.create', 'deadlines.edit'],
-            permissions=[Permissions.devices_read], module_key="deadlines",
-        ))
-        if Permissions.monitoring_read in get_current_user_permissions():
-            menu.add_item(MenuItem(
-                icon="bi-activity", name="Доступность устройств", url="availability.index",
-                urls_to_be_active=['availability.index', 'availability.incidents', 'availability.detail', 'availability.configure'],
-                permissions=[Permissions.devices_read], module_key="monitoring",
-            ))
-        menu.add_item(MenuItem(
-            icon="bi-qr-code-scan", name="Инвентаризация", url="inventory.index",
-            urls_to_be_active=['inventory.index', 'inventory.detail', 'inventory.device', 'inventory.labels'],
-            permissions=[Permissions.devices_read], module_key="inventory",
-        ))
-    menu.add_item(MenuItem(
-        icon="bi-newspaper", name="Новости", url="news.index",
-        urls_to_be_active=['news.index', 'news.detail', 'news.create', 'news.edit'],
-        permissions=[], module_key="news",
-    ))
+    def transfer(source, destination, endpoints):
+        """Move selected existing links without duplicating their permission rules."""
+        for endpoint in endpoints:
+            item = next(i for i in source.items if isinstance(i, MenuItem) and i.url == endpoint)
+            source.items.remove(item)
+            destination.add_item(item)
+
+    # Common actions are one click away; additional workspaces expand on demand.
+    menu.add_item(link("bi-speedometer2", "Главная", "index", ["index"], []))
+    menu.add_item(link("bi-headset", "Заявки", "helpdesk.index",
+                      ["helpdesk.index", "helpdesk.detail", "helpdesk.create",
+                       "helpdesk.board", "helpdesk.chats", "helpdesk.statistics", "helpdesk.portal"],
+                      [Permissions.helpdesk_submit, Permissions.helpdesk_manage], "helpdesk"))
     menu.add_item(create_chat_link())
-    if searchable_modules(get_current_user_permissions()):
-        menu.add_item(create_global_search_link())
-    work = DropDownMenu('bi-check-square', 'Рабочий день')
-    equipment = create_operations_menu()
-    equipment.name = 'Техника и сеть'
-    resources = DropDownMenu('bi-folder2-open', 'Документы и знания')
+    menu.add_item(link("bi-newspaper", "Новости", "news.index",
+                      ["news.index", "news.detail", "news.create", "news.edit"], [], "news"))
+
+    equipment = DropDownMenu("bi-pc-display", "Оборудование и склад")
+    network = DropDownMenu("bi-diagram-3", "Сеть и доступ")
+    operations = create_operations_menu()
     management = create_administration_menu()
-    for group in (work, equipment, resources, management):
+    monitoring = DropDownMenu("bi-activity", "Мониторинг")
+    work = DropDownMenu("bi-check-square", "Задачи и документы")
+    staff = DropDownMenu("bi-people", "Сотрудники и графики")
+    finance = DropDownMenu("bi-receipt", "Финансы и закупки")
+    for group in (equipment, network, monitoring, work, staff, finance, create_social_menu(), management):
         menu.add_item(group)
-    work.add_item(MenuItem('bi-bell', 'Центр уведомлений', 'notifications.index',
-                           ['notifications.index'], []))
+
+    equipment.add_item(link("bi-geo-alt", "Объекты", "sites.index",
+                            ["sites.index", "sites.detail", "sites.create", "sites.edit", "sites.new_task", "sites.choose"],
+                            [Permissions.sites_read], "sites"))
+    transfer(operations, equipment, ("devices.devices", "cubes.cubes"))
+    equipment.add_item(link("bi-box-seam", "Склад", "warehouse.index",
+                            ["warehouse.index", "warehouse.device", "warehouse.receive", "warehouse.create_item",
+                             "warehouse.item", "warehouse.history"], [Permissions.warehouse_read], "warehouse"))
+    if is_module_enabled("devices"):
+        if Permissions.warehouse_read in get_current_user_permissions():
+            equipment.add_item(link("bi-printer", "Принтеры и картриджи", "warehouse.printers",
+                                    ["warehouse.printers", "warehouse.printer"], [Permissions.devices_read], "warehouse"))
+        equipment.add_item(link("bi-qr-code-scan", "Инвентаризация", "inventory.index",
+                                ["inventory.index", "inventory.detail", "inventory.device", "inventory.labels"],
+                                [Permissions.devices_read], "inventory"))
+        equipment.add_item(link("bi-calendar-check", "Сроки и ТО", "deadlines.index",
+                                ["deadlines.index", "deadlines.assets", "deadlines.detail", "deadlines.create", "deadlines.edit"],
+                                [Permissions.devices_read], "deadlines"))
+        network.add_item(link("bi-display", "Подключения · RDP, SSH, VNC", "devices.connections",
+                              ["devices.connections", "devices.connection_history", "devices.edit_equipment"],
+                              [Permissions.devices_read], "devices"))
+        network.add_item(link("bi-diagram-3", "IPAM · Подсети", "ipam.index",
+                              ["ipam.index", "ipam.detail"], [Permissions.devices_read], "ipam"))
+        if Permissions.monitoring_read in get_current_user_permissions():
+            monitoring.add_item(link("bi-activity", "Доступность устройств", "availability.index",
+                                     ["availability.index", "availability.incidents", "availability.detail", "availability.configure"],
+                                     [Permissions.devices_read], "monitoring"))
+
+    transfer(management, network, ("password_manager.folders",))
+    transfer(operations, network, ("providers.providers", "guest_wifi.guest_wifi"))
+    network.add_item(create_scanning_menu())
+    wtware = DropDownMenu("bi-terminal", "WTware", module_key="wtware")
+    transfer(operations, wtware, ("wtware.wtware_list", "wtware.wtware_deployments"))
+    network.add_item(wtware)
+    network.add_item(create_scripts_link())
+
+    if Permissions.organizations_manage_all in get_current_user_permissions():
+        monitoring.add_item(link("bi-hdd-network", "ККМ Мониторинг", "kkm.index",
+                                 ["kkm.index", "kkm.cards", "kkm.kkt_firmware", "kkm.auto_repair_log"],
+                                 [Permissions.kkm_read, Permissions.kkm_manage], "kkm"))
+    transfer(management, monitoring, ("monitoring.index", "db_monitoring.index"))
+
     work.add_item(create_tasks_link())
     work.add_item(create_checklist_menu())
-    work.add_item(create_hr_menu())
-    work.add_item(MenuItem('bi-clock-history', 'Учёт времени', 'time_tracking.index',
-                           ['time_tracking.index', 'time_tracking.records', 'time_tracking.site_view'],
-                           [], module_key='time_tracking'))
-    equipment.add_item(create_scripts_link())
-    equipment.add_item(create_scanning_menu())
+    work.add_item(link("bi-folder2-open", "Документооборот", "documents.index",
+                       ["documents.index", "documents.create", "documents.view", "documents.my_approvals",
+                        "documents.notifications", "documents.route_templates"],
+                       [Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve], "documents"))
+    work.add_item(create_knowledge_base_menu())
+    work.add_item(link("bi-bell", "Центр уведомлений", "notifications.index", ["notifications.index"], []))
+
+    staff.add_item(create_hr_menu())
+    staff.add_item(link("bi-clock-history", "Учёт времени", "time_tracking.index",
+                        ["time_tracking.index", "time_tracking.records", "time_tracking.site_view"], [], "time_tracking"))
+    transfer(management, staff, ("time_tracking.employees_list", "time_tracking.absences_list"))
+
+    finance.add_item(link("bi-receipt", "Внутренние расходы", "expenses.report",
+                          ["expenses.report", "expenses.budget_history", "expenses.purchases",
+                           "expenses.purchase_detail", "expenses.purchase_receipt"],
+                          [Permissions.expenses_view, Permissions.expenses_manage], "expenses"))
     management.add_item(create_organizations_menu())
-    management.add_item(MenuItem('bi-journal-text', 'Журнал действий', 'audit.index',
-                                 ['audit.index'], [Permissions.audit_view]))
-    management.add_item(MenuItem('bi-receipt', 'Внутренние расходы', 'expenses.report',
-                           ['expenses.report', 'expenses.budget_history', 'expenses.purchases', 'expenses.purchase_detail'], [Permissions.expenses_view, Permissions.expenses_manage],
-                           module_key='expenses'))
-    resources.add_item(create_knowledge_base_menu())
-    # Документооборот
-    resources.add_item(MenuItem(
-        icon="bi-folder2-open", name="Документооборот",
-        url="documents.index",
-        urls_to_be_active=['documents.index', 'documents.view', 'documents.my_approvals', 'documents.notifications', 'documents.read_notification', 'documents.route_templates'],
-        permissions=[Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve],
-        module_key="documents",
-    ))
+    management.add_item(link("bi-journal-text", "Журнал действий", "audit.index",
+                             ["audit.index"], [Permissions.audit_view]))
 
-    # ККМ Мониторинг
-    equipment.add_item(MenuItem(
-        icon="bi-hdd-network", name="ККМ Мониторинг",
-        url="kkm.index",
-        urls_to_be_active=[
-            'kkm.index', 'kkm.cards', 'kkm.kkt_firmware', 'kkm.auto_repair_log',
-        ],
-        permissions=[Permissions.kkm_read, Permissions.kkm_manage],
-        module_key="kkm",
-    ))
-
-    # Соцсети (тест)
-    resources.add_item(create_social_menu())
-
-    # Справка
-    menu.add_item(MenuItem(
-        icon="bi-question-circle", name="Справка",
-        url="help.index",
-        urls_to_be_active=['help.index', 'help.section'],
-        permissions=[],
-        module_key="help",
-    ))
-
+    if searchable_modules(get_current_user_permissions()):
+        menu.add_item(create_global_search_link())
+    menu.add_item(link("bi-question-circle", "Справка", "help.index",
+                       ["help.index", "help.section"], [], "help"))
     return menu

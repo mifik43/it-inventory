@@ -6,5 +6,5 @@
 }
 .device-row.offline {
     opacity: 0.6;
-    background-color: #f8f9fa;
+    background-color: var(--bg-card);
 }

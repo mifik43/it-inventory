@@ -1,7 +1,7 @@
 (() => {
     const panel = document.getElementById('dashboard-favorites');
     const links = new Map();
-    for (const link of document.querySelectorAll('.inventory-nav a[href]')) {
+    for (const link of document.querySelectorAll('#menu-tree a[href]')) {
         const path = link.getAttribute('href');
         if (path.startsWith('/') && path !== '/' && !links.has(path)) {
             links.set(path, link.textContent.trim());
@@ -11,10 +11,14 @@
 
     const key = 'inventory:favorites:' + panel.dataset.user;
     let selected = new Set();
-    try {
-        const saved = JSON.parse(localStorage.getItem(key));
-        if (Array.isArray(saved)) selected = new Set(saved);
-    } catch { /* Storage may be disabled in this browser. */ }
+    function readFavorites() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(key));
+            selected = new Set(Array.isArray(saved) ? saved : []);
+        } catch { /* Storage may be disabled in this browser. */ }
+    }
+    readFavorites();
+    const inputs = new Map();
 
     const nav = panel.querySelector('nav');
     function render() {
@@ -35,6 +39,7 @@
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.checked = selected.has(path);
+        inputs.set(path, checkbox);
         checkbox.addEventListener('change', () => {
             if (checkbox.checked) selected.add(path);
             else selected.delete(path);
@@ -42,10 +47,18 @@
                 localStorage.setItem(key, JSON.stringify([...selected]));
             } catch { /* Keep the current selection usable until navigation. */ }
             render();
+            window.dispatchEvent(new Event('inventory-favorites-changed'));
         });
         label.append(checkbox, ' ' + name);
         choices.append(label);
     }
+    function refresh() {
+        readFavorites();
+        inputs.forEach((checkbox, path) => { checkbox.checked = selected.has(path); });
+        render();
+    }
+    window.addEventListener('inventory-favorites-changed', refresh);
+    window.addEventListener('storage', event => { if (event.key === key) refresh(); });
     render();
     panel.hidden = false;
 })();

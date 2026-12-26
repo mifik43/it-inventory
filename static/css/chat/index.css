@@ -896,3 +896,9 @@ body.global-search-open:not(.in-room) #history-results{max-height:none;}
 #draft-conflict-actions button{padding:5px 8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);color:var(--text);font:inherit;cursor:pointer}
 #draft-conflict-actions button:disabled{opacity:.5;cursor:not-allowed}
 body:not(.in-room) #draft-sync-state,body.message-selecting #draft-sync-state{display:none!important}
+
+/* Keep the focused messenger layout, using the platform theme and controls. */
+body { font-family: var(--font-ui); }
+.chat-theme-button { flex: none; width: 34px; height: 34px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--panel); color: var(--accent); cursor: pointer; font-size: 19px; }
+.chat-theme-button:hover { background: var(--panel-2); }
+.sidebar-heading { gap: .45rem; }

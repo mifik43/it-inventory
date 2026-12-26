@@ -42,3 +42,12 @@
 .media-linked { display:flex; gap:.75rem; align-items:center; flex-wrap:wrap; }
 .media-linked > div { flex:1; min-width:10rem; }
 .media-small-preview { width:7rem; height:5rem; border-radius:.3rem; object-fit:contain; background:var(--bg-hover); }
+
+.marketing-legacy-tools { position:relative; }
+.marketing-legacy-tools summary { list-style:none; cursor:pointer; }
+.marketing-legacy-tools summary::-webkit-details-marker { display:none; }
+.marketing-legacy-tools summary::after { content:" ▾"; }
+.marketing-legacy-panel { position:absolute; top:calc(100% + .3rem); inset-inline-end:0; z-index:20; min-width:12rem; max-width:85vw; padding:.35rem; background:var(--bg-card); border:1px solid var(--border-color); border-radius:var(--surface-radius); box-shadow:var(--surface-shadow); }
+.marketing-legacy-panel a { display:block; padding:.5rem .65rem; border-radius:var(--control-radius); color:var(--text-primary); text-decoration:none; }
+.marketing-legacy-panel a:hover, .marketing-legacy-panel a:focus-visible { background:var(--bg-hover); color:var(--link-color); }
+@media (max-width:767px) { .marketing-legacy-panel { position:static; margin-top:.3rem; } }

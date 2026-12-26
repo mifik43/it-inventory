@@ -4,17 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Чаты · IT Inventory</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261226') }}">
   <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/theme-toggle.js', v='20261226') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=43) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=44) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
   <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
 <body>
   <div id="sidebar">
-    <div class="sidebar-top"><div class="sidebar-heading"><a href="/" title="Вернуться в IT Inventory" aria-label="Вернуться в IT Inventory">←</a><div><strong>Сообщения</strong><small>IT Inventory</small></div><button type="button" class="new-chat-button" onclick="openCreateRoomDialog()" title="Новый чат" aria-label="Новый чат">＋</button></div>
+    <div class="sidebar-top"><div class="sidebar-heading"><a href="/" title="Вернуться в IT Inventory" aria-label="Вернуться в IT Inventory">←</a><div><strong>Сообщения</strong><small>IT Inventory</small></div><button type="button" class="chat-theme-button" id="themeToggle" aria-label="Переключить тему"><span id="themeIcon" data-text-icon aria-hidden="true">☾</span></button><button type="button" class="new-chat-button" onclick="openCreateRoomDialog()" title="Новый чат" aria-label="Новый чат">＋</button></div>
     <label class="chat-search-label" for="room-search">Поиск по чатам</label>
     <input id="room-search" type="search" placeholder="Найти чат…" autocomplete="off">
     <div id="room-filters" role="group" aria-label="Фильтр чатов">

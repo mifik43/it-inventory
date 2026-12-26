@@ -75,3 +75,56 @@
     .menu-toggle[aria-expanded="false"] + #sidebar-body { display: none; }
     .inventory-nav { max-height: 55vh; }
 }
+
+/* Compact workspace navigation */
+.sidebar { box-shadow: none; border-inline-end: 1px solid var(--border-color); }
+.sidebar-sticky { padding: .85rem .75rem !important; }
+.app-brand { display: flex; align-items: center; gap: .65rem; min-width: 0; color: var(--text-primary); padding: .25rem .25rem .8rem; }
+.app-brand:hover { color: var(--text-primary); opacity: 1; }
+.brand-mark { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: .7rem; background: var(--accent-soft); color: var(--link-color); font-size: 1.2rem; }
+.app-brand strong { display: block; font-size: 1.1rem; letter-spacing: -.03em; }
+.app-brand small { display: block; color: var(--text-muted); font-size: .73rem; }
+.menu-search { position: relative; margin: .15rem 0 .45rem; }
+.menu-search .bi { position: absolute; top: .48rem; left: .65rem; color: var(--text-muted); pointer-events: none; }
+.menu-search input { padding-left: 1.85rem; min-height: 34px; }
+.inventory-nav { margin-top: .15rem; flex: 1 1 auto; scrollbar-width: thin; min-height: 0; }
+.inventory-nav [hidden], .menu-search[hidden] { display: none !important; }
+.inventory-nav .nav-link, .inventory-nav .dropdown-item {
+    display: flex; align-items: center; gap: .55rem; min-height: 34px; line-height: 1.25;
+    padding: .46rem .6rem; border-radius: var(--control-radius); font-size: .86rem;
+    color: var(--text-primary) !important; text-decoration: none; overflow-wrap: anywhere; white-space: normal;
+}
+.inventory-nav :is(.nav-link,.dropdown-item) .bi { width: 1.1rem; text-align: center; flex: 0 0 1.1rem; color: var(--text-muted); }
+.inventory-nav summary.nav-link { display: flex; list-style: none; font-weight: 600; cursor: pointer; }
+.inventory-nav summary::-webkit-details-marker { display:none; }
+.inventory-nav summary::after { content: ''; width: .43rem; height: .43rem; border-bottom: 1.5px solid currentColor; border-right: 1.5px solid currentColor; transform: rotate(-45deg); margin-left: auto; flex: none; }
+.inventory-nav details[open] > summary::after { transform: rotate(45deg); }
+.inventory-nav .menu-current > summary { color: var(--link-color) !important; }
+.inventory-nav details > ul { margin-left: .95rem; padding-left: .3rem; }
+.inventory-nav details details > ul { margin-left: .65rem; }
+.inventory-nav li { min-width: 0; }
+.inventory-nav a[aria-current="page"], .inventory-nav a.active {
+    background: var(--accent-soft) !important; color: var(--link-color) !important; font-weight: 650;
+}
+.inventory-nav a[aria-current="page"] .bi, .inventory-nav .menu-current > summary .bi { color: var(--link-color); }
+.inventory-nav a:hover, .inventory-nav summary:hover { background: var(--bg-hover); opacity: 1; }
+.inventory-nav .menu-pinnable { display: flex; align-items: center; }
+.inventory-nav .menu-pinnable > a { flex: 1; min-width: 0; }
+.inventory-nav .menu-pin { border: 0; background: transparent; color: var(--text-muted); border-radius: var(--control-radius); width: 1.55rem; min-height: 34px; flex: none; font-size: 1rem; padding: 0; }
+.inventory-nav .menu-pin:not([aria-pressed="true"]) { opacity: 0; }
+.inventory-nav .menu-pinnable:hover .menu-pin, .inventory-nav .menu-pinnable:focus-within .menu-pin, .inventory-nav .menu-pin:focus { opacity: 1; }
+.inventory-nav .menu-pin[aria-pressed="true"] { color: var(--link-color); }
+.inventory-nav .menu-pin:hover { background: var(--bg-hover); }
+.inventory-nav .menu-favorites { border-bottom: 1px solid var(--border-color); margin-bottom: .35rem; padding-bottom: .35rem; }
+.inventory-nav .menu-no-results { padding: .75rem .45rem; }
+.sidebar-profile { min-width: 0; }
+.sidebar-profile > a { color: var(--text-primary); min-width: 0; overflow-wrap: anywhere; }
+.sidebar-profile .dropdown-menu { max-width: 100%; }
+@media (pointer: coarse) { .inventory-nav .menu-pin:not([aria-pressed="true"]) { opacity: 1; } }
+@media (max-width: 767.98px) {
+    .sidebar { border-inline-end: 0; border-bottom: 1px solid var(--border-color); }
+    .sidebar-sticky { padding: .7rem .85rem !important; }
+    .app-brand { padding: 0 6rem 0 0; }
+    .menu-search { margin-top: .7rem; }
+    .inventory-nav .nav-link, .inventory-nav .dropdown-item, .inventory-nav .menu-pin { min-height: 40px; }
+}
