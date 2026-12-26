@@ -176,7 +176,7 @@
                                     {% if r.check_in_photo %}
                                     <img src="{{ url_for('static', filename=r.check_in_photo) }}"
                                          class="rounded" data-ui="width-50px-height-50px-object-fit-cover-cursor-pointer"
-                                         onclick="showPhoto('{{ url_for('static', filename=r.check_in_photo) }}', 'Фото прихода — {{ r.employee.full_name }}')"
+                                         data-photo-title="Фото прихода — {{ r.employee.full_name }}" onclick="showPhoto(this.src, this.dataset.photoTitle)"
                                          alt="Фото прихода">
                                     {% else %}
                                         <span class="text-muted">—</span>
@@ -201,7 +201,7 @@
                                     {% if r.check_out_photo %}
                                     <img src="{{ url_for('static', filename=r.check_out_photo) }}"
                                          class="rounded" data-ui="width-50px-height-50px-object-fit-cover-cursor-pointer"
-                                         onclick="showPhoto('{{ url_for('static', filename=r.check_out_photo) }}', 'Фото ухода — {{ r.employee.full_name }}')"
+                                         data-photo-title="Фото ухода — {{ r.employee.full_name }}" onclick="showPhoto(this.src, this.dataset.photoTitle)"
                                          alt="Фото ухода">
                                     {% else %}
                                         <span class="text-muted">—</span>

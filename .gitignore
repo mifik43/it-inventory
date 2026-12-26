@@ -37,3 +37,10 @@ backup-status/
 
 # Chat PWA manifest is public application metadata.
 !static/chat/manifest.json
+
+# Local runtime output; never commit operational logs, uptime data or photos.
+/logs/
+/system_info.log
+/templates/kkm/logs/
+/static/uploads/time_tracking/
+/static/uploads/screenshots/

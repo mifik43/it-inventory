@@ -144,6 +144,36 @@ def protect_legacy_vault_files():
             from templates.base.requirements import get_current_user
             if not get_current_user():
                 abort(404)
+        if asset.is_relative_to(root / 'uploads' / 'time_tracking'):
+            from models import TimeRecord
+            from templates.base.legacy_scope import scoped_query
+            from templates.base.requirements import get_current_user_permissions
+            from templates.base.private_images import private_image_response
+            from templates.roles.permissions import Permissions
+            path = asset.relative_to(root).as_posix()
+            permissions = get_current_user_permissions()
+            if not {Permissions.time_tracking_read, Permissions.time_tracking_manage}.intersection(permissions):
+                abort(404)
+            record = scoped_query(TimeRecord).filter(
+                (TimeRecord.check_in_photo == path) | (TimeRecord.check_out_photo == path)
+            ).first_or_404()
+            from templates.time_tracking.time_tracking import scoped_employee_or_404
+            scoped_employee_or_404(record.employee_id)
+            return private_image_response(asset)
+        if asset.is_relative_to(root / 'uploads' / 'screenshots'):
+            from models import ArticleScreenshot, Article
+            from templates.base.legacy_scope import scoped_row
+            from templates.base.requirements import get_current_user_permissions
+            from templates.base.private_images import private_image_response
+            from templates.roles.permissions import Permissions
+            permissions = get_current_user_permissions()
+            if not {Permissions.articles_read, Permissions.articles_manage}.intersection(permissions):
+                abort(404)
+            screenshot = ArticleScreenshot.query.filter_by(filename=asset.name).first_or_404()
+            article = scoped_row(Article, screenshot.article_id)
+            if not article.is_published and article.author_id != get_current_user().id and Permissions.articles_manage not in permissions:
+                abort(404)
+            return private_image_response(asset)
 
 
 @app.after_request

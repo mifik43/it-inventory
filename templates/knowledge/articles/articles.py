@@ -13,6 +13,9 @@ from templates.base.requirements import (
     login_required, permissions_required, get_current_user_permissions
 )
 from templates.roles.permissions import Permissions
+from templates.base.legacy_scope import organization_predicate, scoped_query, scoped_row, creation_organization
+from templates.knowledge.articles.safe_html import safe_article_html
+from templates.base.private_images import jpeg_bytes
 from models import (
     Article, User, ArticleScreenshot,
     KnowledgeDiagram, PasswordFolder, PasswordEntry,
@@ -64,10 +67,13 @@ def save_screenshot(file, article_id):
             f"Файл слишком большой. Максимальный размер: {MAX_FILE_SIZE // (1024 * 1024)}MB"
         )
 
+    image = jpeg_bytes(file)
     filename = secure_filename(file.filename)
-    unique_filename = f"{article_id}_{uuid.uuid4().hex[:8]}_{filename}"
+    unique_filename = f"{article_id}_{uuid.uuid4().hex}.jpg"
     filepath = os.path.join(SCREENSHOTS_FOLDER, unique_filename)
-    file.save(filepath)
+    with open(filepath, "wb") as target:
+        target.write(image.getbuffer())
+    file_size = image.getbuffer().nbytes
 
     return {
         'filename': unique_filename,
@@ -101,7 +107,7 @@ def _get_or_create_diagram_folder(org_id=None):
     return folder
 
 
-def _sync_diagram_passwords(diagram_data, diagram_title, user_id, can_manage_passwords):
+def _sync_diagram_passwords(diagram_data, diagram_title, user_id, can_manage_passwords, organization_id):
     """
     Для каждого узла, где есть login или password:
     - создаёт/обновляет PasswordEntry в папке «Схемы сети»
@@ -133,14 +139,17 @@ def _sync_diagram_passwords(diagram_data, diagram_title, user_id, can_manage_pas
             continue
 
         if not can_manage_passwords:
+            if entry_id:
+                entry = db.session.get(PasswordEntry, entry_id)
+                if not entry or entry.folder.organization_id != organization_id:
+                    abort(403)
             node['login'] = login
             node.pop('password', None)
             continue
 
         if folder is None:
             folder = _get_or_create_diagram_folder(
-                org_id=(session.get('current_org_id')
-                        if session.get('current_org_id') != 'all' else None)
+                org_id=organization_id
             )
 
         entry = PasswordEntry.query.get(entry_id) if entry_id else None
@@ -187,16 +196,12 @@ def _has_manage_passwords():
 # ============================================================
 
 @bluprint_articles_routes.route('/articles_list')
-@permissions_required(Permissions.articles_read)
+@permissions_required([Permissions.articles_read, Permissions.articles_manage])
 def articles_list():
-    articles = db.session.query(Article, User.username.label('author_name'))\
-        .join(User, Article.author_id == User.id)\
-        .filter(Article.is_published == True)\
-        .order_by(Article.updated_at.desc())\
-        .all()
+    articles = scoped_query(Article).filter_by(is_published=True).order_by(Article.updated_at.desc()).all()
 
     categories = db.session.query(Article.category)\
-        .filter(Article.is_published == True)\
+        .filter(Article.is_published == True, organization_predicate(Article))\
         .distinct()\
         .order_by(Article.category)\
         .all()
@@ -206,12 +211,13 @@ def articles_list():
     today = datetime.now().date()
     today_updated = db.session.query(db.func.count(Article.id))\
         .filter(db.func.date(Article.updated_at) == today)\
-        .filter(Article.is_published == True)\
+        .filter(Article.is_published == True, organization_predicate(Article))\
         .scalar() or 0
 
     return render_template(
         'knowledge/articles/articles.html',
         articles=articles,
+        can_manage_articles=Permissions.articles_manage in get_current_user_permissions(),
         categories=category_list,
         today_updated=today_updated,
     )
@@ -220,6 +226,7 @@ def articles_list():
 @bluprint_articles_routes.route('/add_article', methods=['GET', 'POST'])
 @permissions_required(Permissions.articles_manage)
 def add_article():
+    organization_id = creation_organization()
     source = None
     if 'ticket_id' in request.args:
         from templates.helpdesk.scope import is_staff, visible_tickets
@@ -229,6 +236,7 @@ def add_article():
         source = visible_tickets().filter_by(id=ticket_id).first_or_404()
         if not source.resolution:
             abort(404)
+        organization_id = source.organization_id
     if request.method == 'POST':
         title = request.form.get('title', '').strip()
         content = request.form.get('content', '').strip()
@@ -241,6 +249,7 @@ def add_article():
             return render_template('knowledge/articles/add_article.html', source=source)
 
         article = Article(
+            organization_id=organization_id,
             title=title,
             # Article bodies support HTML, while HelpDesk solutions are plain text.
             content=str(escape(content)) if source else content,
@@ -287,9 +296,9 @@ def add_article():
 
 
 @bluprint_articles_routes.route('/articles/<int:article_id>')
-@permissions_required(Permissions.articles_read)
+@permissions_required([Permissions.articles_read, Permissions.articles_manage])
 def view_article(article_id):
-    article = Article.query.get_or_404(article_id)
+    article = scoped_row(Article, article_id)
     if not article.is_published and article.author_id != session.get('user_id'):
         abort(404)
     article.views = (article.views or 0) + 1
@@ -300,6 +309,9 @@ def view_article(article_id):
     return render_template(
         'knowledge/articles/view_article.html',
         article=article,
+        safe_content=safe_article_html(article.content),
+        linked_diagrams=scoped_query(KnowledgeDiagram).filter_by(article_id=article.id, organization_id=article.organization_id).all(),
+        can_manage_articles=Permissions.articles_manage in get_current_user_permissions(),
         screenshots=article.screenshots,
         author_name=author.username if author else 'Неизвестен',
     )
@@ -308,12 +320,7 @@ def view_article(article_id):
 @bluprint_articles_routes.route('/edit_article/<int:article_id>', methods=['GET', 'POST'])
 @permissions_required(Permissions.articles_manage)
 def edit_article(article_id):
-    article = Article.query.get_or_404(article_id)
-
-    if (article.author_id != session.get('user_id')
-            and session.get('role') not in ('admin', 'superadmin')):
-        flash('У вас нет прав для редактирования этой статьи', 'error')
-        return redirect(url_for('articles.articles_list'))
+    article = scoped_row(Article, article_id)
 
     if request.method == 'POST':
         title = request.form.get('title', '').strip()
@@ -369,12 +376,7 @@ def edit_article(article_id):
 @bluprint_articles_routes.post('/delete_article/<int:article_id>')
 @permissions_required(Permissions.articles_manage)
 def delete_article(article_id):
-    article = Article.query.get_or_404(article_id)
-
-    if (article.author_id != session.get('user_id')
-            and session.get('role') not in ('admin', 'superadmin')):
-        flash('У вас нет прав для удаления этой статьи', 'error')
-        return redirect(url_for('articles.articles_list'))
+    article = scoped_row(Article, article_id)
 
     try:
         for screenshot in article.screenshots:
@@ -405,11 +407,7 @@ def update_screenshot_description(screenshot_id):
     if not screenshot:
         return jsonify({'success': False, 'error': 'Скриншот не найден'})
 
-    article = Article.query.get(screenshot.article_id)
-    if (article.author_id != session.get('user_id')
-            and session.get('role') not in ('admin', 'superadmin')):
-        return jsonify({'success': False, 'error': 'Нет прав доступа'})
-
+    article = scoped_row(Article, screenshot.article_id)
     try:
         screenshot.description = data['description']
         db.session.commit()
@@ -427,12 +425,7 @@ def delete_screenshot(screenshot_id):
         flash('Скриншот не найден', 'error')
         return redirect(url_for('articles.articles_list'))
 
-    article = Article.query.get(screenshot.article_id)
-    if (article.author_id != session.get('user_id')
-            and session.get('role') not in ('admin', 'superadmin')):
-        flash('У вас нет прав для удаления этого скриншота', 'error')
-        return redirect(url_for('articles.view_article', article_id=article.id))
-
+    article = scoped_row(Article, screenshot.article_id)
     try:
         delete_screenshot_file(screenshot.filename)
         article_id = screenshot.article_id
@@ -451,22 +444,49 @@ def delete_screenshot(screenshot_id):
 # ============================================================
 
 @bluprint_articles_routes.route('/diagrams')
-@permissions_required(Permissions.articles_read)
+@permissions_required([Permissions.articles_read, Permissions.articles_manage])
 def diagrams_list():
-    current_org = session.get('current_org_id')
-    q = KnowledgeDiagram.query
-    if current_org and current_org != 'all':
-        q = q.filter(
-            (KnowledgeDiagram.organization_id == current_org) |
-            (KnowledgeDiagram.organization_id.is_(None))
-        )
+    q = scoped_query(KnowledgeDiagram)
     diagrams = q.order_by(KnowledgeDiagram.updated_at.desc()).all()
     return render_template('knowledge/diagrams/diagrams.html', diagrams=diagrams)
+
+
+def _diagram_display_data(diagram):
+    try:
+        data = json.loads(diagram.data) if diagram else {}
+        if not isinstance(data, dict):
+            return {'nodes': [], 'edges': []}
+        nodes = data.get('nodes', [])
+        edges = data.get('edges', [])
+        if not isinstance(nodes, list) or not isinstance(edges, list):
+            return {'nodes': [], 'edges': []}
+        # Legacy password values must never be embedded in the page.
+        return {'nodes': [{k: v for k, v in n.items() if k in
+                           ('id', 'label', 'type', 'comment', 'login', 'password_entry_id')}
+                          for n in nodes if isinstance(n, dict)],
+                'edges': [{k: v for k, v in e.items() if k in ('id', 'from', 'to', 'label')}
+                          for e in edges if isinstance(e, dict)]}
+    except (ValueError, TypeError):
+        return {'nodes': [], 'edges': []}
+
+
+def _diagram_article_id(organization_id):
+    raw = request.form.get('article_id')
+    if not raw:
+        return None
+    try:
+        raw = int(raw)
+    except (ValueError, TypeError):
+        abort(400)
+    article = scoped_query(Article).filter_by(id=raw, organization_id=organization_id,
+                                              is_published=True).first_or_404()
+    return article.id
 
 
 @bluprint_articles_routes.route('/diagrams/create', methods=['GET', 'POST'])
 @permissions_required(Permissions.articles_manage)
 def diagram_create():
+    organization_id = creation_organization()
     if request.method == 'POST':
         title = (request.form.get('title') or '').strip()
         if not title:
@@ -477,7 +497,7 @@ def diagram_create():
         can_manage_pw = _has_manage_passwords()
 
         synced_data = _sync_diagram_passwords(
-            raw_data, title, session.get('user_id'), can_manage_pw
+            raw_data, title, session.get('user_id'), can_manage_pw, organization_id
         )
 
         diagram = KnowledgeDiagram(
@@ -485,9 +505,8 @@ def diagram_create():
             description=(request.form.get('description') or '').strip(),
             category=request.form.get('category', 'Общее'),
             data=json.dumps(synced_data) if not isinstance(synced_data, str) else synced_data,
-            article_id=request.form.get('article_id') or None,
-            organization_id=(session.get('current_org_id')
-                             if session.get('current_org_id') != 'all' else None),
+            article_id=_diagram_article_id(organization_id),
+            organization_id=organization_id,
             created_by=session.get('user_id'),
         )
         db.session.add(diagram)
@@ -495,15 +514,15 @@ def diagram_create():
         flash('Схема создана', 'success')
         return redirect(url_for('articles.diagram_edit', diagram_id=diagram.id))
 
-    articles = Article.query.order_by(Article.title).all()
+    articles = scoped_query(Article).filter_by(is_published=True, organization_id=organization_id).order_by(Article.title).all()
     return render_template('knowledge/diagrams/diagram_form.html',
-                           diagram=None, articles=articles)
+                           diagram=None, articles=articles, diagram_data=_diagram_display_data(None))
 
 
 @bluprint_articles_routes.route('/diagrams/<int:diagram_id>/edit', methods=['GET', 'POST'])
 @permissions_required(Permissions.articles_manage)
 def diagram_edit(diagram_id):
-    diagram = KnowledgeDiagram.query.get_or_404(diagram_id)
+    diagram = scoped_row(KnowledgeDiagram, diagram_id)
 
     if request.method == 'POST':
         new_title = (request.form.get('title') or diagram.title).strip()
@@ -512,7 +531,7 @@ def diagram_edit(diagram_id):
         can_manage_pw = _has_manage_passwords()
 
         synced_data = _sync_diagram_passwords(
-            raw_data, new_title, session.get('user_id'), can_manage_pw
+            raw_data, new_title, session.get('user_id'), can_manage_pw, diagram.organization_id
         )
 
         diagram.title = new_title
@@ -520,27 +539,30 @@ def diagram_edit(diagram_id):
         diagram.category = request.form.get('category', diagram.category)
         diagram.data = (json.dumps(synced_data)
                         if not isinstance(synced_data, str) else synced_data)
-        diagram.article_id = request.form.get('article_id') or None
+        diagram.article_id = _diagram_article_id(diagram.organization_id)
         db.session.commit()
         flash('Схема сохранена', 'success')
         return redirect(url_for('articles.diagram_edit', diagram_id=diagram.id))
 
-    articles = Article.query.order_by(Article.title).all()
+    articles = scoped_query(Article).filter_by(is_published=True, organization_id=diagram.organization_id).order_by(Article.title).all()
     return render_template('knowledge/diagrams/diagram_form.html',
-                           diagram=diagram, articles=articles)
+                           diagram=diagram, articles=articles, diagram_data=_diagram_display_data(diagram))
 
 
 @bluprint_articles_routes.route('/diagrams/<int:diagram_id>')
-@permissions_required(Permissions.articles_read)
+@permissions_required([Permissions.articles_read, Permissions.articles_manage])
 def diagram_view(diagram_id):
-    diagram = KnowledgeDiagram.query.get_or_404(diagram_id)
-    return render_template('knowledge/diagrams/diagram_view.html', diagram=diagram)
+    diagram = scoped_row(KnowledgeDiagram, diagram_id)
+    linked_article = scoped_query(Article).filter_by(
+        id=diagram.article_id, organization_id=diagram.organization_id, is_published=True).first()
+    return render_template('knowledge/diagrams/diagram_view.html', diagram=diagram,
+                           diagram_data=_diagram_display_data(diagram), linked_article=linked_article)
 
 
 @bluprint_articles_routes.route('/diagrams/<int:diagram_id>/delete', methods=['POST'])
 @permissions_required(Permissions.articles_manage)
 def diagram_delete(diagram_id):
-    diagram = KnowledgeDiagram.query.get_or_404(diagram_id)
+    diagram = scoped_row(KnowledgeDiagram, diagram_id)
     db.session.delete(diagram)
     db.session.commit()
     flash('Схема удалена', 'success')
@@ -552,7 +574,7 @@ def diagram_delete(diagram_id):
 @permissions_required([Permissions.password_manager_read])
 def diagram_node_password(diagram_id, node_id):
     """JSON: возвращает логин и расшифрованный пароль для узла схемы."""
-    diagram = KnowledgeDiagram.query.get_or_404(diagram_id)
+    diagram = scoped_row(KnowledgeDiagram, diagram_id)
 
     try:
         data = (json.loads(diagram.data)
@@ -569,4 +591,7 @@ def diagram_node_password(diagram_id, node_id):
     if not entry_id:
         return jsonify({'success': False, 'error': 'У узла нет сохранённого пароля'}), 404
 
+    entry = db.session.get(PasswordEntry, entry_id)
+    if not entry or entry.folder.organization_id != diagram.organization_id:
+        abort(404)
     return issue_secret(entry_id, with_login=True)

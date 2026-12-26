@@ -10,6 +10,7 @@ from templates.base.database_helper import db
 from wtware_client import WTwareClient
 from templates.base.requirements import permissions_required, get_current_user
 from templates.roles.permissions import Permissions
+from templates.base.legacy_scope import organization_predicate, scoped_query, scoped_row, creation_organization
 from templates.wtware.profile_service import render_profile, save_revision, validate_target
 
 bluprint_wtware_routes = Blueprint("wtware", __name__)
@@ -33,8 +34,9 @@ def wtware_list():
     logger.info("Запуск wtware_list")
     db_session = db.session
 
+    visible = scoped_query(WtwareConfig)
     try:
-        query = db_session.query(WtwareConfig).order_by(WtwareConfig.name, WtwareConfig.created_at.desc())
+        query = visible.order_by(WtwareConfig.name, WtwareConfig.created_at.desc())
         configs = query.all()
 
         logger.info("Найдено конфигураций WTware: %d", len(configs))
@@ -49,6 +51,7 @@ def wtware_list():
 @bluprint_wtware_routes.route('/add_wtware', methods=['GET', 'POST'])
 @permissions_required(Permissions.wtware_manage)
 def add_wtware():
+    organization_id = creation_organization()
     logger.info("Запуск add_wtware, метод=%s", request.method)
     db_session = db.session
 
@@ -87,6 +90,7 @@ def add_wtware():
             logger.info("Создание новой конфигурации WTware: name=%s, status=%s",
                          name, status)
             config = WtwareConfig(
+                organization_id=organization_id,
                 name=name,
                 version=version,
                 server_ip=server_ip,
@@ -133,8 +137,8 @@ def edit_wtware(config_id):
     logger.info("Запуск edit_wtware, config_id=%s, метод=%s", config_id, request.method)
     db_session = db.session
 
+    wtware_config = scoped_row(WtwareConfig, config_id)
     try:
-        wtware_config = db_session.query(WtwareConfig).filter(WtwareConfig.id == config_id).first()
 
         if not wtware_config:
             logger.warning("Конфигурация не найдена: config_id=%s", config_id)
@@ -174,7 +178,7 @@ def edit_wtware(config_id):
             try:
                 logger.info("Обновление конфигурации WTware: config_id=%s, name=%s, status=%s",
                              config_id, name, status)
-                db_session.query(WtwareConfig).filter(WtwareConfig.id == config_id).update({
+                scoped_query(WtwareConfig).filter(WtwareConfig.id == config_id).update({
                     WtwareConfig.name: name,
                     WtwareConfig.version: version,
                     WtwareConfig.server_ip: server_ip,
@@ -235,7 +239,7 @@ def edit_wtware(config_id):
 @bluprint_wtware_routes.post('/delete_wtware/<int:config_id>')
 @permissions_required(Permissions.wtware_manage)
 def delete_wtware(config_id):
-    config = db.session.get(WtwareConfig, config_id)
+    config = scoped_row(WtwareConfig, config_id)
     if not config:
         flash('Профиль не найден', 'error')
         return redirect(url_for('wtware.wtware_list'))
@@ -252,9 +256,10 @@ def wtware_search():
     logger.info("Запуск wtware_search, query=%s", query)
     db_session = db.session
 
+    visible = scoped_query(WtwareConfig)
     try:
         patterns = [f'%{query}%']
-        configs = db_session.query(WtwareConfig).filter(
+        configs = visible.filter(
             or_(
                 WtwareConfig.name.ilike(patterns[0]),
                 WtwareConfig.server_ip.ilike(patterns[0]),
@@ -295,8 +300,8 @@ def wtware_connect(config_id):
     logger.info("Запуск wtware_connect, config_id=%s, метод=%s", config_id, request.method)
     db_session = db.session
 
+    config = scoped_row(WtwareConfig, config_id)
     try:
-        config = db_session.query(WtwareConfig).filter(WtwareConfig.id == config_id).first()
         if not config:
             logger.warning("Конфигурация не найдена: config_id=%s", config_id)
             flash('Конфигурация не найдена', 'error')
@@ -326,6 +331,7 @@ def wtware_connect(config_id):
 @bluprint_wtware_routes.route('/wtware_deploy_config/<int:config_id>', methods=['POST'])
 @permissions_required(Permissions.wtware_manage)
 def wtware_deploy_config(config_id):
+    scoped_row(WtwareConfig, config_id)
     """No reliable, authenticated deployment transport is configured yet."""
     flash('Автоматическое применение отключено. Скачайте ревизию и разверните ее официальным способом для выбранной платформы.', 'warning')
     return redirect(url_for('wtware.wtware_revisions', config_id=config_id))
@@ -334,6 +340,7 @@ def wtware_deploy_config(config_id):
 @bluprint_wtware_routes.route('/wtware_restart_service/<int:config_id>', methods=['POST'])
 @permissions_required(Permissions.wtware_manage)
 def wtware_restart_service(config_id):
+    scoped_row(WtwareConfig, config_id)
     flash('Удаленная перезагрузка отключена до настройки аутентифицированного и проверяемого агента.', 'warning')
     return redirect(url_for('wtware.wtware_connect', config_id=config_id))
 
@@ -341,6 +348,7 @@ def wtware_restart_service(config_id):
 @bluprint_wtware_routes.route('/wtware_get_current_config/<int:config_id>', methods=['POST'])
 @permissions_required(Permissions.wtware_manage)
 def wtware_get_current_config(config_id):
+    scoped_row(WtwareConfig, config_id)
     flash('Получение файла по SSH отключено: путь /etc/wtware.conf и SSH не являются универсальным интерфейсом WTware.', 'warning')
     return redirect(url_for('wtware.wtware_connect', config_id=config_id))
 
@@ -354,8 +362,8 @@ def download_wtware_config(config_id):
     logger.info("Запуск download_wtware_config, config_id=%s", config_id)
     db_session = db.session
 
+    config = scoped_row(WtwareConfig, config_id)
     try:
-        config = db_session.query(WtwareConfig).filter(WtwareConfig.id == config_id).first()
         if not config:
             logger.warning("Конфигурация не найдена: config_id=%s", config_id)
             flash('Конфигурация не найдена', 'error')
@@ -393,7 +401,7 @@ def download_wtware_config(config_id):
 @bluprint_wtware_routes.route('/wtware_revisions/<int:config_id>')
 @permissions_required(Permissions.wtware_read)
 def wtware_revisions(config_id):
-    config = db.session.get(WtwareConfig, config_id)
+    config = scoped_row(WtwareConfig, config_id)
     if not config:
         flash('Профиль не найден', 'error')
         return redirect(url_for('wtware.wtware_list'))
@@ -410,13 +418,14 @@ def wtware_deployments():
     logger.info("Запуск wtware_deployments")
     db_session = db.session
 
+    predicate = organization_predicate(WtwareConfig)
     try:
         query = db_session.query(
             WtwareDeployment,
             WtwareConfig.name.label('config_name')
         ).join(
             WtwareConfig, WtwareDeployment.config_id == WtwareConfig.id
-        ).order_by(WtwareDeployment.deployed_at.desc()).limit(50)
+        ).filter(predicate).order_by(WtwareDeployment.deployed_at.desc()).limit(50)
 
         deployments = query.all()
         logger.info("Найдено записей о развертываниях: %d", len(deployments))
