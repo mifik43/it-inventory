@@ -41,7 +41,7 @@
                 <select class="form-select" name="device_id" id="device_id">
                     <option value="">Без привязки</option>
                     {% for device in devices %}
-                    <option data-sites="{{ linked.get(device.id, [])|join(',') }}" value="{{ device.id }}" {% if request.form.get('device_id') == device.id|string %}selected{% endif %}>
+                    <option data-sites="{{ linked.get(device.id, [])|join(',') }}" value="{{ device.id }}" {% if selected_device and selected_device.id == device.id %}selected{% endif %}>
                         {{ device.name }} · {{ device.serial_number or device.location }}
                     </option>
                     {% endfor %}

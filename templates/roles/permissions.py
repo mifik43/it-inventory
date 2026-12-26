@@ -54,6 +54,10 @@ class Permissions(enum.Enum):
     organizations_read_children = 'organizations_read_children'
     organizations_manage_children = 'organizations_manage_children'
 
+    # Корпоративные новости (просмотр опубликованной ленты доступен всем сотрудникам).
+    news_manage = 'news_manage'
+    news_publish_global = 'news_publish_global'
+
     # Статьи
     articles_read = 'articles_read'
     articles_manage = 'articles_manage'
@@ -179,6 +183,8 @@ class Permissions(enum.Enum):
             Permissions.organizations_read_children: "Чтение дочерних организаций",
             Permissions.organizations_manage_children: "Управление дочерними организациями",
 
+            Permissions.news_manage: "Управление новостями доступных организаций",
+            Permissions.news_publish_global: "Управление общими новостями для всех организаций",
             Permissions.articles_read: "Чтение списка статей",
             Permissions.articles_manage: "Управление списком статей",
             Permissions.notes_read: "Чтение списка заметок",

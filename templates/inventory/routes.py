@@ -7,18 +7,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from models import Device, InventoryCheck, InventoryLine, Site, db
-from templates.availability.profiles import profile_context
-from templates.availability.routes import can_read as can_read_monitoring
-from templates.availability.service import utcnow
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
-from templates.devices.devices import equipment_context, search_devices
+from templates.devices.devices import search_devices
+from templates.devices.device_card import render_device_card
 from templates.inventory.checks import RESULTS, lines_for, mark, result, site_devices, snapshot
 from templates.inventory.qr import label_image, origin, scanned_device, tag
 from templates.inventory.report import moscow, workbook
 from templates.roles.permissions import Permissions as P
-from templates.sites.scope import sites_for_records
 
 inventory_bp = Blueprint('inventory', __name__, url_prefix='/inventory')
 
@@ -112,9 +109,7 @@ def lookup():
 @inventory_bp.get('/d/<int:device_id>')
 def device(device_id):
     row = scope(Device).filter_by(id=device_id).first_or_404()
-    return render_template('inventory/device.html', device=row, sites=sites_for_records('devices', [row]).get(row.id, []),
-                           **(profile_context(row, utcnow()) if can_read_monitoring() else {}),
-                           **equipment_context(row, card=True))
+    return render_device_card(row)
 
 
 @inventory_bp.get('/d/<int:device_id>/<any(qr,code128):kind>.png')

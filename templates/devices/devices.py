@@ -42,6 +42,7 @@ from templates.base.organization_utils import (
     ALL_ORGANIZATIONS,
     filter_by_organization,
     get_user_visible_organizations,
+    selected_organization_scope,
 )
 from templates.base.requirements import (
     get_current_user,
@@ -146,6 +147,18 @@ def devices():
         tracked_ids=tracked_ids(pagination.items),
         can_manage=Permissions.devices_manage in perms,
     )
+
+@bluprint_devices_routes.get('/devices/<int:device_id>/card')
+@permissions_required([Permissions.devices_read])
+def card(device_id):
+    if not is_module_enabled('devices'):
+        abort(404)
+    selected_organization_scope()  # Reject stale or unauthorized organization selections.
+    device = selected_devices().filter(Device.id == device_id).first_or_404()
+    # Import locally; the card composes modules which import device helpers.
+    from templates.devices.device_card import render_device_card
+    return render_device_card(device)
+
 
 @bluprint_devices_routes.route('/add_device', methods=['GET', 'POST'])
 @permissions_required([Permissions.devices_manage])
@@ -590,7 +603,8 @@ def diagnose_equipment(device_id, item_id):
         db.session.commit()
         flash(LABELS[outcome], 'success' if outcome == 'tcp_open' else 'warning')
     # Never accept an arbitrary return URL or probe target from a request.
-    return redirect(url_for('devices.equipment', device_id=device.id, _anchor=f'profile-{item.id}'), code=303)
+    endpoint_name = 'devices.card' if request.form.get('return_to_card') == '1' else 'devices.equipment'
+    return redirect(url_for(endpoint_name, device_id=device.id, _anchor=f'profile-{item.id}'), code=303)
 
 
 @bluprint_devices_routes.get('/devices/connections/history')

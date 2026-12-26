@@ -6,7 +6,7 @@ import secrets
 
 from flask import (Blueprint, abort, current_app, flash, redirect, render_template, request,
                    send_file, send_from_directory, session, url_for)
-from sqlalchemy import case, func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import joinedload
 
 from models import Device, DeviceMonitor, DeviceOutage, DeviceProfile, Ticket, db
@@ -134,6 +134,57 @@ def index():
     return render_template('availability/index.html', page=page, monitors=monitors, filters=filters,
                            view=view, term=term, profiles=profiles, cutoff=cutoff, capacity=capacity,
                            report=report, report_filters=PROFILE_FILTERS)
+
+
+@availability_bp.get('/incidents')
+def incidents():
+    """Current and recent outages, without exposing devices or tickets outside scope."""
+    days = request.args.get('days', 30, type=int)
+    view = request.args.get('view', 'all')
+    term = request.args.get('q', '').strip()[:100]
+    if days not in (7, 30, 90) or view not in ('all', 'active', 'recovered', 'stopped'):
+        abort(400)
+    now = utcnow()
+    orgs, _ = selected_organization_scope()
+    query = db.session.query(DeviceOutage, Device).join(Device, and_(
+        DeviceOutage.device_id == Device.id, DeviceOutage.organization_id == Device.organization_id,
+    )).filter(Device.organization_id.in_([org.id for org in orgs]), or_(
+        DeviceOutage.ended_at.is_(None), DeviceOutage.ended_at >= now - timedelta(days=days),
+    ))
+    if term:
+        query = search_devices(query, term)
+    statuses = {
+        'active': DeviceOutage.ended_at.is_(None),
+        'recovered': and_(DeviceOutage.ended_at.isnot(None), DeviceOutage.stopped.is_(False)),
+        'stopped': and_(DeviceOutage.ended_at.isnot(None), DeviceOutage.stopped.is_(True)),
+    }
+    counts = dict(query.with_entities(
+        case((statuses['active'], 'active'), (statuses['stopped'], 'stopped'),
+             else_='recovered').label('state'), func.count(DeviceOutage.id),
+    ).group_by('state').all())
+    if view != 'all':
+        query = query.filter(statuses[view])
+    page_number = max(1, request.args.get('page', 1, type=int))
+    total = sum(counts.values()) if view == 'all' else counts.get(view, 0)
+    pages = max(1, (total + 29) // 30)
+    page_number = min(pages, page_number)
+    rows = query.options(joinedload(Device.organization)).order_by(
+        case((DeviceOutage.ended_at.is_(None), 0), else_=1),
+        DeviceOutage.started_at.desc(), DeviceOutage.id.desc(),
+    ).offset((page_number - 1) * 30).limit(30).all()
+    ids = {outage.ticket_id for outage, _ in rows if outage.ticket_id}
+    tickets = {t.id: t for t in visible_tickets().filter(Ticket.id.in_(ids)).all()} if ids else {}
+
+    def duration(outage):
+        minutes = max(0, int(((outage.ended_at or now) - outage.started_at).total_seconds() // 60))
+        days, remainder = divmod(minutes, 1440)
+        hours, mins = divmod(remainder, 60)
+        return (f'{days} д ' if days else '') + (f'{hours} ч ' if hours or days else '') + (
+            f'{mins} мин' if minutes else '< 1 мин')
+
+    return render_template('availability/incidents.html', rows=rows, counts=counts, view=view,
+                           term=term, days=days, page_number=page_number, pages=pages,
+                           tickets=tickets, duration=duration)
 
 
 @availability_bp.get('/report.xlsx')

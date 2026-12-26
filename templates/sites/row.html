@@ -6,7 +6,7 @@
     {% elif kind == 'devices' %}
         {% set title = row.name %}
         {% set details = [row.model, row.serial_number, row.ip_address, row.mac_address, row.location, row.status] %}
-        {% set href = url_for('devices.equipment', device_id=row.id) %}
+        {% set href = url_for('devices.card', device_id=row.id) %}
     {% elif kind == 'providers' %}
         {% set title = row.name %}
         {% set details = [row.service_type, row.contract_number, row.object_location, row.phone, row.status] %}

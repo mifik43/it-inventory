@@ -60,9 +60,8 @@
             {% for device in devices %}
             <tr>
                 <td>
-                    {% if qr_access and device.organization_id %}
-                    <a href="{{ url_for('inventory.device', device_id=device.id) }}"><strong>{{ device.name }}</strong> <i class="bi bi-qr-code"></i></a>
-                    {% else %}<strong>{{ device.name }}</strong>{% endif %}
+                    <a href="{{ url_for('devices.card', device_id=device.id) }}"><strong>{{ device.name }}</strong></a>
+                    {% if qr_access and device.organization_id %}<a href="{{ url_for('inventory.device', device_id=device.id, _anchor='device-labels') }}" aria-label="Наклейки {{ device.name }}"><i class="bi bi-qr-code"></i></a>{% endif %}
                     {% if device.specifications %}
                         <br><small class="text-muted">{{ device.specifications[:50] }}{% if device.specifications|length > 50 %}...{% endif %}</small>
                     {% endif %}

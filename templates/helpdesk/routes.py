@@ -67,6 +67,16 @@ def site_from(value, org=None):
     return site
 
 
+def device_from(value, org=None):
+    if not value:
+        return None
+    if not can_link('devices', P.devices_read):
+        abort(403)
+    orgs = [org] if org else selected_organization_scope()[0]
+    return Device.query.filter(Device.id == record_id(value),
+                               Device.organization_id.in_([o.id for o in orgs])).first_or_404()
+
+
 @helpdesk_bp.get('/')
 def index():
     args = request.args
@@ -75,9 +85,12 @@ def index():
     priority = args.get('priority', '')
     status = args.get('status', '')
     site = site_from(args.get('site_id'))
+    device = device_from(args.get('device_id'))
     query = visible_tickets()
     if site:
-        query = query.filter_by(site_id=site.id)
+        query = query.filter_by(site_id=site.id, organization_id=site.organization_id)
+    if device:
+        query = query.filter_by(device_id=device.id, organization_id=device.organization_id)
     active = Ticket.status.in_(OPEN)
     overdue = overdue_response(datetime.utcnow())
     views = {
@@ -103,7 +116,9 @@ def index():
         page=max(1, args.get('page', 1, type=int)), per_page=25, error_out=False)
     unread = set(db.session.scalars(unread_ids().where(TicketEvent.ticket_id.in_([t.id for t in page.items]))))
     return render_template('helpdesk/index.html', page=page, views=views, view=view, unread=unread, site=site,
-                           filters=dict(q=term, priority=priority, status=status, site_id=site.id if site else None))
+                           device=device, filters={'q': term, 'priority': priority, 'status': status,
+                                                   'site_id': site.id if site else None,
+                                                   'device_id': device.id if device else None})
 
 
 @helpdesk_bp.route('/new', methods=['GET', 'POST'])
@@ -133,13 +148,13 @@ def create():
     linked = {}
     for sid, did in links:
         linked.setdefault(did, []).append(sid)
+    device = None
+    if values.get('device_id'):
+        did = record_id(values['device_id'])
+        device = next((d for d in devices if d.id == did), None)
+        if not device or (site and site.id not in linked.get(did, [])):
+            abort(404)
     if post:
-        device = None
-        if values.get('device_id'):
-            did = record_id(values['device_id'])
-            device = next((d for d in devices if d.id == did), None)
-            if not device or (site and site.id not in linked.get(did, [])):
-                abort(404)
         try:
             ticket, event = new_ticket(org, site, device)
             commit_event(ticket, event)
@@ -149,7 +164,7 @@ def create():
         else:
             return redirect(url_for('helpdesk.detail', ticket_id=ticket.id))
     return render_template('helpdesk/form.html', org=org, sites=sites, site=site,
-                           devices=devices, linked=linked)
+                           devices=devices, linked=linked, selected_device=device)
 
 
 def ticket_query(ticket_id):

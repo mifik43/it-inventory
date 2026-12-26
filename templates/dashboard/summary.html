@@ -36,6 +36,9 @@
             {{ metric('?reminder=payments#reminders-title', 'credit-card', 'Оплаты провайдерам в ближайшие 30 дней', reminders.payments) }}
             {% endif %}
         </div>
+        {% if unavailable_devices is defined %}
+        <a class="d-inline-block mt-3 small" href="{{ url_for('availability.incidents') }}"><i class="bi bi-activity me-1"></i>Центр аварий: история, длительность и заявки →</a>
+        {% endif %}
         {% if site_counts and site_counts.values()|sum %}
         <nav class="mt-3 d-flex flex-wrap gap-2 align-items-center" aria-label="Доступность объектов">
             <a class="fw-semibold me-1" href="{{ url_for('sites.index') }}">Объекты · {{ site_counts.values()|sum }}</a>

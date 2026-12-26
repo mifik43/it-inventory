@@ -21,7 +21,7 @@
                 <dt>Объект</dt><dd><a href="{{ url_for('sites.detail', site_id=ticket.site_id) }}">{{ ticket.site.name }}</a></dd>
                 {% endif %}
                 {% if show_devices and ticket.device and ticket.device.organization_id == ticket.organization_id %}
-                <dt>Устройство</dt><dd><a href="{{ url_for('devices.equipment', device_id=ticket.device_id) }}">{{ ticket.device.name }}</a> · {{ ticket.device.serial_number or ticket.device.location }}</dd>
+                <dt>Устройство</dt><dd><a href="{{ url_for('devices.card', device_id=ticket.device_id) }}">{{ ticket.device.name }}</a> · {{ ticket.device.serial_number or ticket.device.location }}</dd>
                 {% endif %}
                 <dt>Заявитель</dt><dd>{{ 'Мониторинг устройств' if events and events[0].source == 'monitoring' else ticket.requester.display_name if ticket.requester else 'Удалён' }}</dd>
                 {% if ticket.contact %}<dt>Контакт</dt><dd>{{ ticket.contact }}</dd>{% endif %}

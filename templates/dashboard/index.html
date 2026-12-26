@@ -41,6 +41,28 @@
 
     {% include 'dashboard/favorites.html' %}
     {% include 'dashboard/reminders.html' %}
+    {% if latest_news is defined %}
+    <section class="card mb-4" aria-label="Последние новости">
+        <header class="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
+            <h2 class="h6 mb-0"><i class="bi bi-newspaper me-2"></i>Последние новости</h2>
+            <a href="{{ url_for('news.index') }}">Открыть портал →</a>
+        </header>
+        <div class="list-group list-group-flush">
+            {% for post in latest_news %}
+            <a href="{{ url_for('news.detail', post_id=post.id) }}" class="list-group-item list-group-item-action d-flex flex-wrap gap-2 align-items-center justify-content-between">
+                <span data-ui="news-widget-title">
+                    {% if post.pinned %}<i class="bi bi-pin-angle-fill text-primary" title="Закреплено"></i> {% endif %}
+                    {{ post.title }}
+                </span>
+                <small class="text-muted">{{ 'Общие новости' if post.organization_id is none else post.organization.name }} · {{ post.published_at.strftime('%d.%m.%Y') }}</small>
+            </a>
+            {% else %}
+            <div class="list-group-item text-muted">Пока нет опубликованных новостей.</div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
 
     <!-- Основные метрики -->
     <div class="row mb-4">

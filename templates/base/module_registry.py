@@ -1,6 +1,7 @@
 # Список всех модулей системы.
 # Ключ используется как идентификатор, display_name — отображаемое имя.
 MODULES = [
+    {'key': 'news', 'name': 'Корпоративные новости', 'icon': 'bi-newspaper'},
     {'key': 'deadlines', 'name': 'Сроки и ТО', 'icon': 'bi-calendar-check'},
     {'key': 'ipam', 'name': 'IPAM · Подсети и адреса', 'icon': 'bi-diagram-3'},
     {'key': 'inventory', 'name': 'Инвентаризация и QR-коды', 'icon': 'bi-qr-code-scan'},
@@ -36,6 +37,7 @@ MODULES = [
 ]
 
 BLUEPRINT_MODULES = {
+    'news': 'news',
     'deadlines': 'deadlines',
     'ipam': 'ipam',
     'inventory': 'inventory',

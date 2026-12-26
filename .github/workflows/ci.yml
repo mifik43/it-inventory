@@ -108,6 +108,7 @@ jobs:
         run: |
           python -m playwright install --with-deps chromium
           python tests/remote_browser_smoke.py
+          python tests/news_browser_smoke.py
   docker-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20
