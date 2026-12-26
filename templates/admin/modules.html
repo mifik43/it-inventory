@@ -38,7 +38,7 @@
                         </small>
                     </div>
                     {% if m.key not in core_modules %}
-                    <form method="POST" action="{{ url_for('admin_modules.toggle_module', module_key=m.key) }}">
+                    <form method="POST" action="{{ url_for('admin_modules.toggle_module', module_key=m.key) }}">{% include 'base/browser_csrf_input.html' %}
                         <button type="submit"
                                 class="btn btn-sm {% if m.enabled %}btn-outline-danger{% else %}btn-outline-success{% endif %}">
                             {% if m.enabled %}

@@ -93,7 +93,11 @@ def test_change_password(logged_in_admin):
 
 def test_create_user(logged_in_admin):
     """Тест создания пользователя"""
+    with logged_in_admin.session_transaction() as state:
+        state['current_org_id'] = 'all'
+        token = state.setdefault('browser_csrf_token', 'test-csrf')
     response = logged_in_admin.post('/users/admin/create', data={
+        'csrf_token': token,
         'username': 'newuser',
         'password': 'new-test-password',
         'role': 'user',

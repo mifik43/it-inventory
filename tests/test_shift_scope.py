@@ -87,11 +87,11 @@ def test_calendar_includes_legacy_shifts_without_organization(shifts_app):
     assert 'Пётр Петров' not in page.text
 
 
-def test_calendar_uses_active_organization_cookie(shifts_app):
+def test_calendar_ignores_unsigned_organization_cookie(shifts_app):
     _, client = shifts_app
     with client.session_transaction() as sess:
         sess.pop('current_org_id', None)
-    client.set_cookie('current_org_id', '1')
+    client.set_cookie('current_org_id', '2')
     page = client.get('/shifts/calendar?year=2026&month=11')
     assert page.status_code == 200
     assert 'manager' in page.text

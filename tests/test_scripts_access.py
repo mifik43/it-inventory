@@ -62,6 +62,8 @@ def login(app, user_id):
             stamp = credential_stamp(user)
         with client.session_transaction() as browser_session:
             browser_session.update(user_id=user_id, credential_stamp=stamp)
+            from auth_fixture import fixture_login
+            fixture_login(client, browser_session)
     return client
 
 

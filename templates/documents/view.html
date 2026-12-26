@@ -12,7 +12,7 @@
                 <span class="badge bg-{{ s.color }}"><i class="bi {{ s.icon }} me-1"></i>{{ s.label }}</span>
                 {% set p = priorities.get(doc.priority, priorities['normal']) %}
                 <span class="badge bg-{{ p.color }}">Приоритет: {{ p.label }}</span>
-                {% if doc.category %}
+                {% if doc.category and doc.category.organization_id in (none, doc.organization_id) %}
                 <span class="badge" data-bg-color="{{ doc.category.color }}">{{ doc.category.name }}</span>
                 {% endif %}
                 {% if doc.document_number %}
@@ -24,7 +24,7 @@
             <a href="{{ url_for('documents.index') }}" class="btn btn-secondary">
                 <i class="bi bi-arrow-left"></i> К списку
             </a>
-            {% if can_edit %}
+            {% if can_delete %}
             <button class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#deleteModal">
                 <i class="bi bi-trash"></i>
             </button>
@@ -142,7 +142,7 @@
                             <small class="text-muted">{{ c.created_at.strftime('%d.%m.%Y %H:%M') }}</small>
                         </div>
                         <p class="mb-1 mt-2">{{ c.text }}</p>
-                        {% for r in c.replies %}
+                        {% for r in c.replies if r.document_id == doc.id %}
                         <div class="ms-4 border-start ps-3 mt-2">
                             <strong><i class="bi bi-person-circle me-1"></i>{{ r.user.username }}</strong>
                             <small class="text-muted ms-2">{{ r.created_at.strftime('%d.%m.%Y %H:%M') }}</small>
@@ -259,7 +259,7 @@
                     </button>
                     {% endif %}
 
-                    {% if can_edit and doc.status == 'approved' %}
+                    {% if can_archive %}
                     <form method="POST" action="{{ url_for('documents.archive', doc_id=doc.id) }}" class="mt-2">
                         <button class="btn btn-outline-dark w-100">
                             <i class="bi bi-archive"></i> Отправить в архив
@@ -273,7 +273,7 @@
 </div>
 
 <!-- Модалка удаления -->
-{% if can_edit %}
+{% if can_delete %}
 <div class="modal fade" id="deleteModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -292,6 +292,8 @@
     </div>
 </div>
 
+{% endif %}
+{% if can_edit %}
 <!-- Модалка загрузки версии -->
 <div class="modal fade" id="uploadVersionModal" tabindex="-1">
     <div class="modal-dialog">
@@ -338,7 +340,7 @@
                                 <span class="input-group-text">1</span>
                                 <select name="approver_id" class="form-select">
                                     <option value="">Выберите сотрудника</option>
-                                    {% for u in users if not users is not defined %}
+                                    {% for u in users %}
                                     <option value="{{ u.id }}">{{ u.username }}</option>
                                     {% endfor %}
                                 </select>
@@ -362,31 +364,13 @@
 </div>
 
 <script>
-const allUsers = [
-    {% for u in users if users is defined %}
-    { id: {{ u.id }}, name: "{{ u.username }}" },
-    {% endfor %}
-];
-
-function usersOptionsHtml() {
-    return allUsers.map(u => `<option value="${u.id}">${u.name}</option>`).join('');
-}
-
 function addApprover2() {
     const list = document.getElementById('approversList2');
     const idx = list.children.length + 1;
-    const html = `
-        <div class="input-group mb-2 approver-row2">
-            <span class="input-group-text">${idx}</span>
-            <select name="approver_id" class="form-select">
-                <option value="">Выберите сотрудника</option>
-                ${usersOptionsHtml()}
-            </select>
-            <button type="button" class="btn btn-outline-danger" onclick="removeApprover2(this)">
-                <i class="bi bi-x"></i>
-            </button>
-        </div>`;
-    list.insertAdjacentHTML('beforeend', html);
+    const row = list.firstElementChild.cloneNode(true);
+    row.querySelector('.input-group-text').textContent = idx;
+    row.querySelector('select').selectedIndex = 0;
+    list.appendChild(row);
 }
 
 function removeApprover2(btn) {

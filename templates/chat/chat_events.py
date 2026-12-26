@@ -1,14 +1,55 @@
 """Authenticated chat refresh and WebRTC signaling events."""
 
-from flask_socketio import join_room, emit
+from flask import request, session, current_app
+from flask_socketio import join_room, disconnect
+from threading import RLock
+from hmac import compare_digest
+from templates.auth.login_sessions import token_hash, session_valid
+from templates.auth.session_security import credential_stamp
 from templates.base.requirements import get_current_user
 
 _socketio_ref = None
+_connections = {}
+_lock = RLock()
+
+
+def disconnect_sessions(tokens):
+    with _lock:
+        targets = [sid for sid, (_, token, _, _, _) in _connections.items() if token_hash(token) in tokens]
+    for sid in targets:
+        _socketio_ref.server.disconnect(sid, namespace='/')
+
+
+def _valid_connections(user_ids, room=None, joined=False):
+    from models import User, db
+    from templates.helpdesk.applicant import applicant_only
+    from .chat_permissions import user_can_access_room
+    with _lock:
+        snapshot = list(_connections.items())
+    for sid, (uid, token, stamp, app, rooms) in snapshot:
+        if app is not current_app._get_current_object() or uid not in user_ids:
+            continue
+        user = db.session.get(User, uid, populate_existing=True)
+        if not user or not user.is_active or not session_valid(uid, token) or not compare_digest(stamp, credential_stamp(user)) or applicant_only(user):
+            _socketio_ref.server.disconnect(sid, namespace='/')
+            continue
+        if room is not None and (not user_can_access_room(user, room) or (joined and room.id not in rooms)):
+            continue
+        yield sid
+
+
+def _emit_users(event, payload, user_ids, room=None, joined=False):
+    if _socketio_ref:
+        for sid in _valid_connections(set(user_ids), room, joined):
+            _socketio_ref.emit(event, payload, to=sid, namespace='/')
+
 
 
 def register_chat_handlers(socketio):
     global _socketio_ref
     _socketio_ref = socketio
+    with _lock:
+        _connections.clear()
 
     @socketio.on("connect")
     def connect(auth=None):
@@ -16,7 +57,14 @@ def register_chat_handlers(socketio):
         from templates.helpdesk.applicant import applicant_only
         if not user or not user.is_active or applicant_only():
             return False
-        join_room(f"user_{user.id}")
+        with _lock:
+            _connections[request.sid] = (user.id, session.get('login_nonce'), session.get('credential_stamp'), current_app._get_current_object(), set())
+
+    @socketio.on('disconnect')
+    def disconnected(reason=None):
+        with _lock:
+            _connections.pop(request.sid, None)
+
 
     @socketio.on("rtc_join")
     def rtc_join(data):
@@ -26,6 +74,9 @@ def register_chat_handlers(socketio):
         from .chat_permissions import user_can_access_room
 
         user = get_current_user()
+        if not user:
+            disconnect()
+            return {"ok": False}
         try:
             room_id = int((data or {}).get("room_id"))
         except (TypeError, ValueError):
@@ -34,9 +85,12 @@ def register_chat_handlers(socketio):
         if not user_can_access_room(user, room):
             return {"ok": False}
         join_room(f"rtc_{room_id}_{user.id}")
-        join_room(f"rtc_room_{room_id}")
-        emit("rtc_peer_joined", {"room_id": room_id, "user_id": user.id},
-             room=f"rtc_room_{room_id}", include_self=False)
+        with _lock:
+            if request.sid not in _connections:
+                return {"ok": False}
+            _connections[request.sid][4].add(room_id)
+        _emit_users("rtc_peer_joined", {"room_id": room_id, "user_id": user.id},
+                    {uid for (uid,) in db.session.query(User.id).filter(User.id != user.id)}, room, joined=True)
         # Presence is ephemeral and scoped to the room. No message content is
         # broadcast through this event.
         peers = [uid for (uid,) in db.session.query(User.id).filter(User.is_active.is_(True)).all()
@@ -51,7 +105,10 @@ def register_chat_handlers(socketio):
         from .chat_permissions import user_can_access_room
 
         user = get_current_user()
-        if not user or not user.is_active or not isinstance(data, dict):
+        if not user:
+            disconnect()
+            return {"ok": False}
+        if not user.is_active or not isinstance(data, dict):
             return {"ok": False}
         try:
             room_id, target_id = int(data.get("room_id")), int(data.get("target_id"))
@@ -73,9 +130,8 @@ def register_chat_handlers(socketio):
         from flask_socketio import rooms
         if f"rtc_{room_id}_{user.id}" not in rooms():
             return {"ok": False}
-        emit("rtc_signal", {"room_id": room_id, "sender_id": user.id,
-                            "kind": kind, "payload": payload},
-             room=f"rtc_{room_id}_{target_id}")
+        _emit_users("rtc_signal", {"room_id": room_id, "sender_id": user.id,
+                                  "kind": kind, "payload": payload}, {target_id}, room, joined=True)
         return {"ok": True}
 
     @socketio.on("typing")
@@ -86,7 +142,10 @@ def register_chat_handlers(socketio):
         from .chat_permissions import user_can_access_room
 
         user = get_current_user()
-        if not user or not user.is_active or not isinstance(data, dict):
+        if not user:
+            disconnect()
+            return {"ok": False}
+        if not user.is_active or not isinstance(data, dict):
             return {"ok": False}
         try:
             room_id = int(data.get("room_id"))
@@ -106,28 +165,29 @@ def register_chat_handlers(socketio):
         payload = {"room_id": room_id, "user_id": user.id,
                    "username": user.display_name or user.username,
                    "stopped": data.get("stopped") is True}
-        for member_id in typing_members:
-            if member_id != user.id:
-                emit("typing", payload, room=f"user_{member_id}")
+        _emit_users("typing", payload, typing_members - {user.id}, room)
         return {"ok": True}
 
 
 def notify_users(user_ids, room_id=None, sender_id=None):
-    if _socketio_ref:
-        payload = {"room_id": room_id, "sender_id": sender_id}
-        for uid in set(user_ids):
-            _socketio_ref.emit("chat_refresh", payload, room=f"user_{uid}")
+    from models import db
+    from .chat_models import ChatRoom
+    room = db.session.get(ChatRoom, room_id) if room_id else None
+    _emit_users("chat_refresh", {"room_id": room_id, "sender_id": sender_id}, user_ids, room)
 
 
 def notify_read_cursor(user_ids, room_id):
     """Refresh aggregate receipts only for authorized room participants."""
-    if _socketio_ref:
-        for uid in set(user_ids):
-            _socketio_ref.emit("chat_read_cursor", {"room_id": room_id}, room=f"user_{uid}")
+    from models import db
+    from .chat_models import ChatRoom
+    room = db.session.get(ChatRoom, room_id)
+    if room:
+        _emit_users("chat_read_cursor", {"room_id": room_id}, user_ids, room)
 
 
 def notify_member_added(org_id, room_id, user_id):
     notify_users([user_id], room_id=room_id)
 
 
-notify_member_removed = notify_member_added
+def notify_member_removed(org_id, room_id, user_id):
+    notify_users([user_id])

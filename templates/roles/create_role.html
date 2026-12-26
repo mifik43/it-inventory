@@ -9,6 +9,7 @@
             </div>
             <div class="card-body">
                 <form method="POST">
+                    {% include 'base/browser_csrf_input.html' %}
                     <div class="mb-3">
                         <label for="name" class="form-label">Имя роли *</label>
                         <input type="text" class="form-control" id="name" name="name" required />

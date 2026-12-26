@@ -576,11 +576,6 @@
       'Отмена — публичный (видят все в организации)');
     try {
       const body = { name, is_private: isPrivate };
-      const m = document.cookie.match(/(?:^|;\s*)current_org_id=([^;]+)/);
-      if (m) {
-        const v = decodeURIComponent(m[1]);
-        if (v && v !== 'all') body.organization_id = Number(v);
-      }
       const r = await api('/api/rooms', {
         method: 'POST', body: JSON.stringify(body),
       });

@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 
 from models import User
 from templates.auth.session_security import credential_stamp
+from models import LoginSession
 from templates.base.database_helper import db
 from templates.base.requirements import get_current_user
 
@@ -98,7 +99,7 @@ def endpoint_valid(endpoint):
 
 
 def session_hash():
-    token = session.get(TOKEN)
+    token = session.get('login_nonce')
     return digest(token) if isinstance(token, str) and token.isascii() else None
 
 
@@ -185,7 +186,7 @@ def register_push(bp):
         except (ValueError, TypeError):
             abort(400)
         fingerprint = digest(endpoint)
-        token = session.get(TOKEN) or secrets.token_urlsafe(32)
+        token = session.get('login_nonce') or secrets.token_urlsafe(32)
         value = digest(token)
         # Unique endpoints cannot be stolen/reassigned across sessions.
         # The browser must unsubscribe and create a fresh endpoint on account switch.
@@ -209,7 +210,6 @@ def register_push(bp):
         except IntegrityError:
             db.session.rollback()
             return jsonify(error='Не удалось сохранить подписку. Повторите попытку.'), 409
-        session[TOKEN] = token
         return no_store(jsonify(enabled=True))
 
     @bp.delete('/api/push')
@@ -275,6 +275,8 @@ def deliver(app, message_id):
             user = db.session.get(User, row.user_id)
             message = db.session.get(ChatMessage, message_id)
             if (not user or not hmac.compare_digest(row.credential_stamp, credential_stamp(user))
+                    or not LoginSession.query.filter_by(token_hash=row.session_hash, user_id=row.user_id).filter(
+                        LoginSession.expires_at > datetime.now(UTC).replace(tzinfo=None)).first()
                     or row.expires_at <= datetime.now(UTC).replace(tzinfo=None) or not endpoint_valid(row.endpoint) or not eligible(user, message)):
                 db.session.remove()
                 continue

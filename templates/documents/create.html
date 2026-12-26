@@ -14,7 +14,7 @@
                     <div class="card-body">
                         <div class="mb-3">
                             <label for="title" class="form-label">Название *</label>
-                            <select name="organization_id" id="document-organization" class="form-select" onchange="location.href='{{ url_for('documents.create') }}?organization_id='+this.value">
+                            <input type="text" name="title" id="title" class="form-control" required maxlength="500">
                         </div>
                         <div class="mb-3">
                             <label for="description" class="form-label">Описание</label>
@@ -33,10 +33,10 @@
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label class="form-label">Организация</label>
-                                <select name="organization_id" class="form-select">
-                                    <option value="">—</option>
+                                <select name="organization_id" id="document-organization" class="form-select" required onchange="location.href='{{ url_for('documents.create') }}?organization_id='+encodeURIComponent(this.value)">
+                                    <option value="" disabled {% if not org_id %}selected{% endif %}>Выберите организацию</option>
                                     {% for org in organizations %}
-                                    <option value="{{ org.id }}">{{ org.name }}</option>
+                                    <option value="{{ org.id }}" {% if org.id == org_id %}selected{% endif %}>{{ org.name }}</option>
                                     {% endfor %}
                                 </select>
                             </div>
@@ -128,7 +128,7 @@
                                 <span class="input-group-text">1</span>
                                 <select name="approver_id" class="form-select">
                                     <option value="">Выберите согласующего</option>
-                                    {% for u in users %}
+                                    {% for u in approvers %}
                                     <option value="{{ u.id }}">{{ u.username }}</option>
                                     {% endfor %}
                                 </select>
@@ -164,20 +164,10 @@ document.getElementById('send_to_approval').addEventListener('change', function(
 function addApprover() {
     const list = document.getElementById('approversList');
     const idx = list.children.length + 1;
-    const html = `
-        <div class="input-group mb-2 approver-row">
-            <span class="input-group-text">${idx}</span>
-            <select name="approver_id" class="form-select">
-                <option value="">Выберите согласующего</option>
-                {% for u in users %}
-                <option value="{{ u.id }}">{{ u.full_name or u.username }} ({{ u.username }})</option>
-                {% endfor %}
-            </select>
-            <button type="button" class="btn btn-outline-danger" onclick="removeApprover(this)">
-                <i class="bi bi-x"></i>
-            </button>
-        </div>`;
-    list.insertAdjacentHTML('beforeend', html);
+    const row = list.firstElementChild.cloneNode(true);
+    row.querySelector('.input-group-text').textContent = idx;
+    row.querySelector('select').selectedIndex = 0;
+    list.appendChild(row);
 }
 
 function removeApprover(btn) {

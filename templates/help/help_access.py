@@ -50,7 +50,7 @@ TOPICS = {
     'wtware': ('Сеть и доступ', ('wtware',), ({P.wtware_read, P.wtware_manage},)),
     'scripts': ('Сеть и доступ', ('scripts',), ({P.scripts_read, P.scripts_manage},)),
     'monitoring': ('Мониторинг', ('devices', 'monitoring'), (DEVICES, {P.monitoring_read})),
-    'backup': ('Мониторинг', ('monitoring',), ({P.roles_manage},)),
+    'backup': ('Мониторинг', ('monitoring',), ({P.roles_manage}, {P.organizations_manage_all})),
     'kkm': ('Мониторинг', ('kkm',), ({P.organizations_manage_all}, {P.kkm_read, P.kkm_manage})),
     'todo': ('Задачи и документы', ('todo',), ({P.todo_read, P.todo_manage},)),
     'checklist': ('Задачи и документы', ('checklist',), ({P.checklist_read, P.checklist_manage, P.checklist_export},)),
@@ -68,10 +68,10 @@ TOPICS = {
                        P.organizations_read_all, P.organizations_manage_all, P.organizations_read_children,
                        P.organizations_manage_children},)),
     'users': ('Администрирование', ('users',), ({P.users_read, P.users_manage},)),
-    'roles': ('Администрирование', ('roles',), ({P.roles_read}, {P.roles_manage})),
+    'roles': ('Администрирование', ('roles',), ({P.roles_read}, {P.roles_manage}, {P.organizations_manage_all})),
     'audit': ('Администрирование', (), ({P.audit_view},)),
-    'admin_modules': ('Администрирование', (), ({P.roles_manage},)),
-    'admin_settings': ('Администрирование', (), ({P.roles_manage},)),
+    'admin_modules': ('Администрирование', (), ({P.roles_manage}, {P.organizations_manage_all})),
+    'admin_settings': ('Администрирование', (), ({P.roles_manage}, {P.organizations_manage_all})),
 }
 GROUP_ORDER = tuple(dict.fromkeys(group for group, _, _ in TOPICS.values())) + ('Дополнительные инструкции',)
 

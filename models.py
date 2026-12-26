@@ -14,6 +14,13 @@ class LoginWindow(db.Model):
     attempts = Column(Integer, nullable=False)
 
 
+class LoginSession(db.Model):
+    __tablename__ = 'login_sessions'
+    token_hash = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+
+
 class InternalExpense(db.Model):
     __tablename__ = 'internal_expenses'
     __table_args__ = (db.Index('ix_internal_expenses_org_month', 'organization_id', 'month'),)

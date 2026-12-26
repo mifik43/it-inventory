@@ -73,6 +73,8 @@ def login(app, uid, org=1):
         stamp = credential_stamp(db.session.get(User, uid))
     with client.session_transaction() as state:
         state.update(user_id=uid, current_org_id=org, credential_stamp=stamp, browser_csrf_token='test-csrf')
+        from auth_fixture import fixture_login
+        fixture_login(client, state)
     return client
 
 

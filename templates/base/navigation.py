@@ -24,13 +24,14 @@ class DrawableMenuItem:
 class MenuItem(DrawableMenuItem):
     def __init__(self, icon: str, name: str, url: str,
                  urls_to_be_active: list, permissions: list,
-                 button_class="nav-link", module_key=None):
+                 button_class="nav-link", module_key=None, required_all=None):
         super().__init__(icon, button_class)
         self.name = name
         self.url = url
         self.urls_to_be_active = urls_to_be_active
         self.permissions = permissions
         self.module_key = module_key
+        self.required_all = set(required_all or ())
 
     def is_allowed(self):
         if self.module_key and not is_module_enabled(self.module_key):
@@ -38,9 +39,11 @@ class MenuItem(DrawableMenuItem):
         user = get_current_user()
         if not user:
             return False
+        user_permissions = get_current_user_permissions()
+        if not self.required_all.issubset(user_permissions):
+            return False
         if len(self.permissions) == 0:
             return True
-        user_permissions = get_current_user_permissions()
         for p in self.permissions:
             if p in user_permissions:
                 return True
@@ -308,7 +311,7 @@ def create_administration_menu():
         button_class="dropdown-item", icon="bi-calendar-week", name="Роли",
         url="roles.roles",
         urls_to_be_active=['roles.roles', 'roles.create_role', 'roles.edit_role'],
-        permissions=[Permissions.roles_manage, Permissions.roles_read],
+        permissions=[], required_all=[Permissions.roles_manage, Permissions.roles_read, Permissions.organizations_manage_all],
         module_key="roles",
     ))
     menu.add_item(MenuItem(
@@ -328,26 +331,26 @@ def create_administration_menu():
         button_class="dropdown-item", icon="bi-toggles", name="Модули",
         url="admin_modules.modules_list",
         urls_to_be_active=['admin_modules.modules_list'],
-        permissions=[Permissions.roles_manage],
+        permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-activity", name="Мониторинг",
         url="monitoring.index",
         urls_to_be_active=['monitoring.index'], module_key='monitoring',
-        permissions=[Permissions.roles_manage],
+        permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-database", name="Мониторинг БД",
         url="db_monitoring.index",
         urls_to_be_active=['db_monitoring.index'],
-        permissions=[Permissions.roles_manage],
+        permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all],
         module_key="monitoring",
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-sliders", name="Настройки системы",
         url="admin_settings.system_settings",
         urls_to_be_active=['admin_settings.system_settings'],
-        permissions=[Permissions.roles_manage],
+        permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-people", name="Сотрудники (учёт времени)",

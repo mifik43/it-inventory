@@ -11,8 +11,10 @@ from templates.base.requirements import login_required, get_current_user, permis
 from templates.roles.permissions import Permissions, Role as PermRole
 from templates.roles.database_roles import read_roles_for_user
 from .throttle import reserve_attempt
+from . import admin_scope as access
 from .policy import PASSWORD_HINT, valid_password, hash_password
 from .session_security import credential_stamp
+from .login_sessions import issue_session, revoke_session as revoke_login_session, revoke_user_sessions
 from logger import logger
 from templates.base.settings_utils import (
     is_registration_enabled, is_registration_requires_approval, get_setting
@@ -40,13 +42,25 @@ def login():
         
         if check_password_hash(user.password_hash if user else _DUMMY_HASH, password) and user:
             if user.is_active:
+                verified_hash = user.password_hash
+                verified_id = user.id
                 from templates.activity.audit import account_event
                 account_event(user, 'login')
                 inventory_device = session.get('inventory_device')
                 if session.get('chat_push_session'):
                     from templates.chat.push import revoke_session
                     revoke_session()
+                revoke_login_session()
+                # Revalidate under the same row lock used by account revocation.
+                user = User.query.filter_by(id=verified_id).populate_existing().with_for_update().first()
+                if not user or not user.is_active or user.password_hash != verified_hash:
+                    db.session.commit()
+                    session.clear()
+                    flash('Данные входа изменились. Войдите снова.', 'warning')
+                    return redirect(url_for('users.login'))
                 session.clear()
+                issue_session(user.id)
+                db.session.commit()
                 session['user_id'] = user.id
                 session['credential_stamp'] = credential_stamp(user)
                 session['username'] = user.username
@@ -78,6 +92,8 @@ def logout():
     if session.get('chat_push_session'):
         from templates.chat.push import revoke_session
         revoke_session()
+    revoke_login_session()
+    db.session.commit()
     session.clear()
     flash('Выход выполнен успешно!', 'success')
     logger.info("Пользователь вышел из системы")
@@ -215,6 +231,8 @@ def _rotate_password(user, previous_hash, password):
         return False
     db.session.refresh(user)
     stamp = credential_stamp(user)
+    revoke_user_sessions(user.id)
+    issue_session(user.id)
     db.session.commit()
     session['credential_stamp'] = stamp
     return True
@@ -272,169 +290,140 @@ def change_password():
             return redirect(url_for('index' if applicant_only() else 'users.profile'))
     return render_template('auth/change_password.html')
 
+# User administration is scoped server-side, independently of menu visibility.
+def _user_admin_page():
+    rights = access.current_right_names()
+    users = access.visible_users().order_by(User.username, User.id).all()
+    allowed_ids = {user.id for user in users if access.can_manage_target(user, rights)}
+    return render_template('auth/admin_panel.html', users=users, manageable_ids=allowed_ids,
+                           can_create=Permissions.users_manage.value in rights)
+
+
 @bluprint_user_routes.route('/admin')
 @permissions_required([Permissions.users_read, Permissions.users_manage])
 def admin_panel():
-    users = User.query.all()
-    logger.info("Запрос на админскую панель")
-    return render_template('auth/admin_panel.html', users=users)
+    return _user_admin_page()
+
+
+def _profile_values():
+    username = request.form.get('username', '').strip()
+    last_name = ' '.join((request.form.get('last_name') or '').split())
+    first_name = ' '.join((request.form.get('first_name') or '').split())
+    patronymic = ' '.join((request.form.get('patronymic') or '').split())
+    full_name = ' '.join(part for part in (last_name, first_name, patronymic) if part)
+    if not 1 <= len(username) <= 100 or any(ord(c) < 32 or ord(c) == 127 for c in username) or not last_name or not first_name:
+        abort(400, description='Укажите логин, фамилию и имя.')
+    if len(full_name) > 200 or any(len(part) > 100 for part in (last_name, first_name, patronymic)):
+        abort(400, description='Отображаемое имя слишком длинное.')
+    email = (request.form.get('email') or '').strip() or None
+    if email and len(email) > 100:
+        abort(400, description='Email слишком длинный.')
+    return dict(username=username, full_name=full_name, last_name=last_name, first_name=first_name,
+                patronymic=patronymic or None, email=email)
+
 
 @bluprint_user_routes.route('/admin/create', methods=['GET', 'POST'])
 @permissions_required([Permissions.users_manage])
 def create_user():
-    all_roles = Role.query.all()
-    organizations = Organization.query.order_by(Organization.name).all()
-    
+    rights = access.lock_admin_changes() if request.method == 'POST' else access.current_right_names()
+    access.require_rights(rights, Permissions.users_manage)
+    organizations, all_mode = access.user_admin_scope()
     if request.method == 'POST':
-        username = request.form.get('username', '').strip()
+        access.admin_csrf()
+        values = _profile_values()
         password = request.form.get('password', '')
-        email = request.form.get('email')
-        last_name = ' '.join((request.form.get('last_name') or '').split())
-        first_name = ' '.join((request.form.get('first_name') or '').split())
-        patronymic = ' '.join((request.form.get('patronymic') or '').split())
-        full_name = ' '.join(part for part in (last_name, first_name, patronymic) if part)
-        organization_id = request.form.get('organization_id')
-        selected_roles = request.form.getlist('roles')
-        
-        if organization_id and organization_id.isdigit():
-            organization_id = int(organization_id)
-        else:
-            organization_id = None
-        
-        if not 1 <= len(username) <= 100:
-            flash('Введите логин длиной до 100 символов', 'error')
-        elif not last_name or not first_name:
-            flash('Укажите фамилию и имя.', 'error')
-        elif len(last_name) > 100 or len(first_name) > 100 or len(patronymic) > 100 or len(full_name) > 200:
-            flash('Отображаемое имя не должно превышать 200 символов.', 'error')
-        elif not valid_password(password):
-            flash(PASSWORD_HINT, 'error')
-        elif User.query.filter_by(username=username).first():
-            flash('Пользователь с таким логином уже существует', 'error')
-            logger.error("Попытка создания пользователя с существующим username: %s", username)
-        else:
-            user = User(
-                username=username,
-                password_hash=hash_password(password),
-                email=email,
-                full_name=full_name or None,
-                last_name=last_name,
-                first_name=first_name,
-                patronymic=patronymic or None,
-                is_active=True,
-                organization_id=organization_id
-            )
-            db.session.add(user)
-            db.session.flush()
-            
-            for role_id in selected_roles:
-                user_role = UserRole(user_id=user.id, role_id=int(role_id))
-                db.session.add(user_role)
-            
-            db.session.commit()
-            flash('Пользователь успешно создан', 'success')
-            logger.info("Новый пользователь создан: %s", username)
-            return redirect(url_for('users.admin_panel'))
-    
-    for role in all_roles:
-        role.checked = False
-    
-    return render_template('auth/create_user.html', roles=all_roles, organizations=organizations)
+        if not valid_password(password):
+            abort(400, description=PASSWORD_HINT)
+        if User.query.filter_by(username=values['username']).first():
+            abort(409, description='Пользователь с таким логином уже существует.')
+        org_id = access.parse_organization(request.form.get('organization_id'), rights)
+        role_ids = access.parse_roles(request.form.getlist('roles'), rights)
+        user = User(**values, password_hash=hash_password(password), is_active=True, organization_id=org_id)
+        db.session.add(user)
+        db.session.flush()
+        db.session.add_all([UserRole(user_id=user.id, role_id=role_id) for role_id in role_ids])
+        access.admin_event('user_permissions', user.id, 'create', user.organization_id)
+        db.session.commit()
+        flash('Пользователь успешно создан', 'success')
+        return redirect(url_for('users.admin_panel'))
+    return render_template('auth/create_user.html', roles=access.assignable_roles(rights),
+                           organizations=organizations, all_mode=all_mode)
+
 
 @bluprint_user_routes.route('/admin/edit/<int:user_id>', methods=['GET', 'POST'])
 @permissions_required([Permissions.users_manage])
 def edit_user(user_id):
-    user = User.query.get_or_404(user_id)
-    all_roles = Role.query.all()
-    organizations = Organization.query.order_by(Organization.name).all()
-    user_role_ids = [ur.role_id for ur in UserRole.query.filter_by(user_id=user.id).all()]
-    
+    rights = access.lock_admin_changes() if request.method == 'POST' else access.current_right_names()
+    user = access.target_or_404(user_id, rights, lock=request.method == 'POST')
+    organizations, all_mode = access.user_admin_scope()
     if request.method == 'POST':
-        username = request.form.get('username', '').strip()
-        last_name = ' '.join((request.form.get('last_name') or '').split())
-        first_name = ' '.join((request.form.get('first_name') or '').split())
-        patronymic = ' '.join((request.form.get('patronymic') or '').split())
-        full_name = ' '.join(part for part in (last_name, first_name, patronymic) if part)
-        if not 1 <= len(username) <= 100 or User.query.filter(User.username == username, User.id != user.id).first():
-            flash('Логин пустой, слишком длинный или уже занят', 'error')
-            return redirect(url_for('users.edit_user', user_id=user.id))
-        if not last_name or not first_name:
-            flash('Укажите фамилию и имя.', 'error')
-            return redirect(url_for('users.edit_user', user_id=user.id))
-        if len(last_name) > 100 or len(first_name) > 100 or len(patronymic) > 100 or len(full_name) > 200:
-            flash('Отображаемое имя не должно превышать 200 символов.', 'error')
-            return redirect(url_for('users.edit_user', user_id=user.id))
-        if request.form.get('new_password') and not valid_password(request.form['new_password']):
-            flash(PASSWORD_HINT, 'error')
-            return redirect(url_for('users.edit_user', user_id=user.id))
-        user.username = username
-        user.email = request.form.get('email')
-        user.last_name = last_name
-        user.first_name = first_name
-        user.patronymic = patronymic or None
-        user.is_active = request.form.get('is_active') in ('1', 'on', 'true')
-        
-        organization_id = request.form.get('organization_id')
-        if organization_id and organization_id.isdigit():
-            user.organization_id = int(organization_id)
-        else:
-            user.organization_id = None
-        
-        new_password = request.form.get('new_password')
+        access.admin_csrf()
+        values = _profile_values()
+        if User.query.filter(User.username == values['username'], User.id != user.id).first():
+            abort(409, description='Пользователь с таким логином уже существует.')
+        new_password = request.form.get('new_password', '')
+        if new_password and not valid_password(new_password):
+            abort(400, description=PASSWORD_HINT)
+        org_id = access.parse_organization(request.form.get('organization_id'), rights)
+        role_ids = access.parse_roles(request.form.getlist('roles'), rights)
+        active = request.form.get('is_active') in ('1', 'on', 'true')
+        access.protect_last_superadmin(user, proposed_roles=role_ids, active=active)
+        for key, value in values.items():
+            setattr(user, key, value)
+        user.organization_id, user.is_active = org_id, active
         if new_password:
             user.password_hash = hash_password(new_password)
-        
-        selected_roles = request.form.getlist('roles')
         UserRole.query.filter_by(user_id=user.id).delete()
-        for role_id in selected_roles:
-            user_role = UserRole(user_id=user.id, role_id=int(role_id))
-            db.session.add(user_role)
-        
+        db.session.add_all([UserRole(user_id=user.id, role_id=role_id) for role_id in role_ids])
+        access.admin_event('user_permissions', user.id, 'update', user.organization_id)
+        revoke_user_sessions(user.id)
         db.session.commit()
         flash('Пользователь успешно обновлен', 'success')
-        logger.info("Пользователь %s обновлен", user.username)
         return redirect(url_for('users.admin_panel'))
-    
+    role_ids = {ur.role_id for ur in UserRole.query.filter_by(user_id=user.id).all()}
+    all_roles = access.assignable_roles(rights)
     for role in all_roles:
-        role.checked = role.id in user_role_ids
-    
-    return render_template('auth/edit_user.html', user=user, roles=all_roles, organizations=organizations)
+        role.checked = role.id in role_ids
+    return render_template('auth/edit_user.html', user=user, roles=all_roles,
+                           organizations=organizations, all_mode=all_mode)
 
-@bluprint_user_routes.route('/admin/delete/<int:user_id>', methods=['POST'])
+
+@bluprint_user_routes.post('/admin/delete/<int:user_id>')
 @permissions_required([Permissions.users_manage])
 def delete_user(user_id):
-    user = User.query.get_or_404(user_id)
-    current_user = get_current_user()
-    
-    if user.id == current_user.id:
-        flash('Вы не можете удалить свой собственный аккаунт', 'error')
-        logger.error("Попытка удалить самого себя пользователем %s", current_user.username)
-        return redirect(url_for('users.admin_panel'))
-    
-    db.session.delete(user)
+    rights = access.lock_admin_changes()
+    access.admin_csrf()
+    user = access.target_or_404(user_id, rights, lock=True)
+    access.protect_last_superadmin(user, active=False)
+    # Preserve references and audit history. Deactivation is intentionally reversible.
+    user.is_active = False
+    access.admin_event('user_permissions', user.id, 'update', user.organization_id)
+    revoke_user_sessions(user.id)
     db.session.commit()
-    flash('Пользователь успешно удален', 'success')
-    logger.info("Пользователь %s удален", user.username)
+    flash('Учётная запись деактивирована. История действий сохранена.', 'success')
     return redirect(url_for('users.admin_panel'))
+
 
 @bluprint_user_routes.route('/users')
 @permissions_required([Permissions.users_read, Permissions.users_manage])
 def users():
-    users_list = User.query.all()
-    return render_template('auth/users.html', users=users_list)
+    return _user_admin_page()
 
-@bluprint_user_routes.route('/admin/toggle_active/<int:user_id>', methods=['POST'])
+
+@bluprint_user_routes.post('/admin/toggle_active/<int:user_id>')
 @permissions_required([Permissions.users_manage])
 def toggle_user_active(user_id):
-    user = User.query.get_or_404(user_id)
-    current_user = get_current_user()
-    if user.id == current_user.id:
-        flash('Вы не можете изменить статус своего собственного аккаунта', 'error')
-        return redirect(url_for('users.admin_panel'))
+    rights = access.lock_admin_changes()
+    access.admin_csrf()
+    user = access.target_or_404(user_id, rights, lock=True)
+    access.protect_last_superadmin(user, active=not user.is_active)
     user.is_active = not user.is_active
+    access.admin_event('user_permissions', user.id, 'update', user.organization_id)
+    revoke_user_sessions(user.id)
     db.session.commit()
     flash(f'Пользователь {user.username} {"активирован" if user.is_active else "деактивирован"}', 'success')
     return redirect(url_for('users.admin_panel'))
+
 
 @bluprint_user_routes.route('/register', methods=['GET', 'POST'])
 def register():

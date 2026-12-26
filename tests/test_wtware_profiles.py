@@ -50,6 +50,8 @@ def profile_client(app, user_id=1):
     with client.session_transaction() as session:
         session['user_id'] = user_id
         session['credential_stamp'] = stamp
+        from auth_fixture import fixture_login
+        fixture_login(client, session)
     return client
 
 

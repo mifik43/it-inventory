@@ -73,6 +73,8 @@ def search_client(app, user_id):
         stamp = credential_stamp(user)
     with client.session_transaction() as session:
         session.update(user_id=user_id, credential_stamp=stamp, current_org_id=user.organization_id)
+        from auth_fixture import fixture_login
+        fixture_login(client, session)
     return client
 
 
@@ -181,6 +183,9 @@ def test_dashboard_reminders_filter_by_date_scope_and_enabled_module(global_sear
     with global_search_app.test_request_context():
         from flask import session
         session.update(user_id=1, credential_stamp=credential_stamp(db.session.get(User, 1)))
+        from templates.auth.login_sessions import issue_session
+        issue_session(session["user_id"], session)
+        db.session.commit()
         Provider.query.filter_by(organization_id=1).one().payment_date = today
         db.session.add_all([
             Todo(title='Срочно', due_date=today - timedelta(days=1), organization_id=1),

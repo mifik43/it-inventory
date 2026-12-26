@@ -1,5 +1,4 @@
-from flask import request, session
-from templates.base.organization_utils import get_user_visible_organizations
+from templates.base.organization_utils import get_user_visible_organizations, selected_organization_key
 from templates.chat.chat_models import ChatRoomMember, ChatCommunityMember
 
 
@@ -15,17 +14,12 @@ def get_default_creation_org_id(user, requested_org_id=None):
     selected = (
         requested_org_id
         if requested_org_id is not None
-        else (request.cookies.get("current_org_id") or session.get("current_org_id"))
+        else selected_organization_key(user)
     )
-    if selected in (None, "all"):
-        return next(
-            (
-                i
-                for i in [user.organization_id, *ids]
-                if isinstance(i, int) and i in ids
-            ),
-            None,
-        )
+    if selected == "all":
+        return user.organization_id if user.organization_id in ids else None
+    if selected is None:
+        return None
     try:
         selected = int(selected)
     except (TypeError, ValueError):
@@ -73,3 +67,16 @@ def user_can_access_community(user, community):
     return not community.is_private or ChatCommunityMember.query.filter_by(
         community_id=community.id, user_id=user.id
     ).first() is not None
+
+
+def can_send_to_room(user, room):
+    if not user_can_access_room(user, room):
+        return False
+    if room.is_private and not room.is_group and room.saved_owner_id is None:
+        from .chat_models import Contact
+        peers = [row.user_id for row in ChatRoomMember.query.filter_by(room_id=room.id) if row.user_id != user.id]
+        for peer_id in peers:
+            if (Contact.query.filter_by(user_id=user.id, contact_id=peer_id, is_blocked=True).first()
+                    or Contact.query.filter_by(user_id=peer_id, contact_id=user.id, is_blocked=True).first()):
+                return False
+    return True

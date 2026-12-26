@@ -83,7 +83,8 @@ def protect_chat():
 def create_chat_attachment(room_id):
     user = get_current_user()
     room = db.session.get(ChatRoom, room_id)
-    if not user_can_access_room(user, room):
+    from .chat_permissions import can_send_to_room
+    if not can_send_to_room(user, room):
         abort(403)
     packet = request.get_json(silent=True) or {}
     keys, file_envs = packet.get("keys"), packet.get("file_envelopes")
@@ -127,8 +128,9 @@ def create_chat_attachment(room_id):
 @login_required
 def upload_chat_attachment_chunk(attachment_id, chunk_index):
     user = get_current_user()
-    row = db.session.get(ChatAttachment, attachment_id)
-    if not row or row.sender_id != user.id or row.complete or not user_can_access_room(user, db.session.get(ChatRoom, row.room_id)):
+    from .chat_permissions import can_send_to_room
+    row = ChatAttachment.query.filter_by(id=attachment_id).with_for_update().first()
+    if not row or row.sender_id != user.id or row.complete or not can_send_to_room(user, db.session.get(ChatRoom, row.room_id)):
         abort(404)
     body = request.get_data(cache=False)
     expected_size = min(256 * 1024, row.size_bytes - chunk_index * 256 * 1024)
@@ -146,8 +148,9 @@ def upload_chat_attachment_chunk(attachment_id, chunk_index):
 @login_required
 def complete_chat_attachment(attachment_id):
     user = get_current_user()
+    from .chat_permissions import can_send_to_room
     row = ChatAttachment.query.filter_by(id=attachment_id).with_for_update().first()
-    if not row or row.sender_id != user.id or not user_can_access_room(user, db.session.get(ChatRoom, row.room_id)) or row.uploaded_chunks != row.chunk_count:
+    if not row or row.sender_id != user.id or not can_send_to_room(user, db.session.get(ChatRoom, row.room_id)) or row.uploaded_chunks != row.chunk_count:
         abort(404)
     already_complete = row.complete
     row.complete = True

@@ -66,4 +66,6 @@ def test_database_monitor_permissions(tmp_path):
     client = app.test_client()
     assert client.get('/monitoring/db/').status_code == 403
     rights.append(P.roles_manage)
+    assert client.get("/monitoring/db/").status_code == 403
+    rights.append(P.organizations_manage_all)
     assert 'Нет полного отчёта' in client.get('/monitoring/db/').text

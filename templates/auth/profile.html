@@ -87,10 +87,11 @@
                                     {% if org.id == current_organization_id %}
                                         <span class="badge bg-primary">Текущая</span>
                                     {% else %}
-                                        <a href="{{ url_for('roles.switch_organization', org_id=org.id) }}" 
-                                           class="btn btn-sm btn-outline-secondary">
-                                            Переключиться
-                                        </a>
+                                        <form method="post" action="{{ url_for('organizations.switch_organization', org_id=org.id) }}">
+                                            {% include 'base/browser_csrf_input.html' %}
+                                            <input type="hidden" name="next" value="{{ request.path }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-secondary">Переключиться</button>
+                                        </form>
                                     {% endif %}
                                 </div>
                             {% endfor %}

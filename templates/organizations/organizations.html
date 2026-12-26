@@ -147,7 +147,7 @@
                                         {% if org.address %}
                                             <br><small class="text-muted"><i class="bi bi-geo-alt"></i> {{ org.address }}</small>
                                         {% endif %}
-                                        {% if org.parent_id %}
+                                        {% if org.parent_id in visible_ids %}
                                             <br><small class="text-muted">Родитель: {{ org.parent.name if org.parent else 'Не указан' }}</small>
                                         {% endif %}
                                     </td>
@@ -232,7 +232,7 @@
                                                 <tr><th>Полное наименование</th><td>{{ org.full_name }}</td></tr>
                                                 {% endif %}
                                                 <tr><th>Тип</th><td>{{ org.type }}</td></tr>
-                                                {% if org.parent %}
+                                                {% if org.parent_id in visible_ids and org.parent %}
                                                 <tr><th>Родительская</th><td>{{ org.parent.name }}</td></tr>
                                                 {% endif %}
                                             </table>

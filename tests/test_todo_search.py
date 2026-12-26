@@ -43,6 +43,8 @@ def todo_app():
         user = db.session.get(User, 1)
         with client.session_transaction() as session:
             session.update(user_id=1, credential_stamp=credential_stamp(user))
+            from auth_fixture import fixture_login
+            fixture_login(client, session)
     yield app, client
     with app.app_context():
         db.session.remove()
@@ -110,6 +112,9 @@ def test_tasks_scope_in_list_forms_actions_stats_and_excel(todo_app):
         assert client.post(path, data={'title': 'Перенос', 'organization_id': 2}).status_code == 403
     with app.test_request_context():
         session.update(user_id=1, credential_stamp=credential_stamp(db.session.get(User, 1)))
+        from templates.auth.login_sessions import issue_session
+        issue_session(session["user_id"], session)
+        db.session.commit()
         _, query = scoped_export_query('todo.todo')
         assert {t.id for t in query.all()} == {1, 2}
     with client.session_transaction() as state:

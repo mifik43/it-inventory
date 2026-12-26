@@ -152,6 +152,8 @@ def test_saved_room_migration_and_account_lock_on_postgresql(migration_database)
         c.environ_base['HTTP_X_CHAT_USER'] = str(uid)
         with c.session_transaction() as browser_session:
             browser_session.update(user_id=uid, credential_stamp=stamp)
+            from auth_fixture import fixture_login
+            fixture_login(c, browser_session)
         barrier.wait(timeout=10)
         response = c.post('/chat/api/me/saved-room', json={})
         return response.status_code, response.json['id']

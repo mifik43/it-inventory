@@ -11,15 +11,16 @@
         </div>
         <div class="d-flex gap-2">
             <a href="{{ url_for('documents.notifications') }}" class="btn btn-outline-info"><i class="bi bi-bell"></i> Уведомления</a>
-            <a href="{{ url_for('documents.my_approvals') }}" class="btn btn-warning">
+            {% if can_approve_documents %}<a href="{{ url_for('documents.my_approvals') }}" class="btn btn-warning">
                 <i class="bi bi-inbox"></i> Мои согласования
                 {% if counters.for_me > 0 %}
                 <span class="badge bg-danger ms-1">{{ counters.for_me }}</span>
                 {% endif %}
             </a>
-            <a href="{{ url_for('documents.create') }}" class="btn btn-primary">
+            {% endif %}
+            {% if can_manage_routes %}<a href="{{ url_for('documents.create') }}" class="btn btn-primary">
                 <i class="bi bi-plus-circle"></i> Новый документ
-            </a>
+            </a>{% endif %}
             {% if can_manage_routes %}<a href="{{ url_for('documents.route_templates') }}" class="btn btn-outline-primary"><i class="bi bi-diagram-3"></i> Шаблоны маршрутов</a>{% endif %}
         </div>
     </div>
@@ -157,7 +158,7 @@
                                 {% endif %}
                             </td>
                             <td>
-                                {% if doc.category %}
+                                {% if doc.category and doc.category.organization_id in (none, doc.organization_id) %}
                                 <span class="badge" data-bg-color="{{ doc.category.color }}" data-ui="color-white">
                                     {{ doc.category.name }}
                                 </span>
@@ -199,10 +200,10 @@
             <div class="text-center py-5">
                 <i class="bi bi-folder2 display-1 text-muted"></i>
                 <h4 class="text-muted mt-3">Документы не найдены</h4>
-                <p class="text-muted">Создайте первый документ</p>
+                {% if can_manage_routes %}<p class="text-muted">Создайте первый документ</p>
                 <a href="{{ url_for('documents.create') }}" class="btn btn-primary">
                     <i class="bi bi-plus-circle"></i> Создать документ
-                </a>
+                </a>{% endif %}
             </div>
             {% endif %}
         </div>
