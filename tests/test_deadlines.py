@@ -104,3 +104,76 @@ def test_public_certificate(app, admin, encoding):
     assert post(admin, kind='tls', title='a.example.test', certificate=(BytesIO(cert), 'x.crt')).status_code == 302
     with app.app_context():
         assert ServiceDeadline.query.one().due_on == expiry.date() + timedelta(days=1)
+
+
+def test_warranty_replacement_require_device_and_keep_warehouse_state(app, admin):
+    from models import Device
+
+    assert post(admin, kind='warranty', title='Гарантия').status_code == 400
+    assert post(admin, kind='warranty', title='Гарантия', device_id=2).status_code == 403
+    warranty = post(admin, kind='warranty', title='Гарантия Router1', device_id=1).location
+    assert warranty and 'Гарантия Router1' in admin.get(warranty).text
+    assert post(admin, kind='warranty', title='Дубликат', device_id=1).status_code == 409
+    assert post(admin, warranty, action='complete', due_on=(today() + timedelta(days=180)).isoformat()).status_code == 302
+    replacement = post(admin, kind='replacement', title='Замена Router1', device_id=1, due_on='2030-01-01').location
+    assert replacement and post(admin, replacement, action='complete').status_code == 400
+    assert post(admin, replacement, action='complete', result='Новый маршрутизатор установлен').status_code == 302
+    assert 'Замена выполнена' in admin.get(replacement).text
+    with app.app_context():
+        device = db.session.get(Device, 1)
+        assert device.status == 'active' and device.location == 'Desk'
+        row = ServiceDeadline.query.filter_by(kind='replacement').one()
+        assert row.archived and row.due_on.isoformat() == '2030-01-01'
+    # A new replacement cycle can be registered after the earlier plan was completed.
+    replacement2 = post(admin, kind='replacement', title='Следующая замена', device_id=1, due_on='2035-01-01').location
+    assert replacement2 and post(admin, replacement, action='restore', version=2).status_code == 409
+    assert post(admin, warranty + '/edit', kind='warranty', title='Гарантия', device_id='', version=2).status_code == 400
+    assert 'Гарантия Router1' in admin.get('/devices/1/card').text
+    reader = login(app, 3)
+    assert reader.get('/deadlines/assets').status_code == 200
+    assert post(reader, replacement2, action='archive').status_code == 403
+
+
+def test_asset_planning_scope_filters_and_nearest_service(app, admin):
+    from models import Device
+
+    now = today()
+    with app.app_context():
+        db.session.add_all([Device(id=3, name='MissingPC', type='pc', location='Desk', organization_id=1),
+                            Device(id=4, name='RetiredPC', type='pc', location='Shelf', organization_id=1, status='Списано')])
+        db.session.commit()
+    assert post(admin, kind='warranty', device_id=4, title='Retired warranty').status_code == 400
+    assert post(admin, kind='warranty', device_id=1, title='Old warranty', due_on=(now - timedelta(days=1)).isoformat()).status_code == 302
+    assert post(admin, kind='maintenance', device_id=1, title='Check cable', due_on=(now + timedelta(days=20)).isoformat()).status_code == 302
+    assert post(admin, kind='maintenance', device_id=1, title='Check UPS', due_on=(now + timedelta(days=60)).isoformat()).status_code == 302
+    assert post(admin, kind='replacement', device_id=1, title='Replacement plan', due_on=(now + timedelta(days=200)).isoformat()).status_code == 302
+    foreign = login(app, org=2)
+    foreign.get('/deadlines/')
+    assert post(foreign, kind='warranty', device_id=2, organization_id=2, title='Foreign asset warranty').status_code == 302
+    body = admin.get('/deadlines/assets?days=30').text
+    assert 'Router1' in body and 'MissingPC' in body and 'Router2' not in body and 'RetiredPC' not in body
+    assert (now + timedelta(days=20)).strftime('%d.%m.%Y') in body
+    assert (now + timedelta(days=60)).strftime('%d.%m.%Y') not in body
+    assert 'Router1' in admin.get('/deadlines/assets?view=past&kind=warranty').text
+    assert 'MissingPC' not in admin.get('/deadlines/assets?view=past&kind=warranty').text
+    assert 'MissingPC' in admin.get('/deadlines/assets?view=missing&kind=warranty').text
+    assert 'Router1' not in admin.get('/deadlines/assets?view=missing&kind=warranty').text
+    assert 'Router1' not in admin.get('/deadlines/assets?view=soon&kind=replacement&days=90').text
+    assert 'Router1' in admin.get('/deadlines/assets?view=soon&kind=replacement&days=365').text
+    assert 'Router1' in admin.get('/deadlines/assets?view=soon&kind=maintenance&days=30').text
+    assert 'MissingPC' not in admin.get('/deadlines/assets?q=Router1').text
+    assert admin.get('/deadlines/assets?days=200').status_code == 400
+    assert admin.get('/deadlines/assets?kind=tls').status_code == 400
+    assert admin.get('/deadlines/assets?view=bogus').status_code == 400
+    assert admin.get('/deadlines/assets').cache_control.no_store
+    assert 'Router2' in login(app, org='all').get('/deadlines/assets').text
+    reader = login(app, 3)
+    assert 'Добавить гарантию' not in reader.get('/deadlines/assets').text
+    assert 'Router2' not in reader.get('/deadlines/assets').text
+    with app.app_context():
+        assert ServiceDeadline.query.filter_by(kind='maintenance', device_id=1).count() == 2
+        db.session.get(Device, 1).status = 'Списано'
+        db.session.commit()
+        access = dict(devices=True, providers=False, cubes=False, guest_wifi=False, todo=False)
+        assert not any(item['kind'] == 'Гарантия' for item in dashboard_reminders(access, [1], now)['items'])
+    assert 'Router1' not in admin.get('/deadlines/assets').text

@@ -1,9 +1,12 @@
 """Read-only deadlines for the organizations visible on the current dashboard."""
 from datetime import datetime, timedelta
 
+from flask import current_app
+from sqlalchemy import and_, or_
+
+from models import Device, GuestWifi, Provider, ServiceDeadline, SoftwareCube, Todo
 from templates.base.module_registry import is_module_enabled
-from templates.deadlines.service import KINDS
-from models import ServiceDeadline, GuestWifi, Provider, SoftwareCube, Todo
+from templates.deadlines.service import ASSET_KINDS, KINDS, RETIRED_STATUS
 from templates.guest_wifi.guest_wify import _visible_wifi_query
 from templates.providers.providers import _visible_providers_query
 from templates.todo.scope import selected_tasks
@@ -28,12 +31,14 @@ def dashboard_reminders(access, organization_ids, today, view=''):
     items = []
 
     def add(due, kind, title, endpoint, record_id=None):
-        items.append(dict(due=due, kind=kind, title=title, endpoint=endpoint, record_id=record_id))
+        items.append({'due': due, 'kind': kind, 'title': title, 'endpoint': endpoint, 'record_id': record_id})
 
     if deadlines:
         rows = ServiceDeadline.query.filter(
             ServiceDeadline.organization_id.in_(organization_ids),
             ServiceDeadline.archived.is_(False), ServiceDeadline.due_on <= end,
+            or_(ServiceDeadline.kind.not_in(ASSET_KINDS), ServiceDeadline.device.has(and_(
+                Device.organization_id == ServiceDeadline.organization_id, Device.status != RETIRED_STATUS))),
         )
         for row in rows:
             add(row.due_on, KINDS[row.kind], row.title, 'deadlines.detail', row.id)
@@ -83,5 +88,5 @@ def dashboard_reminders(access, organization_ids, today, view=''):
         groups['payments'] = [item for item in items if item['endpoint'] == 'providers.provider_search']
     if access['cubes']:
         groups['licenses'] = [item for item in items if item['endpoint'] == 'cubes.cube_search' and item['due'] >= today]
-    return dict(items=groups.get(view, items), view=view if view in groups else '',
+    return dict(items=groups.get(view, items), view=view if view in groups else '', prevention_available=bool(deadlines and 'deadlines.assets' in current_app.view_functions),
                 total=len(items), **{key: len(rows) for key, rows in groups.items()})

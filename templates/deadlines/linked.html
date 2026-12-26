@@ -6,6 +6,7 @@
         {% if deadline_manage %}
         <a class="btn btn-sm btn-outline-primary ms-auto" href="{{ url_for('deadlines.create', organization_id=site.organization_id if site is defined else device.organization_id, **deadline_filter) }}">Добавить срок</a>
         {% endif %}
+        {% if device is defined and device.status != 'Списано' %}<a href="{{ url_for('deadlines.assets', q=device.name) }}">План по технике</a>{% endif %}
     </div>
     {% for item in linked_deadlines %}
     <div class="border-top mt-2 pt-2">

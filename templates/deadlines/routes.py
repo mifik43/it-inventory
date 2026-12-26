@@ -1,8 +1,18 @@
-from datetime import timedelta
 import hmac
+from datetime import timedelta
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint,
+    abort,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from models import DeadlineEvent, Device, ServiceDeadline, Site, db
@@ -10,7 +20,17 @@ from templates.auth.session_security import browser_csrf_token
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
-from templates.deadlines.service import KINDS, due_date, host_name, next_service, today
+from templates.deadlines.assets import render_assets
+from templates.deadlines.service import (
+    ASSET_KINDS,
+    HOST_KINDS,
+    KINDS,
+    RETIRED_STATUS,
+    due_date,
+    host_name,
+    next_service,
+    today,
+)
 from templates.roles.permissions import Permissions as P
 
 deadlines_bp = Blueprint('deadlines', __name__, url_prefix='/deadlines')
@@ -48,8 +68,8 @@ def authorize():
 
 @deadlines_bp.context_processor
 def common():
-    return dict(kinds=KINDS, today=today(), manage=manage(), show_sites=sites_enabled(),
-                csrf=browser_csrf_token())
+    return {'kinds': KINDS, 'today': today(), 'manage': manage(), 'show_sites': sites_enabled(),
+                'csrf': browser_csrf_token()}
 
 
 @deadlines_bp.app_context_processor
@@ -64,8 +84,13 @@ def linked_deadlines():
         model.id == request.view_args[key], model.organization_id == ServiceDeadline.organization_id,
         ServiceDeadline.archived.is_(False),
     ).order_by(ServiceDeadline.due_on, ServiceDeadline.id).limit(5).all()
-    return dict(linked_deadlines=rows, deadline_kinds=KINDS, deadline_today=today(),
-                deadline_filter={key: request.view_args[key]}, deadline_manage=manage())
+    return {'linked_deadlines': rows, 'deadline_kinds': KINDS, 'deadline_today': today(),
+                'deadline_filter': {key: request.view_args[key]}, 'deadline_manage': manage()}
+
+
+@deadlines_bp.get('/assets')
+def assets():
+    return render_assets(manage())
 
 
 @deadlines_bp.get('/')
@@ -109,11 +134,15 @@ def field(name, limit):
 
 def event(row, action, previous=None, result=None):
     row.version = (row.version or 0) + 1
-    db.session.add(row)
-    db.session.flush()
-    db.session.add(DeadlineEvent(deadline_id=row.id, author_id=get_current_user().id, action=action,
-                                 old_due=previous, new_due=None if row.archived else row.due_on, result=result))
-    db.session.commit()
+    try:
+        db.session.add(row)
+        db.session.flush()
+        db.session.add(DeadlineEvent(deadline_id=row.id, author_id=get_current_user().id, action=action,
+                                     old_due=previous, new_due=None if row.archived else row.due_on, result=result))
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        abort(409, 'Активный срок этого типа уже существует или запись изменилась. Обновите страницу.')
     return redirect(url_for('deadlines.detail', record_id=row.id))
 
 
@@ -151,7 +180,7 @@ def form(org, row=None):
             title = field('title', 200)
             if kind not in KINDS or not title or not title.isprintable():
                 raise ValueError('Выберите тип и укажите название.')
-            if kind != 'maintenance':
+            if kind in HOST_KINDS:
                 title = host_name(title)
             due = due_date(values.get('due_on', ''), request.files.get('certificate'), kind, title)
             raw = (values.get('interval_days') or '0') if kind == 'maintenance' else '0'
@@ -159,6 +188,12 @@ def form(org, row=None):
                 raise ValueError('Укажите интервал от 0 до 3650 дней.')
             interval = int(raw)
             device_id = selected_id('device_id', devices)
+            if kind in ASSET_KINDS:
+                selected_device = next((d for d in devices if d.id == device_id), None)
+                if not selected_device or selected_device.status == RETIRED_STATUS:
+                    raise ValueError('Выберите действующее устройство для гарантии или замены.')
+                if row and row.device_id != device_id:
+                    raise ValueError('Нельзя перенести срок на другое устройство. Создайте новый срок.')
             site_id = selected_id('site_id', sites) if sites_enabled() else (row.site_id if row else None)
             owner, note = field('owner', 120), field('note', 2000)
         except ValueError as exc:
@@ -210,6 +245,9 @@ def detail(record_id):
         action = request.form.get('action')
         old = row.due_on
         if action == 'restore' and row.archived:
+            if row.kind in ASSET_KINDS and (not row.device or row.device.organization_id != row.organization_id
+                                            or row.device.status == RETIRED_STATUS):
+                abort(409, 'Восстановление возможно только для действующего устройства этой организации.')
             row.archived = False
             return event(row, 'Восстановлено')
         if row.archived:
@@ -221,6 +259,14 @@ def detail(record_id):
             abort(400)
         try:
             result = field('result', 2000)
+            if row.kind in ASSET_KINDS and (not row.device or row.device.organization_id != row.organization_id
+                                            or row.device.status == RETIRED_STATUS):
+                abort(409, 'Устройство неактивно или больше не принадлежит этой организации.')
+            if row.kind == 'replacement':
+                if not result:
+                    raise ValueError('Опишите результат замены.')
+                row.archived = True
+                return event(row, 'Замена выполнена', old, result)
             if row.kind == 'maintenance':
                 if not result:
                     raise ValueError('Опишите выполненные работы.')

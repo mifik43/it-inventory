@@ -3,7 +3,7 @@
 {% block content %}
 <header class="d-flex align-items-center justify-content-between mb-3">
     <h1 class="h3 mb-0">Сроки и ТО</h1>
-    {% if manage %}<a class="btn btn-primary" href="{{ url_for('deadlines.create', **links) }}">Добавить срок</a>{% endif %}
+    <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-primary" href="{{ url_for('deadlines.assets') }}">План по технике</a>{% if manage %}<a class="btn btn-primary" href="{{ url_for('deadlines.create', **links) }}">Добавить срок</a>{% endif %}</div>
 </header>
 <nav class="nav nav-pills mb-3">
     {% for key, name in views.items() %}

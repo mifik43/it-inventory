@@ -1625,7 +1625,13 @@ class IpReservation(db.Model):
 
 class ServiceDeadline(db.Model):
     __tablename__ = 'service_deadlines'
-    __table_args__ = (db.Index('ix_service_due', 'organization_id', 'archived', 'due_on'),)
+    __table_args__ = (
+        db.Index('ix_service_due', 'organization_id', 'archived', 'due_on'),
+        db.Index('ix_service_asset_due', 'organization_id', 'device_id', 'kind', 'archived', 'due_on'),
+        db.Index('uq_active_asset_deadline', 'organization_id', 'device_id', 'kind', unique=True,
+                 postgresql_where=db.text("NOT archived AND device_id IS NOT NULL AND kind IN ('warranty', 'replacement')"),
+                 sqlite_where=db.text("NOT archived AND device_id IS NOT NULL AND kind IN ('warranty', 'replacement')")),
+    )
 
     id = Column(Integer, primary_key=True)
     organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
