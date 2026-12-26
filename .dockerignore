@@ -16,3 +16,8 @@ static/uploads/password_files/
 static/uploads/documents/
 .venv/
 *.7z
+
+# No operational logs or equipment cache in build context.
+**/logs/**
+**/*.log.*
+**/devices_cache.json
