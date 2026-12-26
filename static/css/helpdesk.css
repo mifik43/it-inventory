@@ -34,3 +34,8 @@
 .support-system { text-align:center; color:var(--text-muted); padding:.2rem; }
 .support-composer input[type=file] { max-width:100%; }
 @media (max-width: 800px) { .support-layout { grid-template-columns:1fr; } .support-list { max-height:32vh; } .support-messages { height:47vh; min-height:12rem; } .support-bubble { max-width:95%; } }
+
+.applicant-home { max-width: 950px; }
+.applicant-metric { color: inherit; min-height: 110px; }
+.applicant-metric:hover, .applicant-metric:focus-visible { border-color: var(--bs-primary); }
+.applicant-header .btn { white-space: nowrap; }

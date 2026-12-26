@@ -77,6 +77,8 @@ app = Flask(__name__)
 app.config.from_object(config)
 from templates.auth.session_security import browser_csrf_token, enforce_browser_security
 app.before_request(enforce_browser_security)
+from templates.helpdesk.applicant import applicant_only, enforce_applicant_scope
+app.before_request(enforce_applicant_scope)
 app.jinja_env.globals["browser_action_csrf"] = browser_csrf_token
 if not app.secret_key:
     raise RuntimeError('Задайте постоянный случайный SECRET_KEY перед запуском приложения.')
@@ -221,8 +223,11 @@ def utility_processor():
 def inject_common_variables():
     from templates.base.requirements import get_current_user_permissions
     from templates.base.module_registry import is_module_enabled
+    from templates.roles.permissions import Permissions
     return {
         'menu': create_main_menu(),
+        'applicant_only': applicant_only(),
+        'applicant_has_helpdesk': Permissions.helpdesk_submit in get_current_user_permissions(),
         'is_module_enabled': is_module_enabled,
         'has_global_search_access': bool(searchable_modules(get_current_user_permissions())),
     }
@@ -411,6 +416,13 @@ def index():
         return render_template('auth/login.html', registration_enabled=is_registration_enabled())
 
     from templates.base.requirements import get_current_user_permissions
+    if applicant_only():
+        from templates.base.module_registry import is_module_enabled
+        from templates.roles.permissions import Permissions
+        if (Permissions.helpdesk_submit not in get_current_user_permissions()
+                or not is_module_enabled('helpdesk')):
+            return render_template('helpdesk/portal_unavailable.html'), 503
+        return redirect(url_for('helpdesk.portal'))
     from templates.dashboard.scope import (
         dashboard_module_access, dashboard_organization_ids, dashboard_quick_actions,
         organization_dashboard_query, personal_upcoming_shifts,

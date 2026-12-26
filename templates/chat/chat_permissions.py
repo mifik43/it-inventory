@@ -36,6 +36,9 @@ def get_default_creation_org_id(user, requested_org_id=None):
 def user_can_access_room(user, room):
     if not room or not user or not user.is_active:
         return False
+    from templates.helpdesk.applicant import applicant_only
+    if applicant_only(user):
+        return False
     if room.saved_owner_id is not None:
         return room.saved_owner_id == user.id
     if room.community_id:

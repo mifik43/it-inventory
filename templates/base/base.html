@@ -18,8 +18,9 @@
 <body>
     <div class="container-fluid">
         <div class="row">
+            {% if not applicant_only %}
             <!-- Сайдбар (скрывается, если нет current_user) -->
-            <div class="col-md-3 col-lg-2 sidebar bg-light p-0 sidebar-col {% if not current_user %}d-none{% endif %}">
+            <div class="col-md-3 col-lg-2 sidebar bg-light p-0 sidebar-col {% if not current_user or applicant_only %}d-none{% endif %}">
                 <div class="d-flex flex-column flex-shrink-0 p-3 sidebar-sticky">
                     <div class="d-flex align-items-center mb-3 mb-md-0 me-md-auto text-decoration-none">
                         <i class="bi bi-pc-display-horizontal fs-4 me-2 text-primary"></i>
@@ -45,8 +46,23 @@
                 </div>
             </div>
 
+            {% endif %}
             <!-- Основной контент -->
-            <div class="main-content p-0 content-col {{ 'col-md-9 col-lg-10' if current_user else 'col-12' }}">
+            <div class="main-content p-0 content-col {{ 'col-md-9 col-lg-10' if current_user and not applicant_only else 'col-12' }}">
+                {% if applicant_only %}
+                <header class="border-bottom p-3 d-flex align-items-center gap-2 flex-wrap applicant-header">
+                    <a class="fw-bold text-decoration-none me-3" href="{{ url_for('index') }}"><i class="bi bi-headset"></i> Поддержка</a>
+                    {% if is_module_enabled('helpdesk') and applicant_has_helpdesk %}
+                    <a class="btn btn-sm btn-primary" href="{{ url_for('helpdesk.create', chat=1) }}">Подать заявку</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('helpdesk.index') }}">Мои заявки</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('helpdesk.chats') }}">Чаты {% if unread_tickets %}<span class="badge bg-primary">{{ unread_tickets }}</span>{% endif %}</a>
+                    {% endif %}
+                    <span class="ms-auto small text-muted">{{ current_user.display_name }}</span>
+                    <button type="button" class="theme-toggle" id="themeToggle" title="Переключить тему"><i class="bi bi-moon-stars" id="themeIcon"></i></button>
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('users.change_password') }}">Сменить пароль</a>
+                    <form method="post" action="{{ url_for('users.logout') }}"><input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}"><button class="btn btn-sm btn-outline-secondary">Выйти</button></form>
+                </header>
+                {% else %}
                 <!-- Верхняя панель (только для авторизованных) -->
                 <div class="bg-white border-bottom p-2 d-flex justify-content-end align-items-center {% if not current_user %}d-none{% endif %}">
                         <form action="{{ url_for('global_search.index') }}" method="get" class="me-auto ms-2 {% if not current_user or not is_module_enabled('search') or not has_global_search_access %}d-none{% endif %}" role="search">
@@ -95,6 +111,7 @@
                     {% endif %}
                 </div>
 
+                {% endif %}
                 <!-- Flash-сообщения -->
                 <div class="flash-messages">
                     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -239,7 +256,7 @@ document.addEventListener('DOMContentLoaded', function() {
     </script>
     {% block scripts %}{% endblock %}
     <!-- Плавающая кнопка справки -->
-{% if current_user %}
+{% if current_user and not applicant_only %}
 <button type="button" 
         class="btn btn-primary rounded-circle shadow help-fab" 
         data-bs-toggle="offcanvas" 

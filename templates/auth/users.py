@@ -56,6 +56,8 @@ def login():
                 update_effective_permissions()
                 flash('Вход выполнен успешно!', 'success')
                 logger.info(f"Вход пользователя {username} выполнен успешно")
+                if set(session['permissions']) == {Permissions.helpdesk_submit.value}:
+                    return redirect(url_for('index'))
                 if inventory_device and 'inventory' in current_app.blueprints:
                     return redirect(url_for('inventory.device', device_id=inventory_device))
                 return redirect(url_for('index'))
@@ -266,7 +268,8 @@ def change_password():
         else:
             flash('Пароль успешно изменен', 'success')
             logger.info("Пароль обновлен для пользователя %s", user.username)
-            return redirect(url_for('users.profile'))
+            from templates.helpdesk.applicant import applicant_only
+            return redirect(url_for('index' if applicant_only() else 'users.profile'))
     return render_template('auth/change_password.html')
 
 @bluprint_user_routes.route('/admin')

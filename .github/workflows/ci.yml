@@ -117,6 +117,7 @@ jobs:
           python tests/purchase_receipts_browser.py
           python tests/asset_prevention_browser.py
           python tests/support_chat_browser.py
+          python tests/applicant_portal_browser.py
   docker-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20
