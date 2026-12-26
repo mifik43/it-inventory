@@ -535,7 +535,9 @@ def test_assign_unassigned_folder_enables_existing_ssh_profile(vault):
         original_ciphertext = db.session.get(PasswordEntry, 1).password_encrypted
     token = _folder_csrf(client)
     assert 'Изменить организацию' in client.get('/passwords/folders').text
-    assert 'Подключиться · SSH' not in client.get('/devices/connections').text
+    html = client.get('/devices/connections').text
+    assert 'Папке с учётной записью не назначена организация' in html
+    assert 'Подключиться · SSH' in html and 'action="/devices/1/equipment/1/connect"' not in html
     assert _post_equipment_connect(client, 1, 1).status_code == 404
     response = client.post('/passwords/folder/1/move', data={
         'organization_id': '1', 'csrf_token': token,

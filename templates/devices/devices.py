@@ -350,10 +350,9 @@ def equipment(device_id):
                 abort(400, description='Выберите отдельное оборудование для создания профиля.')
             # The operator explicitly picked a link. Copy only its safe host;
             # never guess the port or reuse a credential outside its ACL.
-            try:
-                prefill['address'], _ = target(source.address, None, protocol)
-            except ValueError:
-                pass
+            hostname = safe_source_hostname(source.address)
+            if hostname:
+                prefill['address'] = hostname
             if source.entry_id in context['by_id']:
                 prefill['entry_id'] = source.entry_id
                 if not prefill.get('address') and not device.ip_address:
@@ -618,15 +617,36 @@ def connection_history():
 
 
 def safe_source_hostname(value):
-    """For an explicitly selected generic link, use a host, never a URL secret."""
+    """Extract only a host from a reference, never run a command or copy a password.
+
+    The operator must explicitly select an existing generic link. An inventory
+    address takes precedence; a reference never changes a saved launch target.
+    """
+    raw = (value or '').strip()
     try:
-        return target(value, None, 'ssh')[0]
+        return target(raw, None, 'ssh')[0]
     except ValueError:
         pass
+    # Common OpenSSH copy/paste formats, without arbitrary flags, shell quoting,
+    # ProxyCommand, arguments or pipelines. The chosen profile owns the port.
+    command = re.fullmatch(r'ssh[ \t]+(?:-p[ \t]+([0-9]{1,5})[ \t]+)?(?:[a-zA-Z0-9_.-]+@)?([^\s@]+)', raw)
+    if command:
+        try:
+            host, _ = target(command.group(2), command.group(1), 'ssh')
+            return host
+        except ValueError:
+            return None
     try:
-        parts = urlsplit(value or '')
-        if parts.scheme in ('ssh', 'rdp', 'vnc', 'http', 'https') and (
-                parts.hostname and parts.username is None and parts.password is None):
+        if any(c.isspace() for c in raw):
+            return None
+        parts = urlsplit(raw)
+        if (parts.scheme in ('ssh', 'rdp', 'vnc', 'http', 'https') and parts.hostname
+                and parts.password is None and (parts.username is None or parts.scheme == 'ssh')):
+            # A URI port must at least be valid, even though we don't copy it.
+            if parts.port == 0:
+                return None
+            if parts.scheme in ('ssh', 'rdp', 'vnc') and (parts.path not in ('', '/') or parts.query or parts.fragment):
+                return None
             return target(parts.hostname, None, 'ssh')[0]
     except ValueError:
         pass
@@ -722,12 +742,14 @@ def connections():
         page=max(1, request.args.get('page', 1, type=int)), per_page=30, error_out=False)
 
     ensure_equipment_csrf()
-    available = set()
+    available = {}
     error, gateway_url = None, None
-    if vault_access():
+    vault_ready = vault_access()
+    if vault_ready:
         ids = [item.entry_id for item in page.items if item.entry_id]
-        available = set(visible_entries(get_current_user()).filter(PasswordEntry.id.in_(ids)).with_entities(
-            PasswordEntry.id, PasswordFolder.organization_id).all())
+        available = {entry_id: org_id for entry_id, org_id in visible_entries(get_current_user())
+                     .filter(PasswordEntry.id.in_(ids)).with_entities(
+                         PasswordEntry.id, PasswordFolder.organization_id).all()}
         try:
             gateway_url, _ = gateway_settings()
         except ValueError as exc:
@@ -735,19 +757,37 @@ def connections():
     else:
         error = 'Для запуска сеанса нужен доступ к менеджеру паролей.'
     rows = []
+    blocked = {}
     for item in page.items:
         device = item.device
         try:
             summary = connection_summary(item, device)
         except ValueError as exc:
             summary = {"error": str(exc)}
-        ready = bool(device.organization_id and (item.entry_id, device.organization_id) in available)
+        # Explain the blocking condition without reading or revealing any
+        # credential that the operator isn't already entitled to see.
+        if not device.organization_id:
+            reason = 'Устройству не назначена организация.'
+        elif not vault_ready:
+            reason = 'Нет доступа к менеджеру паролей.'
+        elif not item.entry_id:
+            reason = 'Не выбрана запись из хранилища. Откройте редактирование профиля.'
+        elif item.entry_id not in available:
+            reason = 'Нет доступа к привязанной учётной записи.'
+        elif available[item.entry_id] is None:
+            reason = 'Папке с учётной записью не назначена организация.'
+        elif available[item.entry_id] != device.organization_id:
+            reason = 'Организации устройства и папки паролей не совпадают.'
+        else:
+            reason = None
+        ready = reason is None
+        blocked[item.id] = summary.get('error') or reason or error
         rows.append((item, summary, ready))
     checks = latest_checks([item.id for item, _, ready in rows if ready],
-                           [org.id for org in organizations_for_user()]) if vault_access() else {}
+                           [org.id for org in organizations_for_user()]) if vault_ready else {}
     return render_template('devices/connections.html', rows=rows, page=page, term=term,
                            diagnostic_checks=checks, diagnostic_config_error=allowed_networks()[1],
-                           diagnostic_labels=LABELS,
+                           diagnostic_labels=LABELS, blocked=blocked,
                            protocol=protocol, protocols=PORTS, error=error, gateway_url=gateway_url,
                            candidates=candidates, sources=sources, scope=scope, show_unconfigured=show_unconfigured,
-                           vault_ready=vault_access(), manage=Permissions.devices_manage in get_current_user_permissions())
+                           vault_ready=vault_ready, manage=Permissions.devices_manage in get_current_user_permissions())

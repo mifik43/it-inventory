@@ -13,8 +13,8 @@
     </div>
 </header>
 <p>Ищите по IP, имени устройства или адресу привязанного оборудования. Здесь видно и готовые профили, и устройства, которым ещё нужно назначить протокол. {% if manage %}Можно создать подключение на основе уже привязанной записи хранилища.{% endif %}</p>
-{% if error %}<p class="alert alert-warning">{{ error }}</p>{% endif %}
-{% if gateway_url %}<div class="alert alert-light border d-flex gap-2 align-items-center flex-wrap">
+{% if error %}<p class="border rounded p-3"><strong>Запуск недоступен:</strong> {{ error }}</p>{% endif %}
+{% if gateway_url %}<div class="border rounded p-3 mb-3 d-flex gap-2 align-items-center flex-wrap">
     <span class="me-auto"><strong>Шлюз настроен.</strong> Готовность профиля означает корректность локальных настроек и наличие доступа, не проверку сети.</span>
     <a class="btn btn-outline-secondary btn-sm" href="{{ gateway_url }}" target="_blank" rel="noopener noreferrer">Открыть Guacamole</a>
 </div>{% endif %}
@@ -36,30 +36,41 @@
     <a class="btn btn-link" href="{{ url_for('devices.connections') }}">Сбросить</a>
 </form>
 <p class="small text-muted">TCP-проверка показывает доступность порта с сервера IT Inventory на момент проверки, без входа в систему. Не подтверждает авторизацию или связь с guacd.</p>
-<h2 class="h5">Готовые профили <span class="badge text-bg-secondary">{{ page.total }}</span></h2>
-<div class="list-group">
+<h2 class="h5">Сохранённые профили <span class="badge bg-secondary">{{ page.total }}</span></h2>
+<div class="d-flex flex-column gap-2">
 {% for item, endpoint, ready in rows %}
     {% set device = item.device %}
-    <article id="profile-{{ item.id }}" class="list-group-item d-flex gap-3 flex-wrap align-items-center">
+    <article id="profile-{{ item.id }}" class="card p-3">
+    <div class="d-flex gap-3 flex-wrap align-items-center">
         <div class="me-auto text-break">
             <a href="{{ url_for('devices.equipment', device_id=device.id, _anchor='remote') }}">{{ device.name }} · {{ item.name }}</a>
             <div class="small text-muted">{{ device.organization.name if device.organization else 'Без организации' }} · {{ item.kind|upper }}</div>
         </div>
-        {% if endpoint.error %}<span class="text-danger">{{ endpoint.error }}</span>
-        {% else %}
+        {% if not endpoint.error %}
         <div>
             <span>{{ endpoint.hostname }} · порт {{ endpoint.port }}</span>
             <div class="d-flex flex-wrap gap-1 mt-1">{{ profile_badges(endpoint) }}</div>
         </div>
         {% if ready %}{{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, manage) }}{% endif %}
-        {% if not error and ready %}<span class="badge text-bg-success">Готов к запуску</span>{{ connect(device, endpoint) }}
-        {% elif not ready %}<div class="small">
-            <span class="badge text-bg-warning">Нет доступной учётной записи</span>
-            {% if vault_ready and manage %}<div class="mt-1">Проверьте привязку записи и совпадение организации устройства и <a href="{{ url_for('password_manager.folders') }}">папки паролей</a>.</div>{% endif %}
-        </div>
-        {% else %}<span class="badge text-bg-secondary">Шлюз не настроен</span>{% endif %}
+        {% endif %}
+        <div class="d-flex flex-wrap gap-2">
+        {% if not blocked[item.id] %}
+            <span class="badge bg-success align-self-center">Готов к запуску</span>{{ connect(device, endpoint) }}
+        {% else %}
+            <button type="button" class="btn btn-outline-secondary btn-sm" disabled
+                    aria-describedby="reason-{{ item.id }}">Подключиться · {{ item.kind|upper }}</button>
         {% endif %}
         {% if manage and vault_ready %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('devices.edit_equipment', device_id=device.id, item_id=item.id) }}">Редактировать</a>{% endif %}
+        </div>
+    </div>
+    {% if blocked[item.id] %}
+    <div class="small border-top mt-2 pt-2" id="reason-{{ item.id }}">
+        <strong>Причина:</strong> {{ blocked[item.id] }}
+        {% if vault_ready and manage and not ready %}
+        <a href="{{ url_for('password_manager.folders') }}">Папки паролей</a>
+        {% endif %}
+    </div>
+    {% endif %}
     </article>
 {% else %}<p class="card p-3 text-muted">Нет сохранённых профилей по выбранным условиям.</p>{% endfor %}
 </div>
