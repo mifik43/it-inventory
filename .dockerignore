@@ -11,3 +11,8 @@ env
 *.log
 *.db
 *.sqlite3
+
+# No operational logs or equipment cache in build context.
+**/logs/**
+**/*.log.*
+**/devices_cache.json
