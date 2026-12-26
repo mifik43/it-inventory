@@ -8,7 +8,8 @@ import re
 from datetime import datetime, timedelta
 import json
 from flask import abort
-from templates.network_scan.scope import organizations, scoped, selected_org, allowed_target, resolve_target
+from templates.network_scan.scope import (organizations, scoped, selected_org, allowed_target, resolve_target,
+                                          usable_networks, can_register_network)
 from templates.network_scan.scope import vault_choices
 from templates.network_scan.graph_map import (
     ROLE_LABELS, STATUS_LABELS, can_manage as graph_can_manage, can_import as graph_can_import,
@@ -23,7 +24,7 @@ from templates.base.requirements import permissions_required, get_current_user, 
 from templates.roles.permissions import Permissions
 
 from models import (NetworkScan, NetworkDevice, Organization, NetworkGraph,
-                    NetworkGraphDevice, WhitelistNetwork, ScanTask)
+                    NetworkGraphDevice, ScanTask)
 
 from sqlalchemy import desc
 
@@ -370,9 +371,13 @@ def run_network_scan_background(app, scan_id, scan_type, target_range):
                 raise ValueError('Цель не разрешена')
             scanner = NetworkScanner()
             with active_lock:
+                claimed = NetworkScan.query.filter_by(id=scan_id, status='pending').update(
+                    {'status': 'running'}, synchronize_session=False)
+                if not claimed:
+                    db.session.rollback()
+                    return
+                db.session.commit()
                 active_scans[scan_id] = scanner
-            scan.status = 'running'
-            db.session.commit()
             devices = scanner.start_scan(scan_type, target_range)
             if scan_id not in active_scans:
                 return
@@ -425,8 +430,7 @@ def network_scan():
     if organization_id not in {org.id for org in orgs}:
         preferred_id = get_current_user().organization_id if get_current_user() else None
         organization_id = preferred_id if preferred_id in {org.id for org in orgs} else (orgs[0].id if orgs else None)
-    networks = (WhitelistNetwork.query.filter_by(organization_id=organization_id)
-                .order_by(WhitelistNetwork.network).all()) if organization_id else []
+    networks = usable_networks(organization_id) if organization_id else []
     scan_summary = {
         'devices': sum(scan.devices_found or 0 for scan in scans),
         'running': sum(scan.status == 'running' for scan in scans),
@@ -441,7 +445,8 @@ def network_scan():
                            can_manage=(Permissions.network_scan_manage in permissions
                                        or Permissions.security_scan_manage in permissions),
                            can_manage_network=Permissions.network_scan_manage in permissions,
-                           can_manage_ports=Permissions.security_scan_manage in permissions)
+                           can_manage_ports=Permissions.security_scan_manage in permissions,
+                           can_register=can_register_network())
 
 
 @bluprint_network_scan_routes.route('/network_scan/start', methods=['POST'])
@@ -474,7 +479,7 @@ def start_network_scan():
         description=request.form.get('network_description', ''),
     )
     if not target_range:
-        flash('Выберите зарегистрированную сеть либо подтвердите добавление внутренней IPv4-сети до 256 адресов.', 'error')
+        flash('Укажите разрешённую частную IPv4-сеть (до 256 адресов). Для добавления сети нужны отдельные права.', 'error')
         return redirect(url_for('network_scan.network_scan', organization_id=organization_id))
 
     try:
@@ -482,12 +487,6 @@ def start_network_scan():
             db.session.flush()
         if not scan_name or len(scan_name) > 200:
             abort(400, 'Название сканирования должно быть от 1 до 200 символов')
-        network_record = WhitelistNetwork.query.filter_by(
-            organization_id=organization_id, network=target_range
-        ).first()
-        network_description = request.form.get('network_description', '').strip()[:200]
-        if network_added and network_record and network_description:
-            network_record.description = network_description
         scan = None
         task = None
         if scan_mode in ('devices', 'both'):
@@ -562,60 +561,69 @@ def network_scan_results(scan_id):
 
 
 @bluprint_network_scan_routes.route('/network_scan/progress')
-@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read])
+@permissions_required([Permissions.network_scan_manage, Permissions.network_scan_read,
+                       Permissions.security_scan_manage, Permissions.security_scan_read])
 def network_scan_progress():
-    network_ids = [s.id for s in scoped(NetworkScan).filter(NetworkScan.status.in_(('running', 'pending')))]
-    port_ids = [t.id for t in scoped(ScanTask).filter(ScanTask.status.in_(('running', 'pending')))]
+    permissions = get_current_user_permissions()
+    network_ids = [s.id for s in scoped(NetworkScan).filter(NetworkScan.status.in_(('running', 'pending')))] if (
+        Permissions.network_scan_manage in permissions or Permissions.network_scan_read in permissions
+    ) else []
+    port_ids = [t.id for t in scoped(ScanTask).filter(ScanTask.status.in_(('running', 'pending')))] if (
+        Permissions.security_scan_manage in permissions or Permissions.security_scan_read in permissions
+    ) else []
     if not network_ids and not port_ids:
-        return jsonify(is_scanning=False, scan_id=None, progress=0)
+        return jsonify(is_scanning=False, scan_id=None, scan_kind=None, progress=0)
     with active_lock:
         running = next(((i, active_scans[i]) for i in network_ids if i in active_scans), None)
-        from templates.security_scan.security_scan import active_port_scans
-        running_port = next((i for i in port_ids if i in active_port_scans), None)
         pending = next((i for i in network_ids if i not in active_scans), None)
+    from templates.security_scan.security_scan import active_port_scans, port_scan_lock
+    with port_scan_lock:
+        running_port = next((i for i in port_ids if i in active_port_scans), None)
         pending_port = next((i for i in port_ids if i not in active_port_scans), None)
-        scan_id = running[0] if running else (running_port or pending or pending_port)
-        return jsonify(is_scanning=bool(scan_id), scan_id=scan_id,
-                       progress=running[1].scan_progress if running else (100 if running_port else 0))
+    scan_id = running[0] if running else (running_port or pending or pending_port)
+    scan_kind = 'network' if running or (pending and not running_port) else 'port'
+    return jsonify(is_scanning=bool(scan_id), scan_id=scan_id, scan_kind=scan_kind,
+                   can_stop=(Permissions.network_scan_manage if scan_kind == 'network'
+                             else Permissions.security_scan_manage) in permissions,
+                   progress=running[1].scan_progress if running else (100 if running_port else 0))
 
 
 @bluprint_network_scan_routes.route('/network_scan/stop', methods=['POST'])
 @permissions_required([Permissions.network_scan_manage, Permissions.security_scan_manage])
 def stop_network_scan():
     scan_id = request.form.get('scan_id', type=int)
-    scan = scoped(NetworkScan).filter_by(id=scan_id).first()
-    task = scoped(ScanTask).filter_by(id=scan_id).first()
+    scan_kind = request.form.get('scan_kind')
+    if scan_kind not in (None, '', 'network', 'port'):
+        abort(400)
+    scan = scoped(NetworkScan).filter_by(id=scan_id).first() if scan_kind != 'port' else None
+    task = scoped(ScanTask).filter_by(id=scan_id).first() if scan_kind != 'network' else None
+    if scan and task:
+        abort(400, 'Укажите тип сканирования')
     if not scan and not task:
         abort(404)
+    if task:
+        if Permissions.security_scan_manage not in get_current_user_permissions():
+            abort(403)
+        from templates.security_scan.security_scan import cancel_scan_task
+        if not cancel_scan_task(task.id):
+            abort(409, 'Проверка портов уже завершена')
+        flash('Проверка портов отменена', 'info')
+        return redirect(url_for('network_scan.network_scan'))
     with active_lock:
-        if scan:
-            if Permissions.network_scan_manage not in get_current_user_permissions():
-                abort(403)
-            if scan.id in active_scans:
-                scanner = active_scans[scan.id]
-                scanner.cancelled = True
-                scanner.is_scanning = False
-            elif scan.status == 'pending':
-                scan.status = 'cancelled'
-                scan.completed_at = datetime.utcnow()
-                db.session.commit()
-                flash('Ожидающее обнаружение устройств отменено', 'info')
-                return redirect(url_for('network_scan.network_scan'))
-            else:
-                abort(409, 'Сканирование уже не выполняется')
-        else:
-            if Permissions.security_scan_manage not in get_current_user_permissions():
-                abort(403)
-            if task.status not in ('running', 'pending'):
-                abort(409, 'Проверка портов уже завершена')
-            from templates.security_scan.security_scan import cancel_scan_task
-            running = cancel_scan_task(task.id)
-            if not running:
-                task.status = 'cancelled'
-                task.completed_at = datetime.utcnow()
-                db.session.commit()
-            flash('Проверка портов остановлена', 'info')
+        if Permissions.network_scan_manage not in get_current_user_permissions():
+            abort(403)
+        if scan.id in active_scans:
+            scanner = active_scans[scan.id]
+            scanner.cancelled = True
+            scanner.is_scanning = False
+        elif scan.status == 'pending':
+            scan.status = 'cancelled'
+            scan.completed_at = datetime.utcnow()
+            db.session.commit()
+            flash('Ожидающее обнаружение устройств отменено', 'info')
             return redirect(url_for('network_scan.network_scan'))
+        else:
+            abort(409, 'Сканирование уже не выполняется')
     flash('Сканирование остановлено; завершение текущих проверок может занять несколько секунд', 'info')
     return redirect(url_for('network_scan.network_scan'))
 

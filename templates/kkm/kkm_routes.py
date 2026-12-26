@@ -4,16 +4,22 @@ import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from hmac import compare_digest
 from threading import Lock
 
 import httpx
 from flask import (Blueprint, render_template, jsonify, request,
-                   Response, abort)
+                   Response, abort, current_app, session)
 from templates.base.requirements import (
     login_required, get_current_user,
     get_current_user_permissions,
 )
-from templates.roles.permissions import Permissions
+from models import User, db
+from templates.auth.login_sessions import session_valid
+from templates.auth.session_security import credential_stamp
+from templates.base.module_registry import is_module_enabled
+from templates.roles.database_roles import read_roles_for_user
+from templates.roles.permissions import Permissions, Role
 
 from . import uptime
 from templates.kkm.kkm_config import (
@@ -35,14 +41,17 @@ bluprint_kkm = Blueprint(
 )
 
 
+def _has_global_kkm_access(permissions):
+    return (Permissions.organizations_manage_all in permissions
+            and bool({Permissions.kkm_read, Permissions.kkm_manage}.intersection(permissions)))
+
+
 @bluprint_kkm.before_request
 def require_global_kkm_access():
     """The shared KKM registry contains devices belonging to multiple entities."""
     user = get_current_user()
     permissions = get_current_user_permissions()
-    if (not user
-            or Permissions.organizations_manage_all not in permissions
-            or not {Permissions.kkm_read, Permissions.kkm_manage}.intersection(permissions)):
+    if not user or not _has_global_kkm_access(permissions):
         abort(403)
     if (request.method not in ('GET', 'HEAD', 'OPTIONS')
             and request.endpoint != 'kkm.handle_close_viewer'
@@ -83,28 +92,65 @@ def auto_repair_log():
 
 # ==================== SSE ====================
 
+# Idle streams must notice revocation even when the broadcaster is silent.
+SSE_HEARTBEAT_SECONDS = 15
+
+
+def _stream_authorized(app, user_id, nonce, stamp):
+    """Use a fresh DB/session scope for each check; never retain it across yields."""
+    with app.app_context():
+        user = db.session.get(User, user_id)
+        if (not user or not user.is_active or not isinstance(stamp, str)
+                or not compare_digest(stamp, credential_stamp(user))
+                or not session_valid(user_id, nonce) or not is_module_enabled('kkm')):
+            return False
+        permissions = Role.get_effective_permissions(read_roles_for_user(user_id, db=db.session))
+        return _has_global_kkm_access(permissions)
+
+
 @bluprint_kkm.route('/api/events')
 @login_required
 def stream_events():
-    q = broadcaster.listen()
+    if not is_module_enabled('kkm'):
+        abort(403)
+    app = current_app._get_current_object()
+    user_id = get_current_user().id
+    nonce = session.get('login_nonce')
+    stamp = session.get('credential_stamp')
 
     def stream():
+        q = None
         try:
+            # The response may start iterating after the request context has
+            # ended (or after revocation). No listener until then.
+            if not _stream_authorized(app, user_id, nonce, stamp):
+                return
+            q = broadcaster.listen()
+            if not _stream_authorized(app, user_id, nonce, stamp):
+                return
             init_msg = json.dumps({"type": "connected", "build_id": SERVER_BUILD_ID})
             yield f"data: {init_msg}\n\n"
             while True:
                 try:
-                    msg = q.get(timeout=15)
-                    yield msg
+                    msg = q.get(timeout=SSE_HEARTBEAT_SECONDS)
                 except queue.Empty:
-                    yield ": keepalive\n\n"
-        except (GeneratorExit, Exception):
+                    msg = ": keepalive\n\n"
+                # Check immediately before every new event or heartbeat,
+                # even if it was queued while the stream was authorized.
+                if not _stream_authorized(app, user_id, nonce, stamp):
+                    return
+                yield msg
+        except GeneratorExit:
             pass
+        except Exception:
+            # Fail closed on DB/check errors. Avoid logging event payloads.
+            app.logger.warning('KKM event stream terminated after a stream or authorization error')
         finally:
-            broadcaster.remove_listener(q)
+            if q is not None:
+                broadcaster.remove_listener(q)
 
     return Response(stream(), mimetype="text/event-stream", headers={
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-store",
         "X-Accel-Buffering": "no"
     })
 

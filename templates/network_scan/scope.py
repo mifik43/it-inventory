@@ -40,38 +40,57 @@ def selected_org():
     return value
 
 
-def allowed_target(value, organization_id):
+# Only explicitly private IPv4 LANs. ipaddress.is_private also includes
+# loopback, link-local, documentation and various special-use addresses.
+PRIVATE_LANS = tuple(ipaddress.IPv4Network(cidr) for cidr in (
+    '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16',
+))
+
+
+def private_scan_network(value):
+    """Parse a single IPv4 host or canonical subnet of at most 256 addresses.
+
+    A CIDR with host bits set is rejected rather than silently broadened.
+    The same parser applies to submitted targets and saved permissions.
+    """
+    if not isinstance(value, str) or not value:
+        return None
     try:
-        net = ipaddress.IPv4Network(value, strict=False)
+        network = ipaddress.IPv4Network(value, strict=True)
     except (ValueError, TypeError):
         return None
-    if not organization_id or net.num_addresses > 256:
+    if network.prefixlen < 24 or not any(network.subnet_of(lan) for lan in PRIVATE_LANS):
         return None
-    for row in WhitelistNetwork.query.filter_by(organization_id=organization_id, is_active=True):
-        try:
-            approved = ipaddress.IPv4Network(row.network)
-            if (approved.num_addresses <= 256 and approved.is_private
-                    and net.subnet_of(approved)):
-                return str(net.network_address) if net.num_addresses == 1 else str(net)
-        except ValueError:
-            continue
+    return network
+
+
+def usable_networks(organization_id):
+    return [row for row in WhitelistNetwork.query.filter_by(
+        organization_id=organization_id, is_active=True
+    ).order_by(WhitelistNetwork.network) if private_scan_network(row.network)]
+
+
+def can_register_network():
+    return Permissions.security_scan_whitelist in get_current_user_permissions()
+
+
+def allowed_target(value, organization_id):
+    net = private_scan_network(value)
+    if not net or not organization_id:
+        return None
+    for row in usable_networks(organization_id):
+        approved = private_scan_network(row.network)
+        if net.subnet_of(approved):
+            return str(net.network_address) if net.num_addresses == 1 else str(net)
     return None
 
 
 def authorize_target(value, organization_id, username, description=''):
-    """Add an explicitly approved private IPv4 range for one organization."""
-    try:
-        network = ipaddress.IPv4Network(value, strict=False)
-    except (ValueError, TypeError):
-        return None
-
-    address = network.network_address
-    last_address = network.broadcast_address
-    if (not network.is_private or address.is_loopback or address.is_link_local
-            or address.is_multicast or address.is_unspecified or address.is_reserved
-            or last_address.is_loopback or last_address.is_link_local
-            or last_address.is_multicast or last_address.is_unspecified or last_address.is_reserved
-            or network.num_addresses > 256):
+    """Add/reactivate a private IPv4 scope only with explicit whitelist rights."""
+    if not can_register_network() or organization_id not in {org.id for org in organizations()}:
+        abort(403)
+    network = private_scan_network(value)
+    if network is None:
         return None
 
     existing = WhitelistNetwork.query.filter_by(
@@ -95,7 +114,7 @@ def authorize_target(value, organization_id, username, description=''):
             'Network scan scope added: organization_id=%s network=%s actor=%s',
             organization_id, network, username,
         )
-    return str(network)
+    return str(network.network_address) if network.num_addresses == 1 else str(network)
 
 
 def resolve_target(value, organization_id, username, allow_register=False, description=''):

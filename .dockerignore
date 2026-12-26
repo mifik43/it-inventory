@@ -79,3 +79,8 @@ static/kkm/js/**
 **/*.p12
 **/*.pfx
 **/*.bak*
+
+# Retired standalone applications are not deployable entry points.
+templates/kkm/app/**
+templates/kkm/run.py
+app_backup.py

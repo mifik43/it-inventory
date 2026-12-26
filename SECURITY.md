@@ -40,3 +40,20 @@ areas. Never run destructive test migrations against a live database.
 Regulatory compliance depends on the deployed environment, data, threat model,
 operator obligations and organizational measures. Source-code tests alone do not
 establish compliance or substitute for independent assessment.
+
+## Supported entry points
+
+Use `app:app` through the authenticated IT Inventory application. The obsolete
+`app_backup.py` and standalone KKM runner/factory are disabled. The standalone
+KKM modules are excluded from the runtime image. The integrated `/kkm/` remains
+available through the normal permission and session checks.
+
+## Network scanning
+
+Only organization-approved, active canonical RFC1918 IPv4 ranges of at most
+256 addresses (prefix /24–/32) are accepted. Users may scan existing approved
+ranges with the appropriate scanning permission; registering or re-enabling
+ranges requires the separate whitelist permission. Old invalid entries remain
+visible to authorized administrators but cannot authorize scans. Guacamole
+has its own approved remote-access policy. The integrated KKM event stream
+revalidates each event and idle heartbeat against the live login session.

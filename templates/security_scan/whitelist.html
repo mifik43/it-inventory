@@ -19,13 +19,14 @@
                 </div>
                 <div class="card-body">
                     <form method="POST" action="{{ url_for('security_scan.whitelist') }}">
+                        {% include 'base/browser_csrf_input.html' %}
                         <div class="mb-3">
                             <label for="organization_id">Организация</label>
                             <select class="form-select" id="organization_id" name="organization_id" required><option value="">Выберите организацию</option>{% for org in orgs %}<option value="{{ org.id }}">{{ org.name }}</option>{% endfor %}</select>
                             <label for="network" class="form-label">Сеть (CIDR)</label>
                             <input type="text" class="form-control" id="network" name="network"
                                    placeholder="192.168.1.0/24" required>
-                            <div class="form-text">Только частные IPv4-подсети до 256 адресов (/24 или меньше).</div>
+                            <div class="form-text">Только адрес IPv4 или частная сеть RFC1918 с маской /24–/32. В CIDR укажите точный адрес сети.</div>
                         </div>
                         <div class="mb-3">
                             <label for="description" class="form-label">Описание</label>
@@ -61,7 +62,9 @@
                                     <td><code>{{ wl.network }}</code><br>{{ wl.organization.name }}</td>
                                     <td>{{ wl.description or '-' }}</td>
                                     <td>
-                                        {% if wl.is_active %}
+                                        {% if wl.id not in valid_network_ids %}
+                                        <span class="badge bg-danger">Недопустимый диапазон</span>
+                                        {% elif wl.is_active %}
                                         <span class="badge bg-success">Активна</span>
                                         {% else %}
                                         <span class="badge bg-secondary">Неактивна</span>

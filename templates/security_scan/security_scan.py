@@ -6,77 +6,153 @@ from models import ScanTask, PortResult, Vulnerability, BruteForceResult, Whitel
 from datetime import datetime
 import subprocess
 import threading
+import time
 import xml.etree.ElementTree as ET
-from templates.network_scan.scope import allowed_target, organizations, scoped, selected_org, vault_choices, resolve_target
-import ipaddress
+from templates.network_scan.scope import (allowed_target, organizations, scoped, selected_org, vault_choices,
+                                          resolve_target, authorize_target, private_scan_network,
+                                          usable_networks, can_register_network)
 from sqlalchemy import desc
 
 bluprint_security_scan = Blueprint('security_scan', __name__, url_prefix='/security_scan')
 
 # ========== УТИЛИТЫ ==========
 
-def run_scan_task(app, task_id):
-    """Фоновая задача сканирования с контекстом приложения"""
-    with app.app_context():
-        task = db.session.get(ScanTask, task_id)
-        if not task:
-            return
-        try:
-            task.status = 'running'
-            db.session.commit()
+class ScanCancelled(Exception):
+    pass
 
+
+active_port_scans = {}
+port_scan_lock = threading.Lock()
+PROFILES = {'quick': '21,22,23,80,443,3389,8080', 'default': '1-1024,3389,8080'}
+
+
+def _change_task_status(task_id, from_status, **values):
+    return ScanTask.query.filter(
+        ScanTask.id == task_id, ScanTask.status.in_(from_status)
+    ).update(values, synchronize_session=False)
+
+
+def _task_cancelled(task_id):
+    # Scalar query sees the committed status even when a different web worker
+    # handled cancellation. Release the read-only transaction before waiting.
+    status = db.session.query(ScanTask.status).filter_by(id=task_id).scalar()
+    db.session.rollback()
+    return status != 'running'
+
+
+def run_scan_task(app, task_id):
+    """Claim the queued task once, and never overwrite a committed cancellation."""
+    with app.app_context():
+        try:
+            if not _change_task_status(task_id, ('pending',), status='running'):
+                db.session.rollback()
+                return
+            db.session.commit()
+            task = db.session.get(ScanTask, task_id)
             target = allowed_target(task.target, task.organization_id)
             if not target or task.scan_type != 'port' or task.profile not in PROFILES:
                 raise ValueError('Недопустимая цель или профиль')
-            task.raw_output = run_nmap(target, task.profile, task.id)
-            parse_nmap_output(task.id, task.raw_output)
-            task.raw_output = None
-            task.status = 'completed'
-            task.completed_at = datetime.utcnow()
+            profile = task.profile
+            db.session.rollback()
+            output = run_nmap(target, profile, task_id, cancelled=lambda: _task_cancelled(task_id))
+            if not _change_task_status(task_id, ('running',), status='completed',
+                                       completed_at=datetime.utcnow(), raw_output=None):
+                db.session.rollback()
+                return
+            parse_nmap_output(task_id, output)
+            db.session.commit()
+        except ScanCancelled:
+            db.session.rollback()
+            _change_task_status(task_id, ('running',), status='cancelled', completed_at=datetime.utcnow())
             db.session.commit()
         except Exception as e:
             db.session.rollback()
-            task = db.session.get(ScanTask, task_id)
-            if task:
-                task.completed_at = datetime.utcnow()
-                task.status = 'failed'
-                task.error_message = str(e)
-                db.session.commit()
+            # Error details from process exceptions can contain output; do not
+            # retain it. Cancelled or already completed tasks stay terminal.
+            message = 'Превышено время проверки портов' if isinstance(e, subprocess.TimeoutExpired) else 'Не удалось выполнить проверку портов'
+            _change_task_status(task_id, ('running',), status='failed',
+                                completed_at=datetime.utcnow(), error_message=message)
+            db.session.commit()
         finally:
             db.session.remove()
 
 
 def cancel_scan_task(task_id):
-    """Terminate the nmap subprocess for a running task, if this process owns it."""
-    process = active_port_scans.get(task_id)
-    if process and process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-        return True
-    return False
+    """Record cancellation atomically; the worker owns draining/reaping nmap."""
+    with port_scan_lock:
+        if not _change_task_status(task_id, ('running', 'pending'), status='cancelled',
+                                   completed_at=datetime.utcnow()):
+            db.session.rollback()
+            return False
+        db.session.commit()
+        process = active_port_scans.get(task_id)
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+    return True
 
 
-active_port_scans = {}
-
-PROFILES = {'quick': '21,22,23,80,443,3389,8080', 'default': '1-1024,3389,8080'}
-
-
-def run_nmap(target, profile, task_id=None):
-    process = subprocess.Popen(['nmap', '-n', '-sT', '-p', PROFILES[profile], '-oX', '-', target],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if task_id is not None:
-        active_port_scans[task_id] = process
+def _stop_and_reap(process):
+    """Always reap the child, escalating to kill after a bounded grace period."""
     try:
-        stdout, stderr = process.communicate(timeout=600)
+        if process.poll() is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                process.wait()
+    finally:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+
+
+def run_nmap(target, profile, task_id=None, *, cancelled=None):
+    if cancelled and cancelled():
+        raise ScanCancelled()
+    with port_scan_lock:
+        process = subprocess.Popen(['nmap', '-n', '-sT', '-p', PROFILES[profile], '-oX', '-', target],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if task_id is not None:
+            active_port_scans[task_id] = process
+    deadline = time.monotonic() + 600
+    try:
+        while True:
+            if cancelled and cancelled():
+                raise ScanCancelled()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, 600)
+            try:
+                stdout, stderr = process.communicate(timeout=min(remaining, 1) if cancelled else remaining)
+                break
+            except subprocess.TimeoutExpired:
+                if cancelled is None:
+                    raise
+                # communicate may be retried after TimeoutExpired. Recheck
+                # cancellation and the total deadline, not a fresh 600s limit.
+        if cancelled and cancelled():
+            raise ScanCancelled()
         if process.returncode:
             raise subprocess.CalledProcessError(process.returncode, process.args, stdout, stderr)
         return stdout
     finally:
-        if task_id is not None:
-            active_port_scans.pop(task_id, None)
+        try:
+            _stop_and_reap(process)
+        finally:
+            if task_id is not None:
+                with port_scan_lock:
+                    if active_port_scans.get(task_id) is process:
+                        active_port_scans.pop(task_id, None)
 
 
 def parse_nmap_output(task_id, output):
@@ -111,11 +187,12 @@ def legacy_index():
     if organization_id not in {org.id for org in orgs}:
         preferred = get_current_user().organization_id if get_current_user() else None
         organization_id = preferred if preferred in {org.id for org in orgs} else (orgs[0].id if orgs else None)
-    networks = WhitelistNetwork.query.filter_by(organization_id=organization_id).order_by(WhitelistNetwork.network).all() if organization_id else []
+    networks = usable_networks(organization_id) if organization_id else []
     can_link = Permissions.security_scan_manage in get_current_user_permissions()
     return render_template('security_scan/index.html', tasks=tasks, orgs=orgs,
                            networks=networks, selected_organization_id=organization_id,
-                           can_manage=can_link,
+                           can_manage=can_link, can_register=can_register_network(),
+                           valid_network_ids={row.id for row in scoped(WhitelistNetwork) if private_scan_network(row.network)},
                            whitelist_networks=scoped(WhitelistNetwork).all())
 
 @bluprint_security_scan.route('/start', methods=['POST'])
@@ -138,15 +215,8 @@ def start_scan():
         description=request.form.get('network_description', ''),
     )
     if not target:
-        flash('Выберите сохранённую сеть либо подтвердите добавление частной IPv4-сети до 256 адресов.', 'error')
+        flash('Укажите разрешённую частную IPv4-сеть (до 256 адресов). Для добавления сети нужны отдельные права.', 'error')
         return redirect(url_for('security_scan.index', organization_id=org_id))
-    if network_added:
-        db.session.flush()
-
-    new_network_record = next((row for row in db.session.new if isinstance(row, WhitelistNetwork)
-                               and row.organization_id == org_id and row.network == target), None)
-    was_reactivated = any(isinstance(row, WhitelistNetwork) and row.organization_id == org_id
-                          and row.network == target for row in db.session.dirty)
     task = ScanTask(
         name=(name or '').strip(),
         scan_type=scan_type,
@@ -167,9 +237,7 @@ def start_scan():
     thread.daemon = True
     thread.start()
 
-    flash(('Сеть добавлена. ' if new_network_record else
-           'Сеть повторно разрешена. ' if was_reactivated else '')
-          + 'Проверка портов поставлена в очередь.', 'success')
+    flash(('Сеть разрешена. ' if network_added else '') + 'Проверка портов поставлена в очередь.', 'success')
     return redirect(url_for('security_scan.index', organization_id=org_id))
 
 @bluprint_security_scan.route('/task/<int:task_id>')
@@ -216,32 +284,18 @@ def delete_task(task_id):
 @permissions_required([Permissions.security_scan_whitelist])
 def whitelist():
     if request.method == 'POST':
-        network = request.form.get('network')
-        description = request.form.get('description')
-        if network:
-            try:
-                network = str(ipaddress.IPv4Network(network, strict=False))
-                if not ipaddress.IPv4Network(network).is_private or ipaddress.IPv4Network(network).num_addresses > 256:
-                    raise ValueError('Сеть должна быть частной IPv4-подсетью не больше /24')
-                org_id = selected_org()
-                existing = WhitelistNetwork.query.filter_by(organization_id=org_id, network=network).first()
-                if existing and existing.is_active:
-                    flash('Эта сеть уже добавлена для организации', 'info')
-                    return redirect(url_for('security_scan.whitelist'))
-                if existing:
-                    existing.is_active = True
-                    existing.description = description
-                    db.session.commit()
-                    flash('Сеть снова разрешена', 'success')
-                    return redirect(url_for('security_scan.whitelist'))
-                wl = WhitelistNetwork(organization_id=org_id, network=network, description=description)
-                db.session.add(wl)
-                db.session.commit()
-                flash('Сеть добавлена в whitelist', 'success')
-            except ValueError:
-                flash('Неверный формат сети', 'error')
+        org_id = selected_org()
+        network = request.form.get('network', '')
+        if not private_scan_network(network):
+            flash('Укажите частный IPv4-адрес или адрес сети RFC1918 с маской /24–/32 без битов узла.', 'error')
+            return redirect(url_for('security_scan.whitelist'))
+        authorize_target(network, org_id, get_current_user().username, request.form.get('description', ''))
+        db.session.commit()
+        flash('Сеть разрешена', 'success')
+        return redirect(url_for('security_scan.whitelist'))
     whitelist = scoped(WhitelistNetwork).all()
-    return render_template('security_scan/whitelist.html', whitelist=whitelist, orgs=organizations())
+    return render_template('security_scan/whitelist.html', whitelist=whitelist, orgs=organizations(),
+                           valid_network_ids={row.id for row in whitelist if private_scan_network(row.network)})
 
 @bluprint_security_scan.route('/whitelist/<int:wl_id>/delete', methods=['POST'])
 @login_required
