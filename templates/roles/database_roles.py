@@ -3,7 +3,7 @@ import templates.roles.permissions as permissions
 from sqlalchemy import delete, func, select
 
 from templates.base.database_helper import db as flask_db, get_db
-from models import Permission as ORMPermission, Role as ORMRole, RolePermission as ORMRolePermission, UserRole as ORMUserRole
+from models import Permission as ORMPermission, Role as ORMRole, RolePermission as ORMRolePermission, UserRole as ORMUserRole, SystemSettings
 
 
 def _permission_model_for(permission_enum, db):
@@ -189,6 +189,23 @@ def init_default_admin_role(db):
         save_role(reader_role, db, False)
         
 
+APPLICANT_ROLE_NAME = 'Заявитель HelpDesk'
+
+
+def seed_applicant_role(db):
+    """Create the least-privilege role once, without overriding admin choices."""
+    key = 'helpdesk_applicant_role_seeded_v1'
+    if db.scalars(select(SystemSettings).filter_by(key=key)).first():
+        return
+    name = APPLICANT_ROLE_NAME
+    if find_role_by_name(name, db) is None:
+        save_role(permissions.Role(id=None, name=name,
+            description='Только свои заявки и переписка с техподдержкой. Назначайте без других ролей.',
+            permissions={permissions.Permissions.helpdesk_submit}), db, False)
+    db.add(SystemSettings(key=key, value='true'))
+    db.flush()
+
+
 def create_roles_tables(db):
     bind = None
     if hasattr(db, 'get_bind'):
@@ -213,3 +230,4 @@ def create_roles_tables(db):
             if cross_org_permission not in admin_role.permissions:
                 admin_role.permissions.append(cross_org_permission)
     init_default_admin_role(db)
+    seed_applicant_role(db)

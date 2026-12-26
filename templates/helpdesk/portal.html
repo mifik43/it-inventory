@@ -1,0 +1,32 @@
+{% extends 'helpdesk/base.html' %}
+{% block title %}Мои заявки · Поддержка{% endblock %}
+{% block desk_content %}
+<section class="applicant-home mx-auto">
+  <header class="card p-4 mb-4">
+    <div class="small text-muted mb-2"><i class="bi bi-headset"></i> Служба технической поддержки</div>
+    <h1 class="h2">Здравствуйте, {{ actor.first_name or actor.username }}!</h1>
+    <p class="text-muted">Опишите проблему, прикрепите скриншот и следите за решением в чате с администратором.</p>
+    {% if actor.organization_id %}
+    <a class="btn btn-primary btn-lg align-self-start" href="{{ url_for('helpdesk.create', chat=1) }}"><i class="bi bi-plus-circle"></i> Подать заявку</a>
+    {% else %}
+    <p class="alert alert-warning mb-0">Ваш аккаунт пока не привязан к организации. Обратитесь к администратору.</p>
+    {% endif %}
+  </header>
+  <div class="row g-3 mb-4">
+    {% for label, key, icon, view in [('В работе и ожидают', 'active', 'clock', 'open'), ('Новые ответы', 'unread', 'bell', 'unread'), ('Выполненные', 'done', 'check-circle', 'done')] %}
+    <div class="col-12 col-sm-4"><a class="card p-3 text-decoration-none applicant-metric" aria-label="{{ label }}: {{ counts[key] }}" href="{{ url_for('helpdesk.index', view=view) }}">
+      <span><i class="bi bi-{{ icon }}"></i> {{ label }}</span><strong class="h2 mb-0 mt-2">{{ counts[key] }}</strong>
+    </a></div>
+    {% endfor %}
+  </div>
+  <div class="desk-line mb-3"><h2 class="h5 mb-0">Последние заявки</h2><a href="{{ url_for('helpdesk.index', view='all') }}">Все заявки →</a></div>
+  <div class="card">
+    {% for ticket in recent %}
+    <a class="desk-line p-3 border-bottom text-decoration-none" href="{{ url_for('helpdesk.chats', ticket_id=ticket.id) }}">
+      <div><strong>№{{ ticket.id }} · {{ ticket.title }}</strong><div class="small text-muted">{{ ticket.assignee.display_name if ticket.assignee else 'Ожидает исполнителя' }}</div></div>
+      <span class="badge bg-secondary">{{ statuses[ticket.status] }}</span>
+    </a>
+    {% else %}<p class="p-4 mb-0 text-muted text-center">Здесь будут ваши обращения.</p>{% endfor %}
+  </div>
+</section>
+{% endblock %}

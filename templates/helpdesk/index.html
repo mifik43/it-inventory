@@ -16,7 +16,7 @@
 <div class="mb-3 d-flex gap-2 flex-wrap">
     <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.chats') }}"><i class="bi bi-chat-dots"></i> Чаты поддержки</a>
     <span class="btn btn-sm btn-primary" aria-current="page"><i class="bi bi-list-ul"></i> Список</span>
-    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.board', view='all' if view == 'open' and not request.args.get('view') and not filters.status else view, **filters) }}"><i class="bi bi-kanban"></i> Канбан-доска</a>
+    {% if not applicant_only %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.board', view='all' if view == 'open' and not request.args.get('view') and not filters.status else view, **filters) }}"><i class="bi bi-kanban"></i> Канбан-доска</a>{% endif %}
 </div>
 <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Очереди">
     {% for key, info in views.items() %}
@@ -56,7 +56,7 @@
 <p class="text-muted small" role="status">Найдено заявок · {{ page.total }}</p>
 <div class="card">
     {% for t in page.items %}
-    <a class="desk-row p-3" href="{{ url_for('helpdesk.detail', ticket_id=t.id) }}">
+    <a class="desk-row p-3" href="{{ url_for('helpdesk.chats' if applicant_only else 'helpdesk.detail', ticket_id=t.id) }}">
         <div>
             {% if t.id in unread %}<i class="bi bi-bell-fill text-primary" title="Новое событие"></i>{% endif %}
             <strong>№{{ t.id }} · {{ t.title }}</strong>

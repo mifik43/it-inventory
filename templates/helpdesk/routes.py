@@ -23,6 +23,7 @@ from templates.auth.session_security import browser_csrf_token
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
+from templates.helpdesk.applicant import applicant_only
 from templates.helpdesk.files import directory
 from templates.helpdesk.scope import (
     OPEN,
@@ -116,6 +117,21 @@ def device_from(value, org=None):
                                Device.organization_id.in_([o.id for o in orgs])).first_or_404()
 
 
+@helpdesk_bp.get('/portal')
+def portal():
+    if is_staff():
+        return redirect(url_for('helpdesk.chats'))
+    query = visible_tickets()
+    counts = {
+        'active': query.filter(Ticket.status.in_(OPEN)).count(),
+        'unread': query.filter(Ticket.id.in_(unread_ids())).count(),
+        'done': query.filter(Ticket.status.in_(('resolved', 'closed'))).count(),
+    }
+    recent = query.options(joinedload(Ticket.assignee)).order_by(
+        Ticket.updated_at.desc(), Ticket.id.desc()).limit(5).all()
+    return render_template('helpdesk/portal.html', counts=counts, recent=recent)
+
+
 @helpdesk_bp.get('/')
 def index():
     args = request.args
@@ -186,7 +202,7 @@ def create():
     orgs, _ = selected_organization_scope()
     post = request.method == 'POST'
     values = request.form if post else request.args
-    chat_mode = values.get('chat') == '1'
+    chat_mode = applicant_only() or values.get('chat') == '1'
     if post and chat_mode:
         token = values.get('csrf_token', '')
         if not token or not token.isascii() or not hmac.compare_digest(token, session.get('browser_csrf_token', '')):

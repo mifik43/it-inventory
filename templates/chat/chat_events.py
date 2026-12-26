@@ -13,7 +13,8 @@ def register_chat_handlers(socketio):
     @socketio.on("connect")
     def connect(auth=None):
         user = get_current_user()
-        if not user or not user.is_active:
+        from templates.helpdesk.applicant import applicant_only
+        if not user or not user.is_active or applicant_only():
             return False
         join_room(f"user_{user.id}")
 
