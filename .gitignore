@@ -44,3 +44,8 @@ backup-status/
 /templates/kkm/logs/
 /static/uploads/time_tracking/
 /static/uploads/screenshots/
+
+# Runtime logs and KKM equipment cache belong outside source control.
+/templates/kkm/devices_cache.json
+*.log
+*.log.[0-9]*
