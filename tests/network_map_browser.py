@@ -1,6 +1,7 @@
 """Exercise the local topology UI in Chromium against synthetic saved nodes only."""
 import os
 import sys
+import tempfile
 from pathlib import Path
 from threading import Thread
 
@@ -19,8 +20,8 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def main():
-    app, rights = build_map_app()
+def run_browser(database_uri):
+    app, rights = build_map_app(database_uri)
     server = make_server('127.0.0.1', 0, app, threaded=True, request_handler=QuietHandler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -77,6 +78,18 @@ def main():
     finally:
         server.shutdown()
         thread.join(timeout=3)
+        from models import db
+        with app.app_context():
+            db.session.remove()
+            db.engine.dispose()
+
+
+def main():
+    # Browser requests run concurrently. SQLite in-memory uses one StaticPool
+    # connection for all threads, causing intermittent cursor/API misuse.
+    # A disposable file allows separate connections without sharing a cursor.
+    with tempfile.TemporaryDirectory(prefix='network-map-browser-') as tmp:
+        run_browser('sqlite:///' + str(Path(tmp) / 'map.db'))
 
 
 if __name__ == '__main__':

@@ -27,9 +27,9 @@ from templates.roles.permissions import Permissions as P
 from tests.test_migrations import migration_database  # noqa: F401
 
 
-def build_map_app():
+def build_map_app(database_uri='sqlite://'):
     app = Flask('map-test', root_path=str(Path(__file__).resolve().parents[1]))
-    app.config.update(TESTING=True, SECRET_KEY='test', SQLALCHEMY_DATABASE_URI='sqlite://')
+    app.config.update(TESTING=True, SECRET_KEY='test', SQLALCHEMY_DATABASE_URI=database_uri)
     app.jinja_loader = ChoiceLoader([DictLoader({'base/base.html': '''<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">{% block styles %}{% endblock %}</head><body>{% block content %}{% endblock %}{% block scripts %}{% endblock %}</body></html>'''}), app.jinja_loader])
     db.init_app(app)
     app.register_blueprint(bluprint_network_scan_routes)
