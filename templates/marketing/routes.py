@@ -20,8 +20,10 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
+from models import MarketingAssetVersion as AssetVersion
 from models import MarketingCampaign as Campaign
 from models import MarketingContent as Content
+from models import MarketingContentAsset as AssetLink
 from models import MarketingContentEvent as Event
 from models import Permission, RolePermission, User, UserRole, db
 from templates.auth.session_security import browser_csrf_token
@@ -29,6 +31,7 @@ from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.marketing.channels import AUTO_CHANNELS, CHANNELS, FORMATS
+from templates.marketing.media_storage import copy_links, has_assets
 from templates.marketing.publication_service import (
     IN_FLIGHT,
     active_job,
@@ -92,6 +95,7 @@ def common():
             'today': today(), 'active_states': OPEN, 'auto_channels': AUTO_CHANNELS,
             'publisher': P.social_publish in get_current_user_permissions(),
             'account_admin': P.social_accounts_manage in get_current_user_permissions(),
+            'analytics_access': bool({P.social_analytics, P.social_analytics_manage}.intersection(get_current_user_permissions())),
             'moscow': lambda x: (x + timedelta(hours=3)).strftime('%d.%m.%Y %H:%M'),
             'show_integrations': bool({P.social_read, P.social_manage}.intersection(get_current_user_permissions()))}
 
@@ -382,10 +386,12 @@ def content_detail(content_id):
     history = Event.query.filter_by(content_id=row.id).order_by(Event.id.desc()).paginate(
         page=max(1, min(1000000, request.args.get('page', 1, type=int))), per_page=30, error_out=False)
     publication = active_job(row.id)
+    attachments = AssetLink.query.filter_by(content_id=row.id, organization_id=row.organization_id).options(
+        joinedload(AssetLink.version_file).joinedload(AssetVersion.asset)).order_by(AssetLink.attached_at).all()
     queueable = (P.social_publish in get_current_user_permissions() and row.status in ('approved', 'planned')
-                 and publication is None and text_ready(row.channel, row.body, row.format, row.asset_url))
+                 and publication is None and not attachments and text_ready(row.channel, row.body, row.format, row.asset_url))
     return render_template('marketing/content_detail.html', row=row, history=history, transitions=transitions(row),
-                           publication=publication, queueable=queueable, inflight=IN_FLIGHT, copy_key=str(uuid4()))
+                           publication=publication, queueable=queueable, inflight=IN_FLIGHT, copy_key=str(uuid4()), attachments=attachments)
 
 
 @marketing_bp.post('/<int:content_id>/comment')
@@ -401,7 +407,7 @@ def content_comment(content_id):
 @marketing_bp.post('/<int:content_id>/copy')
 def content_copy(content_id):
     require_manager()
-    original = scoped(Content).filter_by(id=content_id).first_or_404()
+    original = scoped(Content).filter_by(id=content_id).with_for_update().first_or_404()
     source_campaign = None
     if original.campaign_id:
         source_campaign = active_campaigns(original.organization_id).filter_by(id=original.campaign_id).with_for_update().first()
@@ -416,6 +422,7 @@ def content_copy(content_id):
     except IntegrityError:
         db.session.rollback()
         abort(409)
+    copy_links(original, row)
     event(row, 'created_copy', f'Копия материала №{original.id}; требуется собственное согласование.')
     save()
     return redirect(url_for('marketing.content_detail', content_id=row.id))
@@ -461,8 +468,8 @@ def content_action(content_id):
         abort(400)
     note = text_field('note', 2000, required=action in ('revise', 'cancel', 'publish'))
     if action == 'submit':
-        if not row.body and not row.asset_url:
-            abort(400, description='Добавьте текст или ссылку на готовый макет.')
+        if not row.body and not row.asset_url and not has_assets(row.id):
+            abort(400, description='Добавьте текст, файл или ссылку на готовый макет.')
         row.status = 'review'
     elif action == 'approve':
         row.status = 'approved'

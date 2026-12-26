@@ -11,6 +11,7 @@ from templates.roles.database_roles import read_roles_for_user
 from templates.roles.permissions import Permissions as P
 from templates.roles.permissions import Role
 
+from .media_storage import has_assets
 from .publish_adapters import (
     Delivery,
     decrypt_token,
@@ -132,7 +133,7 @@ def claim():
     if (not row or row.organization_id != job.organization_id or row.status != 'planned'
             or row.version != job.content_version or row.channel != job.channel or row.body != job.body
             or account.channel != job.channel or account.target != job.target
-            or not text_ready(row.channel, row.body, row.format, row.asset_url)):
+            or has_assets(row.id) or not text_ready(row.channel, row.body, row.format, row.asset_url)):
         fail_before_send(row, job, 'content_changed')
         return False
     try:

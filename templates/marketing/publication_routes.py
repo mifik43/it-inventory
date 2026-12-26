@@ -25,6 +25,7 @@ from templates.base.requirements import get_current_user, get_current_user_permi
 from templates.roles.permissions import Permissions as P
 
 from .channels import AUTO_CHANNELS, CHANNELS, TEXT_LIMITS
+from .media_storage import has_assets
 from .publication_service import (
     STALE,
     STATUSES,
@@ -81,6 +82,7 @@ def common():
     rights = get_current_user_permissions()
     return {'csrf': browser_csrf_token(), 'manager': P.social_manage in rights, 'approver': P.social_approve in rights,
             'publisher': can_publish(), 'account_admin': can_manage_accounts(), 'channels': CHANNELS,
+            'analytics_access': bool({P.social_analytics, P.social_analytics_manage}.intersection(rights)),
             'auto_channels': AUTO_CHANNELS, 'job_states': STATUSES, 'limits': TEXT_LIMITS,
             'publishing_ready': worker_enabled() and key_ready(), 'key_ready': key_ready(),
             'show_integrations': bool({P.social_read, P.social_manage}.intersection(rights)),
@@ -170,7 +172,7 @@ def queue(content_id):
     row = (query.with_for_update() if request.method == 'POST' else query).first_or_404()
     if row.status not in ('approved', 'planned') or active_job(row.id):
         abort(409, description='Материал должен быть согласован и не иметь активной отправки.')
-    if not text_ready(row.channel, row.body, row.format, row.asset_url):
+    if has_assets(row.id) or not text_ready(row.channel, row.body, row.format, row.asset_url):
         abort(400, description='Автопубликация пока поддерживает только текст поста Telegram или MAX без макета/вложений.')
     if request.method == 'POST':
         require_version(row)

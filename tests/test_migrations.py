@@ -48,7 +48,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE printer_events'))
         db.session.execute(text('DROP TABLE audit_events'))
         db.session.execute(text('DROP TABLE news_posts'))
-        db.session.execute(text('DROP TABLE marketing_publications, marketing_publishers, marketing_content_events, marketing_content, marketing_campaigns'))
+        db.session.execute(text('DROP TABLE marketing_content_assets, marketing_asset_versions, marketing_assets, marketing_observations, marketing_publications, marketing_publishers, marketing_content_events, marketing_content, marketing_campaigns'))
         db.session.execute(text('DROP TABLE remote_access_events'))
         db.session.execute(text('DROP TABLE chat_folder_room, chat_folder'))
         db.session.execute(text('DROP TABLE chat_room_preference'))
@@ -104,7 +104,8 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         assert {'ip_subnets', 'ip_reservations'} <= tables
         assert {'service_deadlines', 'deadline_events', 'remote_access_events'} <= tables
         assert {'audit_events', 'news_posts'} <= tables
-        assert {'marketing_campaigns', 'marketing_content', 'marketing_content_events', 'marketing_publishers', 'marketing_publications'} <= tables
+        assert {'marketing_campaigns', 'marketing_content', 'marketing_content_events', 'marketing_publishers', 'marketing_publications',
+                'marketing_assets', 'marketing_asset_versions', 'marketing_content_assets', 'marketing_observations'} <= tables
         assert {'warehouse_items', 'warehouse_movements', 'printer_events'} <= tables
         assert {'helpdesk_tickets', 'helpdesk_events', 'helpdesk_attachments', 'helpdesk_notifications'} <= tables
 
@@ -726,3 +727,119 @@ def test_publication_worker_atomic_claim(migration_database, monkeypatch):
     assert len(calls) == 1
     assert db.session.get(MarketingPublication, 1).status == 'succeeded'
     assert db.session.get(MarketingContent, 1).status == 'published'
+
+
+def test_marketing_asset_version_concurrency_and_scope(migration_database, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import UTC, datetime
+    from io import BytesIO
+    from threading import Barrier
+    from uuid import uuid4
+
+    from PIL import Image
+    from sqlalchemy.exc import IntegrityError
+
+    import templates.chat.chat_models  # noqa: F401
+    from models import (
+        MarketingAsset,
+        MarketingAssetVersion,
+        MarketingContent,
+        MarketingContentAsset,
+        MarketingObservation,
+        Permission,
+        Role,
+        UserRole,
+    )
+    from templates.auth.session_security import (
+        credential_stamp,
+        enforce_browser_security,
+    )
+    from templates.marketing.media_routes import media_bp
+    from templates.roles.database_roles import create_roles_tables
+
+    app = migration_database
+    app.instance_path = str(tmp_path)
+    app.config.update(SECRET_KEY='test-creative-only', PUBLIC_ORIGIN='http://localhost')
+    app.before_request(enforce_browser_security)
+    app.register_blueprint(media_bp)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    apply_sql_migrations(app)
+    create_roles_tables(db.session)
+    db.session.add_all([Organization(id=1,name='Org A'), Organization(id=2,name='Org B')])
+    db.session.flush()
+    role = Role(name='creative editor', permissions=Permission.query.filter_by(name='social_manage').all())
+    db.session.add(role)
+    db.session.flush()
+    for uid in (1,2):
+        db.session.add(User(id=uid, username=f'editor{uid}', password_hash='unused', organization_id=1, is_active=True))
+        db.session.add(UserRole(user_id=uid, role_id=role.id))
+    asset = MarketingAsset(id=1, organization_id=1, title='Creative', category='banner', latest_number=1,
+                           version=1, created_at=now, updated_at=now)
+    other = MarketingContent(id=1, organization_id=2,title='Other org',channel='vk',format='post',
+                             request_key=str(uuid4()), created_at=now, updated_at=now)
+    db.session.add_all([asset, other])
+    db.session.flush()
+    first = MarketingAssetVersion(asset_id=1,organization_id=1,number=1,storage_key='a'*32,filename='original.png',
+        kind='image',size_bytes=1,sha256='b'*64,request_key=str(uuid4()),uploader_name='synthetic',created_at=now)
+    db.session.add(first)
+    db.session.commit()
+    db.session.add(MarketingContentAsset(content_id=1,asset_id=1,version_id=first.id,organization_id=2,attached_at=now))
+    with pytest.raises(IntegrityError) as denied:
+        db.session.commit()
+    assert denied.value.orig.diag.constraint_name == 'fk_marketing_link_version_org'
+    db.session.rollback()
+    db.session.add(MarketingObservation(content_id=1,organization_id=1,observed_on=now.date(),views=1,
+        request_key=str(uuid4()),recorder_name='synthetic',created_at=now))
+    with pytest.raises(IntegrityError) as denied:
+        db.session.commit()
+    assert denied.value.orig.diag.constraint_name == 'fk_marketing_observation_content_org'
+    db.session.rollback()
+    clients=[]
+    for uid in (1,2):
+        client=app.test_client()
+        client.environ_base['HTTP_ORIGIN']='http://localhost'
+        with client.session_transaction() as state:
+            state.update(user_id=uid,current_org_id=1,credential_stamp=credential_stamp(db.session.get(User,uid)),
+                         browser_csrf_token='test-csrf')
+        clients.append(client)
+    db.session.remove()
+    barrier=Barrier(2)
+
+    def upload(client):
+        raw=BytesIO()
+        Image.new('RGB',(16,16),color='blue').save(raw,format='PNG')
+        raw.seek(0)
+        barrier.wait()
+        return client.post('/social/media/1/version',data={'csrf_token':'test-csrf','version':1,
+            'request_key':str(uuid4()),'file':(raw,'banner.png')}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(upload,clients))==[302,409]
+    assert MarketingAssetVersion.query.filter_by(asset_id=1).count()==2
+    assert db.session.get(MarketingAsset,1).latest_number==2
+    assert len(list((tmp_path/'marketing-assets').iterdir()))==2  # Original PNG and generated preview only.
+    # Aggregate cumulative snapshots on PostgreSQL as well as SQLite; a foreign
+    # organization's larger values and an older correction cannot affect this report.
+    from flask import session as web_session
+
+    from templates.marketing.analytics_routes import aggregate, rates, report
+    role=Role.query.filter_by(name='creative editor').one()
+    role.permissions.append(Permission.query.filter_by(name='social_analytics').one())
+    local=MarketingContent(id=2,organization_id=1,title='Published local',channel='vk',format='post',
+                           request_key=str(uuid4()),status='published',published_at=now,created_at=now,updated_at=now)
+    other=db.session.get(MarketingContent,1)
+    other.status='published'
+    other.published_at=now
+    db.session.add(local)
+    db.session.flush()
+    from templates.marketing.routes import today
+    for cid,oid,views,clicks in [(2,1,100,10),(2,1,200,30),(1,2,10000,5000)]:
+        db.session.add(MarketingObservation(content_id=cid,organization_id=oid,observed_on=today(),views=views,clicks=clicks,
+            request_key=str(uuid4()),recorder_name='synthetic',created_at=now))
+    db.session.commit()
+    with app.test_request_context('/social/analytics/'):
+        web_session.update(user_id=1,current_org_id=1,credential_stamp=credential_stamp(db.session.get(User,1)))
+        query,_=report()
+        result=aggregate(query)
+        assert result['posts']==1 and result['views']==200 and result['clicks']==30
+        assert rates(result)['ctr']=='15,00'

@@ -1858,3 +1858,98 @@ class MarketingPublication(db.Model):
     organization = relationship('Organization')
     content = relationship('MarketingContent', viewonly=True)
     publisher = relationship('MarketingPublisher', viewonly=True)
+
+
+class MarketingAsset(db.Model):
+    __tablename__ = 'marketing_assets'
+    __table_args__ = (
+        db.UniqueConstraint('id', 'organization_id', name='uq_marketing_asset_id_org'),
+        db.CheckConstraint('latest_number >= 1 AND version >= 1', name='ck_marketing_asset_version'),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id', ondelete='RESTRICT'), nullable=False, index=True)
+    title = Column(String(200), nullable=False)
+    category = Column(String(30), nullable=False)
+    tags = Column(String(300), nullable=False, default='')
+    description = Column(Text, nullable=False, default='')
+    archived = Column(Boolean, nullable=False, default=False)
+    latest_number = Column(Integer, nullable=False, default=1)
+    version = Column(Integer, nullable=False, default=1)
+    created_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    created_at = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+    organization = relationship('Organization')
+
+
+class MarketingAssetVersion(db.Model):
+    __tablename__ = 'marketing_asset_versions'
+    __table_args__ = (
+        db.ForeignKeyConstraint(['asset_id', 'organization_id'], ['marketing_assets.id', 'marketing_assets.organization_id'],
+                                ondelete='RESTRICT', name='fk_marketing_asset_version_org'),
+        db.UniqueConstraint('id', 'asset_id', 'organization_id', name='uq_marketing_asset_version_id_asset_org'),
+        db.UniqueConstraint('asset_id', 'number', name='uq_marketing_asset_version_number'),
+        db.CheckConstraint('number >= 1 AND size_bytes > 0', name='ck_marketing_asset_file_size'),
+    )
+    id = Column(Integer, primary_key=True)
+    asset_id = Column(Integer, nullable=False, index=True)
+    organization_id = Column(Integer, nullable=False, index=True)
+    number = Column(Integer, nullable=False)
+    storage_key = Column(String(32), nullable=False, unique=True)
+    filename = Column(String(200), nullable=False)
+    kind = Column(String(20), nullable=False)
+    size_bytes = Column(db.BigInteger, nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    note = Column(Text, nullable=False, default='')
+    request_key = Column(String(36), nullable=False, unique=True)
+    uploaded_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    uploader_name = Column(String(200), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+    asset = relationship('MarketingAsset', viewonly=True)
+
+
+class MarketingContentAsset(db.Model):
+    __tablename__ = 'marketing_content_assets'
+    __table_args__ = (
+        db.ForeignKeyConstraint(['content_id', 'organization_id'], ['marketing_content.id', 'marketing_content.organization_id'],
+                                ondelete='RESTRICT', name='fk_marketing_link_content_org'),
+        db.ForeignKeyConstraint(['version_id', 'asset_id', 'organization_id'],
+                                ['marketing_asset_versions.id', 'marketing_asset_versions.asset_id', 'marketing_asset_versions.organization_id'],
+                                ondelete='RESTRICT', name='fk_marketing_link_version_org'),
+    )
+    content_id = Column(Integer, primary_key=True)
+    asset_id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, nullable=False)
+    version_id = Column(Integer, nullable=False, index=True)
+    attached_at = Column(DateTime, nullable=False)
+    version_file = relationship('MarketingAssetVersion', viewonly=True)
+
+
+class MarketingObservation(db.Model):
+    __tablename__ = 'marketing_observations'
+    __table_args__ = (
+        db.ForeignKeyConstraint(['content_id', 'organization_id'], ['marketing_content.id', 'marketing_content.organization_id'],
+                                ondelete='RESTRICT', name='fk_marketing_observation_content_org'),
+        db.Index('ix_marketing_observation_latest', 'content_id', 'observed_on', 'id'),
+        db.Index('ix_marketing_observation_org_date', 'organization_id', 'observed_on'),
+        db.CheckConstraint('views >= 0 AND reach >= 0 AND reactions >= 0 AND comments >= 0 AND shares >= 0 AND clicks >= 0 AND leads >= 0 AND spend_kopecks >= 0 AND revenue_kopecks >= 0',
+                           name='ck_marketing_observation_nonnegative'),
+    )
+    id = Column(Integer, primary_key=True)
+    content_id = Column(Integer, nullable=False)
+    organization_id = Column(Integer, nullable=False)
+    observed_on = Column(Date, nullable=False)
+    views = Column(db.BigInteger)
+    reach = Column(db.BigInteger)
+    reactions = Column(db.BigInteger)
+    comments = Column(db.BigInteger)
+    shares = Column(db.BigInteger)
+    clicks = Column(db.BigInteger)
+    leads = Column(db.BigInteger)
+    spend_kopecks = Column(db.BigInteger)
+    revenue_kopecks = Column(db.BigInteger)
+    note = Column(Text, nullable=False, default='')
+    recorded_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    recorder_name = Column(String(200), nullable=False)
+    request_key = Column(String(36), nullable=False, unique=True)
+    created_at = Column(DateTime, nullable=False)
+    content = relationship('MarketingContent', viewonly=True)

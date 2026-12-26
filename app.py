@@ -38,6 +38,8 @@ from templates.scripts.script import bluprint_script_routes
 from templates.social.social_routes import bluprint_social_routes
 from templates.marketing.routes import marketing_bp
 from templates.marketing.publication_routes import publication_bp
+from templates.marketing.media_routes import media_bp
+from templates.marketing.analytics_routes import analytics_bp
 from templates.base.requirements import login_required, get_current_user
 from templates.checklist.checklist import bluprint_checklist_routes
 from templates.password_manager.routes import password_bp
@@ -123,6 +125,8 @@ app.register_blueprint(bluprint_script_routes)
 app.register_blueprint(bluprint_social_routes)
 app.register_blueprint(marketing_bp)
 app.register_blueprint(publication_bp)
+app.register_blueprint(media_bp)
+app.register_blueprint(analytics_bp)
 app.register_blueprint(bluprint_checklist_routes)
 app.register_blueprint(password_bp)
 
