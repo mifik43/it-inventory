@@ -69,13 +69,13 @@ def device_state(device):
     return ' · '.join(filter(None, (device.status, device.location, device.assigned_to)))
 
 
-def receive_device(org_id):
+def receive_device(org_id, *, with_movement=False):
     device = Device(organization_id=org_id, name=field('name', required=True), type=field('type', 50, True),
                     serial_number=field('serial_number', 100) or None, model=field('model', 100),
                     location=field('location', required=True), status=STORED)
     db.session.add(device)
-    record(device, 'receive', None, device_state(device))
-    return device
+    movement = record(device, 'receive', None, device_state(device))
+    return (device, movement) if with_movement else device
 
 
 def device_sites(device):
@@ -148,15 +148,15 @@ def move_device(device, latest):
         movement.employee_id, movement.employee_name = latest.employee_id, latest.employee_name
 
 
-def create_stock_item(org_id):
+def create_stock_item(org_id, *, with_movement=False):
     category = field('category')
     if category not in CATEGORIES:
         abort(400)
     item = StockItem(organization_id=org_id, name=field('name', required=True), category=category,
                      unit=field('unit', 20, True), quantity=quantity('quantity', True), minimum=quantity('minimum', True))
     db.session.add(item)
-    record(item, 'create', None, f'{item.quantity} {item.unit} · минимум {item.minimum}')
-    return item
+    movement = record(item, 'create', None, f'{item.quantity} {item.unit} · минимум {item.minimum}')
+    return (item, movement) if with_movement else item
 
 
 def move_item(item):

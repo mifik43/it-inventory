@@ -132,6 +132,7 @@
                 <h2 class="h5 mb-0">Движение и ремонт</h2>
                 <a class="small" href="{{ url_for('warehouse.device', device_id=device.id) }}">Склад и история движения →</a>
             </div>
+            {% include 'expenses/receipt_links.html' %}
             {% for item in movements %}
             <article class="device-row">
                 <strong>{{ stock_actions.get(item.action, item.action) }}</strong>

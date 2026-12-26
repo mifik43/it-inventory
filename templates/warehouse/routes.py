@@ -9,6 +9,7 @@ from models import PrinterEvent, Device, Site, StockItem, StockMovement, User, d
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions, permissions_required
 from templates.devices.devices import search_devices
+from templates.expenses.receipts import for_source, links_for_movements
 from templates.roles.permissions import Permissions as P
 from templates.warehouse.operations import (
     ACTIONS, CATEGORIES, ISSUED, REPAIR, RETIRED, STORED, create_stock_item, device_actions,
@@ -155,7 +156,8 @@ def history():
                                  StockMovement.employee_name.ilike(pattern), StockMovement.actor_name.ilike(pattern)))
     page = paginate(query.options(joinedload(StockMovement.item), joinedload(StockMovement.device),
                                   joinedload(StockMovement.organization)))
-    return render_template('warehouse/history.html', page=page, term=term, action=action)
+    return render_template('warehouse/history.html', page=page, term=term, action=action,
+                           receipt_links=links_for_movements(page.items))
 
 
 def card(query, kind, history_query):
@@ -206,9 +208,10 @@ def card(query, kind, history_query):
     if is_device and latest and latest.employee_id and can_issue():
         holder_id = db.session.scalar(select(User.id).filter_by(
             id=latest.employee_id, organization_id=source.organization_id))
+    page = paginate(history_query)
     return render_template('warehouse/card.html', kind=kind, source=source, version=version, holder_id=holder_id,
                            sites=sites, choices=choices, action=action, people=people, destinations=destinations,
-                           page=paginate(history_query)), status_code
+                           page=page, purchase_origins=for_source(source), receipt_links=links_for_movements(page.items)), status_code
 
 
 @warehouse_bp.route('/devices/<int:device_id>', methods=['GET', 'POST'])
