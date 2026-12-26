@@ -20,7 +20,7 @@
             </div>
             <div class="d-flex flex-wrap gap-2">
                 {% if manage_equipment %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('devices.edit_device', device_id=device.id) }}"><i class="bi bi-pencil"></i> Редактировать</a>{% endif %}
-                {% if card_helpdesk %}<a class="btn btn-primary btn-sm" href="{{ url_for('helpdesk.create', organization_id=device.organization_id, device_id=device.id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>{% endif %}
+                {% if card_helpdesk %}<a class="btn btn-primary btn-sm" href="{{ url_for('helpdesk.create', chat=1, organization_id=device.organization_id, device_id=device.id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>{% endif %}
             </div>
         </div>
         <div class="device-stats mt-4">

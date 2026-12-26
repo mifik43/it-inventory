@@ -1,0 +1,12 @@
+{% if older %}<p class="small text-center"><a href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">Полная история и прежние сообщения</a></p>{% endif %}
+<article class="support-message support-incoming"><div class="support-bubble"><strong>{{ ticket.requester.display_name if ticket.requester else 'Заявитель' }} · Описание заявки</strong><div class="desk-text">{{ ticket.description }}</div><small class="text-muted">{{ moscow(ticket.created_at) }}</small></div></article>
+{% for event in events %}
+  {% if event.changes %}<div class="support-system desk-text"><small>{{ moscow(event.created_at) }} · {{ event.changes }}</small></div>{% endif %}
+  {% if event.comment or event.resolution or event.attachments %}<article class="support-message {{ 'support-outgoing' if event.author_id == actor.id else 'support-incoming' }}" data-event-id="{{ event.id }}">
+    <div class="support-bubble"><div class="small fw-bold">{{ 'Вы' if event.author_id == actor.id else event.author.display_name if event.author else 'Удалённый пользователь' }}</div>
+    {% if event.comment %}<p class="desk-text mb-1">{{ event.comment }}</p>{% endif %}
+    {% if event.resolution %}<div class="desk-answer"><strong>Решение</strong><div class="desk-text">{{ event.resolution }}</div></div>{% endif %}
+    {% for f in event.attachments %}<a class="d-block" href="{{ url_for('helpdesk.download', ticket_id=ticket.id, file_id=f.id) }}"><i class="bi bi-paperclip"></i> {{ f.filename }} · {{ f.size_bytes|filesizeformat }}</a>{% endfor %}
+    <div class="small text-muted text-end">{{ moscow(event.created_at) }}</div></div>
+  </article>{% endif %}
+{% endfor %}

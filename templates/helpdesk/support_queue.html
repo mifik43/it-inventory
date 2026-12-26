@@ -1,0 +1,11 @@
+<nav class="d-flex flex-wrap gap-1 mb-2" aria-label="Очереди чатов">{% for key,label in chat_views.items() %}<a class="btn btn-sm {{ 'btn-primary' if key == chat_view else 'btn-outline-secondary' }}" href="{{ url_for('helpdesk.chats', view=key, q=chat_q, ticket_id=selected_id) }}">{{ label }} · {{ chat_counts[key] }}</a>{% endfor %}</nav>
+<div class="support-list" aria-label="Активные диалоги">
+{% for row in chat_page.items %}<div class="support-queue-row {{ 'support-selected' if row.id == selected_id }}">
+  <a class="support-queue-link" href="{{ url_for('helpdesk.chats', ticket_id=row.id, view=chat_view, q=chat_q, page=chat_page.page) }}" {% if row.id == selected_id %}aria-current="page"{% endif %}>
+    <div class="support-row-title"><strong>№{{ row.id }} · {{ row.title }}</strong>{% if row.id in chat_unread %}<span class="badge bg-primary">Новое</span>{% endif %}</div>
+    <div class="small text-muted">{{ row.organization.name }} · {{ row.requester.display_name if row.requester else 'Мониторинг / удалённый пользователь' }}</div>
+    <div class="small"><span class="badge {{ 'bg-success' if row.assignee_id else 'bg-secondary' }}">{{ statuses[row.status] }}</span> {{ row.assignee.display_name if row.assignee else 'Свободна' }}{% if row.assignee_id == actor.id %} · Вы{% endif %}</div>
+  </a><a class="support-open-tab btn btn-sm btn-outline-secondary" href="{{ url_for('helpdesk.chats', ticket_id=row.id, view=chat_view, q=chat_q, page=chat_page.page) }}" target="_blank" rel="noopener" title="Открыть в отдельной вкладке" aria-label="Диалог №{{ row.id }} в новой вкладке"><span aria-hidden="true">↗</span></a>
+</div>{% else %}<p class="p-3 text-muted mb-0">Активных диалогов нет.</p>{% endfor %}
+</div>
+{% if chat_page.pages > 1 %}<nav class="d-flex gap-2 mt-2 align-items-center" aria-label="Страницы чатов">{% if chat_page.has_prev %}<a href="{{ url_for('helpdesk.chats', ticket_id=selected_id, view=chat_view, q=chat_q, page=chat_page.prev_num) }}">Назад</a>{% endif %}<span>{{ chat_page.page }} из {{ chat_page.pages }}</span>{% if chat_page.has_next %}<a href="{{ url_for('helpdesk.chats', ticket_id=selected_id, view=chat_view, q=chat_q, page=chat_page.next_num) }}">Вперёд</a>{% endif %}</nav>{% endif %}

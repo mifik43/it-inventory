@@ -473,3 +473,95 @@ def test_asset_deadline_indexes_and_planning_on_postgresql(migration_database):
         state.update(user_id=1, current_org_id=1, credential_stamp=credential_stamp(db.session.get(User, 1)))
     response = client.get('/deadlines/assets')
     assert response.status_code == 200 and 'Synthetic router' in response.text and '01.01.2030' in response.text
+
+
+def test_concurrent_support_claim_and_message_retry(migration_database):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import UTC, datetime, timedelta
+    from threading import Barrier
+    from uuid import uuid4
+
+    from models import Ticket, TicketEvent, TicketNotification, UserRole
+    from templates.auth.session_security import (
+        credential_stamp,
+        enforce_browser_security,
+    )
+    from templates.helpdesk.routes import helpdesk_bp
+    from templates.roles.database_roles import save_role
+    from templates.roles.permissions import Permissions as P
+    from templates.roles.permissions import Role
+
+    app = migration_database
+    app.config['SECRET_KEY'] = 'isolated-helpdesk-chat-test'
+    app.register_blueprint(helpdesk_bp)
+    app.before_request(enforce_browser_security)
+    apply_sql_migrations(app)
+    db.session.execute(text('ALTER TABLE helpdesk_events DROP COLUMN chat_request_key'))
+    db.session.add(Organization(id=1, name='Synthetic support'))
+    db.session.flush()
+    staff = Role(None, 'support-pg-chat', permissions={P.helpdesk_manage})
+    submit = Role(None, 'submit-pg-chat', permissions={P.helpdesk_submit})
+    save_role(staff, db=db.session)
+    save_role(submit, db=db.session)
+    for uid in (1, 2, 3):
+        db.session.add_all([User(id=uid, username=f'synthetic{uid}', password_hash='unused', organization_id=1),
+                            UserRole(user_id=uid, role_id=staff.id if uid != 3 else submit.id)])
+    db.session.commit()
+    now = datetime.now(UTC).replace(tzinfo=None)
+    ticket = Ticket(organization_id=1, requester_id=3, title='Synthetic ticket', description='Synthetic issue',
+                    priority='normal', status='new', created_at=now, updated_at=now,
+                    response_due_at=now + timedelta(hours=4))
+    db.session.add(ticket)
+    db.session.flush()
+    db.session.execute(text('INSERT INTO helpdesk_events(ticket_id,author_id,created_at,changes,minutes) VALUES (:id,3,:now,\'Created\',0)'),
+                       {'id': ticket.id, 'now': now})
+    db.session.commit()
+    path = f'/helpdesk/chats/{ticket.id}/action'
+    db.session.remove()  # Release the read transaction before additive ALTER TABLE migrations.
+    apply_sql_migrations(app)
+    stamps = {uid: credential_stamp(db.session.get(User, uid)) for uid in (1, 2, 3)}
+    csrf = 'synthetic-chat-token'
+    db.session.remove()
+
+    def client(uid):
+        c = app.test_client()
+        c.environ_base['HTTP_ORIGIN'] = 'http://localhost'
+        with c.session_transaction() as state:
+            state.update(user_id=uid, credential_stamp=stamps[uid], current_org_id=1, browser_csrf_token=csrf)
+        return c
+
+    barrier = Barrier(2)
+
+    def claim(uid):
+        with app.app_context():
+            c = client(uid)
+            barrier.wait(timeout=10)
+            # JSON avoids rendering unrelated fixture templates on the rejected claim.
+            result = c.post(path, data={'csrf_token': csrf, 'action': 'claim'}, headers={'Accept': 'application/json'})
+            return uid, result.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(claim, (1, 2)))
+    assert sorted(code for _, code in results) == [200, 409]
+    winner = next(uid for uid, code in results if code == 200)
+    db.session.remove()
+    assert Ticket.query.one().assignee_id == winner and Ticket.query.one().status == 'in_progress'
+    assert TicketEvent.query.count() == 2 and TicketNotification.query.filter_by(user_id=3).count() == 1
+    db.session.remove()
+    payload = {'csrf_token': csrf, 'action': 'send', 'comment': 'Synthetic answer', 'key': str(uuid4())}
+    barrier = Barrier(2)
+
+    def retry():
+        with app.app_context():
+            c = client(winner)
+            barrier.wait(timeout=10)
+            return c.post(path, data=payload, headers={'Accept': 'application/json'}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(lambda _: retry(), range(2))) == [200, 200]
+    db.session.remove()
+    assert TicketEvent.query.count() == 3 and TicketEvent.query.filter_by(chat_request_key=payload['key']).count() == 1
+    assert Ticket.query.one().first_response_at is not None
+    db.session.remove()
+    apply_sql_migrations(app)
+    assert TicketEvent.query.count() == 3

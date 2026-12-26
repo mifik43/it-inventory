@@ -41,6 +41,7 @@ def queues(now):
     active = Ticket.status.in_(OPEN)
     choices = {
         'all': ('Все заявки', True),
+        'done': ('Выполненные', Ticket.status.in_(('resolved', 'closed'))),
         'open': ('Открытые', active),
         'unread': ('Новые события', Ticket.id.in_(unread_ids())),
         'overdue': ('Просрочен первый ответ', overdue_response(now)),

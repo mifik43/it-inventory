@@ -4,6 +4,7 @@
 {% block desk_content %}
 <div class="desk-line mb-3">
     <a href="{{ url_for('helpdesk.index') }}">← Заявки</a>
+    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.chats', ticket_id=ticket.id) }}">{{ 'Открыть чат поддержки' if ticket.status in active_statuses else 'Переписка заявки' }}</a>
     {% if has_unread %}
     <form method="post" action="{{ url_for('helpdesk.read', ticket_id=ticket.id) }}">
         <input type="hidden" name="version" value="{{ events[-1].id }}">

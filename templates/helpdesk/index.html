@@ -10,10 +10,11 @@
         <span class="text-muted">HelpDesk · Время московское</span>
     </div>
     {% if not site or not site.archived %}
-    <a class="btn btn-primary" href="{{ url_for('helpdesk.create', organization_id=site.organization_id if site else device.organization_id if device else none, site_id=filters.site_id, device_id=filters.device_id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>
+    <a class="btn btn-primary" href="{{ url_for('helpdesk.create', chat=1, organization_id=site.organization_id if site else device.organization_id if device else none, site_id=filters.site_id, device_id=filters.device_id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>
     {% endif %}
 </header>
 <div class="mb-3 d-flex gap-2 flex-wrap">
+    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.chats') }}"><i class="bi bi-chat-dots"></i> Чаты поддержки</a>
     <span class="btn btn-sm btn-primary" aria-current="page"><i class="bi bi-list-ul"></i> Список</span>
     <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.board', view='all' if view == 'open' and not request.args.get('view') and not filters.status else view, **filters) }}"><i class="bi bi-kanban"></i> Канбан-доска</a>
 </div>
@@ -33,7 +34,7 @@
     <div class="col-sm-auto">
         <select name="status" class="form-select" aria-label="Статус">
             <option value="">Любой статус</option>
-            {% for key, label in statuses.items() if view in ['all', 'unread'] or key in active_statuses %}
+            {% for key, label in statuses.items() if view in ['all', 'unread'] or (view == 'done' and key in ('resolved', 'closed')) or (view != 'done' and key in active_statuses) %}
             <option value="{{ key }}" {% if filters.status == key %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
         </select>

@@ -482,7 +482,7 @@ def create_main_menu():
     ))
     menu.add_item(MenuItem(
         icon="bi-headset", name="Заявки", url="helpdesk.index",
-        urls_to_be_active=['helpdesk.index', 'helpdesk.detail', 'helpdesk.create', 'helpdesk.board'],
+        urls_to_be_active=['helpdesk.index', 'helpdesk.detail', 'helpdesk.create', 'helpdesk.board', 'helpdesk.chats'],
         permissions=[Permissions.helpdesk_submit, Permissions.helpdesk_manage], module_key="helpdesk",
     ))
     menu.add_item(MenuItem(

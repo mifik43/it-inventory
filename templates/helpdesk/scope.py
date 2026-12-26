@@ -1,7 +1,14 @@
 from sqlalchemy import and_, or_, select
 
-from models import (Permission, RolePermission, Ticket, TicketEvent, TicketNotification,
-                    User, UserRole)
+from models import (
+    Permission,
+    RolePermission,
+    Ticket,
+    TicketEvent,
+    TicketNotification,
+    User,
+    UserRole,
+)
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
@@ -69,3 +76,10 @@ def staff_for(org):
             User.id.in_(members(P.organizations_manage_all)),
             and_(User.organization_id.in_(parents), User.id.in_(members(P.organizations_manage_children)))),
     ).order_by(User.username)
+
+
+def requesters_for(org):
+    """Only active members of this organization who can use HelpDesk independently."""
+    users = select(UserRole.user_id).join(RolePermission, RolePermission.role_id == UserRole.role_id).join(
+        Permission).where(Permission.name.in_((P.helpdesk_submit.value, P.helpdesk_manage.value)))
+    return User.query.filter(User.organization_id == org.id, User.is_active.is_(True), User.id.in_(users)).order_by(User.username)

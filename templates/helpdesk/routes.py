@@ -1,20 +1,57 @@
+import hmac
 from datetime import datetime, timedelta
+from uuid import UUID, uuid4
 
-from flask import (Blueprint, abort, flash, redirect, render_template, request,
-                   send_from_directory, url_for)
+from flask import (
+    Blueprint,
+    abort,
+    flash,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 from sqlalchemy import and_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 from werkzeug.exceptions import Forbidden
 
 from models import SITE_LINKS, Device, Site, Ticket, TicketAttachment, TicketEvent, db
+from templates.auth.session_security import browser_csrf_token
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.helpdesk.files import directory
-from templates.helpdesk.scope import (OPEN, PRIORITIES, RESPONSE_MINUTES, STATUSES, can_access,
-                                      is_staff, overdue_response, search_tickets, staff_for, unread_ids, visible_tickets)
-from templates.helpdesk.sla import RESOLUTION_HOURS, RESOLUTION_LABELS, overdue_resolution, resolution_filters, resolution_state
-from templates.helpdesk.workflow import change_ticket, commit_event, mark_read, new_ticket, transitions
+from templates.helpdesk.scope import (
+    OPEN,
+    PRIORITIES,
+    RESPONSE_MINUTES,
+    STATUSES,
+    can_access,
+    is_staff,
+    overdue_response,
+    requesters_for,
+    search_tickets,
+    staff_for,
+    unread_ids,
+    visible_tickets,
+)
+from templates.helpdesk.sla import (
+    RESOLUTION_HOURS,
+    RESOLUTION_LABELS,
+    overdue_resolution,
+    resolution_filters,
+    resolution_state,
+)
+from templates.helpdesk.workflow import (
+    change_ticket,
+    commit_event,
+    mark_read,
+    new_ticket,
+    transitions,
+)
 from templates.roles.permissions import Permissions as P
 
 helpdesk_bp = Blueprint('helpdesk', __name__, url_prefix='/helpdesk')
@@ -44,11 +81,11 @@ def can_link(module, permission):
 
 @helpdesk_bp.context_processor
 def labels():
-    return dict(statuses=STATUSES, priorities=PRIORITIES, response_minutes=RESPONSE_MINUTES,
-                resolution_hours=RESOLUTION_HOURS, resolution_labels=RESOLUTION_LABELS, resolution_state=resolution_state,
-                staff=is_staff(), actor=get_current_user(), now=datetime.utcnow(), active_statuses=OPEN,
-                show_sites=can_link('sites', P.sites_read), show_devices=can_link('devices', P.devices_read),
-                moscow=lambda t: (t + timedelta(hours=3)).strftime('%d.%m.%Y %H:%M'))
+    return {'statuses': STATUSES, 'priorities': PRIORITIES, 'response_minutes': RESPONSE_MINUTES,
+                'resolution_hours': RESOLUTION_HOURS, 'resolution_labels': RESOLUTION_LABELS, 'resolution_state': resolution_state,
+                'staff': is_staff(), 'actor': get_current_user(), 'now': datetime.utcnow(), 'active_statuses': OPEN,  # noqa: DTZ003 - legacy naive UTC clock
+                'show_sites': can_link('sites', P.sites_read), 'show_devices': can_link('devices', P.devices_read),
+                'moscow': lambda t: (t + timedelta(hours=3)).strftime('%d.%m.%Y %H:%M')}
 
 
 def record_id(value):
@@ -95,7 +132,7 @@ def index():
     if device:
         query = query.filter_by(device_id=device.id, organization_id=device.organization_id)
     active = Ticket.status.in_(OPEN)
-    now = datetime.utcnow()
+    now = datetime.utcnow()  # noqa: DTZ003 - preserve naive UTC clock
     overdue = overdue_response(now)
     resolution_overdue = overdue_resolution(now)
     sla_filters = resolution_filters(now)
@@ -108,6 +145,7 @@ def index():
     if is_staff():
         views.update(mine=('Назначены мне', and_(active, Ticket.assignee_id == get_current_user().id)),
                      free=('Без исполнителя', and_(active, Ticket.assignee_id.is_(None))))
+    views['done'] = ('Выполненные', Ticket.status.in_(('resolved', 'closed')))
     views['all'] = ('Все', True)
     if (view not in views or (priority and priority not in PRIORITIES)
             or (status and status not in STATUSES) or (sla and sla not in sla_filters)):
@@ -148,6 +186,13 @@ def create():
     orgs, _ = selected_organization_scope()
     post = request.method == 'POST'
     values = request.form if post else request.args
+    chat_mode = values.get('chat') == '1'
+    if post and chat_mode:
+        token = values.get('csrf_token', '')
+        if not token or not token.isascii() or not hmac.compare_digest(token, session.get('browser_csrf_token', '')):
+            abort(403)
+    if post and 'requester_id' in values and (not chat_mode or not is_staff()):
+        abort(403)
     org_id = values.get('organization_id')
     if not org_id and not post and len(orgs) == 1:
         org_id = str(orgs[0].id)
@@ -155,7 +200,7 @@ def create():
     if not org:
         if post or org_id:
             abort(403)
-        return render_template('helpdesk/form.html', organizations=orgs, org=None)
+        return render_template('helpdesk/form.html', organizations=orgs, org=None, chat_mode=chat_mode, csrf=browser_csrf_token())
     site = site_from(values.get('site_id'), org)
     sites = devices = links = []
     if can_link('sites', P.sites_read):
@@ -176,17 +221,42 @@ def create():
         device = next((d for d in devices if d.id == did), None)
         if not device or (site and site.id not in linked.get(did, [])):
             abort(404)
+    requesters = requesters_for(org).all() if chat_mode and is_staff() else []
+    requester = None
+    if post and values.get('requester_id'):
+        requester = next((person for person in requesters if str(person.id) == values.get('requester_id')), None)
+        if not requester:
+            abort(403)
+    create_key = str(uuid4())
+    if post and chat_mode:
+        try:
+            create_key = str(UUID(values.get('request_key', '')))
+        except ValueError:
+            abort(400)
+        prior = TicketEvent.query.filter_by(chat_request_key=create_key).first()
+        if prior:
+            candidate = visible_tickets().filter_by(id=prior.ticket_id, organization_id=org.id,
+                requester_id=requester.id if requester else get_current_user().id).first()
+            if not candidate or prior.author_id != get_current_user().id or candidate.title != values.get('title', '').strip() or candidate.description != values.get('description', '').strip():
+                abort(409)
+            return redirect(url_for('helpdesk.chats', ticket_id=candidate.id))
     if post:
         try:
-            ticket, event = new_ticket(org, site, device)
+            ticket, event = new_ticket(org, site, device, requester=requester)
+            if chat_mode:
+                event.chat_request_key = create_key
             commit_event(ticket, event)
+        except IntegrityError:
+            db.session.rollback()
+            abort(409, 'Форма уже отправлена. Проверьте список заявок.')
         except ValueError as exc:
             db.session.rollback()
             flash(str(exc), 'error')
         else:
-            return redirect(url_for('helpdesk.detail', ticket_id=ticket.id))
+            return redirect(url_for('helpdesk.chats', ticket_id=ticket.id) if chat_mode else url_for('helpdesk.detail', ticket_id=ticket.id))
     return render_template('helpdesk/form.html', org=org, sites=sites, site=site,
-                           devices=devices, linked=linked, selected_device=device)
+                           devices=devices, linked=linked, selected_device=device, chat_mode=chat_mode,
+                           requesters=requesters, csrf=browser_csrf_token(), create_key=create_key)
 
 
 def ticket_query(ticket_id):
@@ -252,3 +322,22 @@ def download(ticket_id, file_id):
 def statistics():
     from templates.helpdesk.statistics import statistics_view
     return statistics_view()
+
+
+@helpdesk_bp.get('/chats')
+@helpdesk_bp.get('/chats/<int:ticket_id>')
+def chats(ticket_id=None):
+    from templates.helpdesk.support_chat import render_chat
+    return render_chat(ticket_id)
+
+
+@helpdesk_bp.get('/chats/feed')
+def chats_feed():
+    from templates.helpdesk.support_chat import chat_feed
+    return chat_feed()
+
+
+@helpdesk_bp.post('/chats/<int:ticket_id>/action')
+def chat_action(ticket_id):
+    from templates.helpdesk.support_chat import perform_action
+    return perform_action(ticket_id)
