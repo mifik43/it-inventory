@@ -1,0 +1,29 @@
+{% extends 'base/base.html' %}
+{% block title %}Закупка №{{ row.id }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <h1 class="h3 mb-0">Закупка №{{ row.id }} · {{ row.title }}</h1><a class="btn btn-outline-secondary" href="{{ url_for('expenses.purchases', org_id=org.id, month=row.month.strftime('%Y-%m')) }}">К закупкам</a>
+</div>
+<div class="card mb-3"><div class="card-body">
+  <dl class="row mb-0"><dt class="col-sm-4">Организация</dt><dd class="col-sm-8">{{ org.name }}</dd><dt class="col-sm-4">Плановый месяц</dt><dd class="col-sm-8">{{ row.month.strftime('%Y-%m') }}</dd><dt class="col-sm-4">Категория</dt><dd class="col-sm-8">{{ categories[row.category] }}</dd><dt class="col-sm-4">Поставщик</dt><dd class="col-sm-8">{{ row.supplier or '—' }}</dd><dt class="col-sm-4">Плановая сумма</dt><dd class="col-sm-8">{{ money(row.planned_kopecks) }} ₽</dd><dt class="col-sm-4">Статус</dt><dd class="col-sm-8"><strong>{{ statuses[row.status] }}</strong></dd></dl>
+  {% if expense %}<div class="alert {{ 'alert-warning' if reversed_ else 'alert-success' }} mt-2 mb-0">Фактический расход <a href="{{ url_for('expenses.report', org=org.id, month=expense.month.strftime('%Y-%m')) }}">№{{ expense.id }}</a>: {{ money(expense.amount_kopecks) }} ₽, {{ expense.month.strftime('%Y-%m') }}{% if reversed_ %}. Сторнирован в журнале; закупка остаётся в истории.{% endif %}</div>{% endif %}
+</div></div>
+{% if transitions %}<div class="card mb-3"><div class="card-body"><h2 class="h5">Влияние на бюджет · {{ categories[row.category] }}</h2>
+  <p class="mb-1">Прогноз с этой закупкой: <strong>{{ money(projected) }} ₽</strong>. Лимит: {% if budget.limit %}{{ money(budget.limit.limit_kopecks) }} ₽{% else %}не задан{% endif %}.</p>
+  {% if over_limit %}<p class="text-danger mb-0">Превышение лимита на {{ money(over_limit) }} ₽.</p>{% endif %}
+  <a href="{{ url_for('expenses.report', org=org.id, month=row.month.strftime('%Y-%m')) }}">Открыть бюджет месяца</a>
+</div></div>{% endif %}
+{% if can_manage and transitions %}<div class="card mb-3"><div class="card-body"><h2 class="h5">Следующее действие</h2>
+  {% for next in transitions %}<details class="border rounded p-2 mb-2"><summary>{{ {'approved':'Согласовать', 'ordered':'Отметить заказ', 'received':'Отметить получение', 'posted':'Учесть фактический расход', 'cancelled':'Отменить'}[next] }}</summary>
+    <form method="post" action="{{ url_for('expenses.purchase_transition', org_id=org.id, purchase_id=row.id) }}" class="row g-2 mt-1">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}"><input type="hidden" name="status" value="{{ next }}">
+      {% if next == 'posted' %}<p class="small text-muted">Запись появится в журнале расходов один раз. Не используйте эту кнопку, если счёт уже внесён вручную.</p>
+      <label class="col-12 col-sm-6">Месяц фактического расхода<input class="form-control" type="month" name="actual_month" value="{{ row.month.strftime('%Y-%m') }}" required></label>
+      <label class="col-12 col-sm-6">Сумма по документу, ₽<input class="form-control" name="actual_amount" inputmode="decimal" required value="{{ money(row.planned_kopecks).replace(' ', '') }}"></label>{% endif %}
+      <label class="col-12">Основание / комментарий<input class="form-control" name="reason" maxlength="250" required></label>
+      <div><button class="btn {{ 'btn-outline-danger' if next == 'cancelled' else 'btn-primary' }}">Подтвердить</button></div>
+    </form></details>{% endfor %}
+</div></div>{% endif %}
+<section class="card"><div class="card-body"><h2 class="h5">История закупки</h2><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Дата (UTC)</th><th>Статус</th><th>Основание</th><th>ID автора</th></tr></thead><tbody>
+{% for event in events %}<tr><td>{{ event.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ statuses[event.status] }}</td><td>{{ event.reason }}</td><td>{{ event.actor_id }}</td></tr>{% endfor %}</tbody></table></div></div></section>
+{% endblock %}

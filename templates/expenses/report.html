@@ -1,7 +1,7 @@
 {% extends 'base/base.html' %}
 {% block title %}Внутренние расходы{% endblock %}
 {% block content %}
-<h1>Внутренние расходы</h1>
+<h1>IT-бюджет и расходы</h1>
 <p>Фактические расходы в рублях за выбранный месяц. Текущие тарифы из карточек не начисляются автоматически.</p>
 {% if not orgs %}<p>Нет доступных организаций. Обратитесь к администратору.</p>{% else %}
 <form method="get" class="row g-2 mb-4">
@@ -10,12 +10,40 @@
   <div class="col-auto align-self-end"><button class="btn btn-primary">Показать</button></div>
 </form>
 <h2 class="h4">{{ org.name }} · {{ month }}</h2>
+<div class="d-flex flex-wrap gap-2 mb-3">
+  <a class="btn btn-primary" href="{{ url_for('expenses.purchases', org_id=org.id, month=month) }}"><i class="bi bi-cart"></i> План закупок</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('expenses.budget_history', org_id=org.id, month=month) }}">История лимитов</a>
+</div>
+<section class="card mb-4">
+  <div class="card-body">
+    <h3 class="h5">Бюджет: план и факт</h3>
+    <p class="text-muted small">Факт включает зарегистрированные расходы с учётом сторно. Обязательства — согласованные, заказанные и полученные, но ещё не учтённые закупки. Прогноз = факт + обязательства. Черновые планы показаны отдельно. Лимиты информационные, превышение не блокирует учёт факта.</p>
+    <div class="table-responsive"><table class="table align-middle">
+      <thead><tr><th>Категория</th><th>Лимит, ₽</th><th>Факт, ₽</th><th>Обязательства, ₽</th><th>Прогноз, ₽</th><th>Остаток, ₽</th><th>Черновые планы, ₽</th>{% if can_manage %}<th>Лимит</th>{% endif %}</tr></thead>
+      <tbody>{% for category, label in categories.items() %}{% set item = summary[category] %}
+        <tr><th scope="row">{{ label }}</th>
+          <td>{% if item.limit %}{{ money(item.limit.limit_kopecks) }}{% else %}<span class="text-muted">Не задан</span>{% endif %}</td>
+          <td>{{ money(item.actual) }}</td><td>{{ money(item.committed) }}</td><td>{{ money(item.forecast) }}</td>
+          <td>{% if item.remaining is none %}—{% elif item.remaining < 0 %}<span class="badge bg-danger">Превышение {{ money(-item.remaining) }}</span>{% else %}{{ money(item.remaining) }}{% endif %}</td>
+          <td>{{ money(item.planned) }}</td>
+          {% if can_manage %}<td><details><summary>Изменить</summary>
+            <form method="post" action="{{ url_for('expenses.set_budget', org_id=org.id) }}" class="mt-2">
+              <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="month" value="{{ month }}"><input type="hidden" name="category" value="{{ category }}"><input type="hidden" name="version" value="{{ item.limit.version if item.limit else 0 }}">
+              <label class="form-label">Лимит, ₽<input class="form-control" name="amount" inputmode="decimal" required value="{{ money(item.limit.limit_kopecks).replace(' ', '') if item.limit else '' }}"></label>
+              <label class="form-label">Основание<input class="form-control" name="reason" maxlength="250" required></label>
+              <button class="btn btn-sm btn-primary">Сохранить</button>
+            </form></details></td>{% endif %}
+        </tr>{% endfor %}</tbody>
+    </table></div>
+    <p class="mb-0">Всего обязательств: <strong>{{ money(summary.values() | sum(attribute='committed')) }} ₽</strong> · Прогноз: <strong>{{ money(summary.values() | sum(attribute='forecast')) }} ₽</strong></p>
+  </div>
+</section>
 <dl class="row">{% for k, label in categories.items() %}<dt class="col-6">{{ label }}</dt><dd class="col-6">{{ money(totals[k]) }} ₽</dd>{% endfor %}
 <dt class="col-6">Всего учтено</dt><dd class="col-6"><strong>{{ money(total) }} ₽</strong></dd></dl>
 {% if can_manage %}
 <details class="mb-3"><summary>Добавить расход за {{ month }}</summary>
 <form method="post" action="{{ url_for('expenses.add', org_id=org.id) }}" class="row g-2 mt-1">
-  <input type="hidden" name="month" value="{{ month }}"><input type="hidden" name="key" value="{{ key }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="month" value="{{ month }}"><input type="hidden" name="key" value="{{ key }}">
   <label class="col-auto">Категория<select class="form-select" name="category">{% for k, label in categories.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
   <label class="col-auto">Сумма, ₽<input class="form-control" name="amount" inputmode="decimal" placeholder="1250,50" required></label>
   <label class="col-auto">Основание<input class="form-control" name="description" maxlength="250" placeholder="Например, акт № 17" required></label>
@@ -24,7 +52,7 @@
 {% if rows %}<div class="table-responsive"><table class="table"><caption>Журнал за выбранный месяц, новые записи сверху</caption>
 <thead><tr><th>№</th><th>Категория</th><th>Основание</th><th>Сумма, ₽</th><th>Внесено (UTC)</th><th>ID автора</th>{% if can_manage %}<th>Действие</th>{% endif %}</tr></thead>
 <tbody>{% for row in rows %}<tr><td>{{ row.id }}</td><td>{{ categories[row.category] }}</td><td>{{ row.description }}</td><td>{{ money(row.amount_kopecks) }}</td><td>{{ row.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ row.created_by }}</td>
-{% if can_manage %}<td>{% if not row.reversal_of and row.id not in reversed_ids %}<details><summary>Сторнировать</summary><form method="post" action="{{ url_for('expenses.reverse', org_id=org.id, entry_id=row.id) }}"><button class="btn btn-sm btn-outline-danger">Подтвердить сторно</button></form></details>{% elif row.id in reversed_ids %}Сторнировано{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
+{% if can_manage %}<td>{% if not row.reversal_of and row.id not in reversed_ids %}<details><summary>Сторнировать</summary><form method="post" action="{{ url_for('expenses.reverse', org_id=org.id, entry_id=row.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn btn-sm btn-outline-danger">Подтвердить сторно</button></form></details>{% elif row.id in reversed_ids %}Сторнировано{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
 {% else %}<p>За этот месяц записей нет. Это не означает, что расходов не было.</p>{% endif %}
 {% endif %}
 {% endblock %}
