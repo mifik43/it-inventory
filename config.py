@@ -4,14 +4,18 @@ from dotenv import load_dotenv
 load_dotenv()
 
 class Config:
-    SECRET_KEY = os.environ.get('SECRET_KEY') or 'REDACTED_FROM_HISTORY'
+    SECRET_KEY = os.environ.get('SECRET_KEY')
+    if not SECRET_KEY:
+        raise RuntimeError('SECRET_KEY must be configured outside Git.')
     
     # PostgreSQL конфигурация
     POSTGRES_HOST = os.environ.get('POSTGRES_HOST', 'localhost')
     POSTGRES_PORT = os.environ.get('POSTGRES_PORT', '5432')
     POSTGRES_DB = os.environ.get('POSTGRES_DB', 'it_inventory')
     POSTGRES_USER = os.environ.get('POSTGRES_USER', 'postgres')
-    POSTGRES_PASSWORD = "REDACTED_FROM_HISTORY"
+    POSTGRES_PASSWORD = os.environ.get('POSTGRES_PASSWORD')
+    if not POSTGRES_PASSWORD:
+        raise RuntimeError('POSTGRES_PASSWORD must be configured outside Git.')
     SQLALCHEMY_ENGINE_OPTIONS = {
         'pool_size': 10,
         'pool_recycle': 3600,
