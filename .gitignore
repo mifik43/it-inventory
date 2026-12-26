@@ -17,3 +17,10 @@ __pycache__/*
 *.sqlite3-shm
 *.sqlite3-journal
 *.dump
+
+# Runtime logs and KKM equipment cache belong outside source control.
+/templates/kkm/logs/
+/templates/kkm/devices_cache.json
+/system_info.log
+*.log
+*.log.[0-9]*
