@@ -90,7 +90,7 @@
             {% for item in device.equipment if item.id in endpoints and (item.entry_id in by_id or manage_equipment) %}
             {% set endpoint = endpoints[item.id] %}
             {% set account = by_id.get(item.entry_id) %}
-            {% set reason = 'Учётная запись не привязана' if not item.entry_id else 'Нет доступа к записи хранилища' if not account else endpoint.error or gateway_error %}
+            {% set reason = 'Учётная запись не привязана' if not item.entry_id else 'Нет доступа к записи хранилища' if not account else endpoint.error or gateway_error or endpoint.launch_error %}
             <article class="device-profile device-row" id="profile-{{ item.id }}">
                 <div>
                     <strong>{{ item.name }}</strong> <span class="badge bg-secondary">{{ item.kind|upper }}</span>

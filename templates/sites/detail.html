@@ -96,7 +96,8 @@
                 {% for endpoint in connections.get(row.id, []) %}
                 <div class="site-line w-100">
                     <span class="site-record small">{{ endpoint.name }} · {{ endpoint.hostname }} · порт {{ endpoint.port }}</span>
-                    {{ connect(row, endpoint) }}
+                    {% if endpoint.launch_error %}<span class="text-warning small">{{ endpoint.launch_error }}</span>
+                    {% else %}{{ connect(row, endpoint) }}{% endif %}
                 </div>
                 {% endfor %}
                 {% endif %}

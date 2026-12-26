@@ -8,6 +8,7 @@
 <header class="d-flex flex-wrap gap-2 justify-content-between mb-3">
     <h1 class="h3">Подключения · RDP, SSH, VNC</h1>
     <div class="d-flex gap-2 flex-wrap">
+    {% if can_manage_networks %}<a class="btn btn-outline-primary" href="{{ url_for('devices.remote_networks') }}"><i class="bi bi-shield-check"></i> Разрешённые подсети</a>{% endif %}
     {% if vault_ready %}<a class="btn btn-outline-secondary" href="{{ url_for('devices.connection_history') }}"><i class="bi bi-clock-history"></i> Журнал подключений</a>{% endif %}
     <a class="btn btn-outline-primary" href="{{ url_for('devices.devices') }}">{{ 'Выбрать устройство для настройки' if manage else 'Устройства' }}</a>
     </div>
@@ -15,7 +16,7 @@
 <p>Ищите по IP, имени устройства или адресу привязанного оборудования. Здесь видно и готовые профили, и устройства, которым ещё нужно назначить протокол. {% if manage %}Можно создать подключение на основе уже привязанной записи хранилища.{% endif %}</p>
 {% if error %}<p class="border rounded p-3"><strong>Запуск недоступен:</strong> {{ error }}</p>{% endif %}
 {% if gateway_url %}<div class="border rounded p-3 mb-3 d-flex gap-2 align-items-center flex-wrap">
-    <span class="me-auto"><strong>Шлюз настроен.</strong> Готовность профиля означает корректность локальных настроек и наличие доступа, не проверку сети.</span>
+    <span class="me-auto"><strong>Шлюз настроен.</strong> Готовность профиля включает проверку разрешённых подсетей. DNS проверяется при запуске. TCP не проверяет вход в систему.</span>
     <a class="btn btn-outline-secondary btn-sm" href="{{ gateway_url }}" target="_blank" rel="noopener noreferrer">Открыть Guacamole</a>
 </div>{% endif %}
 <form class="d-flex gap-2 mb-3 flex-wrap">
@@ -51,7 +52,7 @@
             <span>{{ endpoint.hostname }} · порт {{ endpoint.port }}</span>
             <div class="d-flex flex-wrap gap-1 mt-1">{{ profile_badges(endpoint) }}</div>
         </div>
-        {% if ready %}{{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, manage) }}{% endif %}
+        {% if ready %}{{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_errors[item.id], diagnostic_labels, manage) }}{% endif %}
         {% endif %}
         <div class="d-flex flex-wrap gap-2">
         {% if not blocked[item.id] %}

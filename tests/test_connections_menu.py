@@ -4,7 +4,7 @@ from tests.test_sites import app, login
 
 
 def test_connections(app):
-    app.config.update(GUACAMOLE_PUBLIC_URL='https://gateway.test/', GUACAMOLE_JSON_SECRET_KEY='12' * 16)
+    app.config.update(GUACAMOLE_PUBLIC_URL='https://gateway.test/', GUACAMOLE_JSON_SECRET_KEY='12' * 16, REMOTE_DIAGNOSTIC_NETWORKS='192.0.2.0/24')
     with app.app_context():
         db.session.add_all([
             DeviceEquipment(device_id=1, name='Desktop', address='desk.test', kind='RDP', entry_id=1),

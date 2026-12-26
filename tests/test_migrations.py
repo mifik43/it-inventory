@@ -49,7 +49,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE audit_events'))
         db.session.execute(text('DROP TABLE news_posts'))
         db.session.execute(text('DROP TABLE marketing_content_assets, marketing_asset_versions, marketing_assets, marketing_observations, marketing_publications, marketing_publishers, marketing_content_events, marketing_content, marketing_campaigns'))
-        db.session.execute(text('DROP TABLE remote_access_events'))
+        db.session.execute(text('DROP TABLE remote_access_events, remote_allowed_networks, remote_network_changes'))
         db.session.execute(text('DROP TABLE chat_folder_room, chat_folder'))
         db.session.execute(text('DROP TABLE chat_room_preference'))
         db.session.execute(text('DROP TABLE chat_push_subscription'))
@@ -102,7 +102,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         assert {'inventory_checks', 'inventory_lines'} <= tables
         assert {'device_outages', 'device_monitors', 'device_profiles'} <= tables
         assert {'ip_subnets', 'ip_reservations'} <= tables
-        assert {'service_deadlines', 'deadline_events', 'remote_access_events'} <= tables
+        assert {'service_deadlines', 'deadline_events', 'remote_access_events', 'remote_allowed_networks', 'remote_network_changes'} <= tables
         assert {'audit_events', 'news_posts'} <= tables
         assert {'marketing_campaigns', 'marketing_content', 'marketing_content_events', 'marketing_publishers', 'marketing_publications',
                 'marketing_assets', 'marketing_asset_versions', 'marketing_content_assets', 'marketing_observations'} <= tables

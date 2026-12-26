@@ -69,6 +69,13 @@ from templates.devices.remote import (
     profile_version,
     target,
 )
+from templates.devices.remote_networks import (
+    NETWORK_ERRORS,
+    can_manage_networks,
+    launch_readiness,
+    register_network_routes,
+    resolve_launch_target,
+)
 from templates.password_manager.access import visible_entries
 from templates.password_manager.crypto import decrypt_password
 from templates.roles.permissions import Permissions
@@ -76,6 +83,7 @@ from templates.sites.scope import sites_for_records
 from templates.warehouse.scope import is_tracked, tracked_ids
 
 bluprint_devices_routes = Blueprint("devices", __name__)
+register_network_routes(bluprint_devices_routes)
 
 def organizations_for_user():
     return sorted((o for o in get_user_visible_organizations(get_current_user()) if isinstance(o, Organization)), key=lambda o: o.name)
@@ -318,6 +326,7 @@ def equipment_context(device, *, card=False):
         if item.kind.strip().lower() in PORTS:
             try:
                 endpoints[item.id] = connection_summary(item, device)
+                endpoints[item.id]['launch_error'] = launch_readiness(endpoints[item.id]['hostname'], device.organization_id)
             except ValueError as exc:
                 endpoints[item.id] = {"error": str(exc)}
     by_id = {e.id: e for e in entries}
@@ -327,7 +336,8 @@ def equipment_context(device, *, card=False):
     ) if allowed else {}
     return {
         "diagnostic_checks": checks,
-        "diagnostic_config_error": allowed_networks()[1],
+        "diagnostic_config_error": allowed_networks(device.organization_id)[1] if device.organization_id else "network_unconfigured",
+        "can_manage_networks": can_manage_networks(),
         "diagnostic_labels": LABELS,
         "entries": entries,
         "by_id": by_id,
@@ -534,6 +544,13 @@ def connect_equipment(device_id, item_id):
         db.session.commit()
         abort(status, description=description)
 
+    # Serialize allowlist edits against issuance of short-lived gateway grants.
+    db.session.query(Organization.id).filter_by(id=device.organization_id).with_for_update().one()
+    approved_host, network_error = resolve_launch_target(parameters['hostname'], device.organization_id)
+    if network_error:
+        launch_error(network_error, 503 if network_error in ('network_unconfigured', 'network_invalid') else 403,
+                     NETWORK_ERRORS[network_error])
+    parameters['hostname'] = approved_host
     try:
         secret_value = decrypt_password(entry.password_encrypted)
     except ValueError:
@@ -564,7 +581,7 @@ def connect_equipment(device_id, item_id):
         launch_error('launch_failed', 400, 'Конфигурация слишком велика для безопасного запуска по ссылке Guacamole. '
                      'Проверьте размер SSH-ключа или настройте сеанс непосредственно на шлюзе.')
     db.session.add(VaultReadEvent(user_id=user.id, entry_id=entry.id))
-    record_event(user, device, endpoint, 'launch', 'launch_issued')
+    record_event(user, device, {**endpoint, 'hostname': approved_host}, 'launch', 'launch_issued')
     db.session.commit()
     response = redirect(location, code=303)
     response.headers['Cache-Control'] = 'no-store'
@@ -598,7 +615,8 @@ def diagnose_equipment(device_id, item_id):
     if rate_limited(user.id, item.id):
         flash('Подождите 15 секунд перед повторной проверкой. Не более 10 проверок в минуту.', 'warning')
     else:
-        outcome, duration = probe_tcp(endpoint['hostname'], int(endpoint['port']))
+        db.session.query(Organization.id).filter_by(id=device.organization_id).with_for_update().one()
+        outcome, duration = probe_tcp(endpoint['hostname'], int(endpoint['port']), device.organization_id)
         record_event(user, device, endpoint, 'diagnostic', outcome, duration)
         db.session.commit()
         flash(LABELS[outcome], 'success' if outcome == 'tcp_open' else 'warning')
@@ -793,6 +811,7 @@ def connections():
         device = item.device
         try:
             summary = connection_summary(item, device)
+            summary['launch_error'] = launch_readiness(summary['hostname'], device.organization_id)
         except ValueError as exc:
             summary = {"error": str(exc)}
         # Explain the blocking condition without reading or revealing any
@@ -812,12 +831,14 @@ def connections():
         else:
             reason = None
         ready = reason is None
-        blocked[item.id] = summary.get('error') or reason or error
+        blocked[item.id] = summary.get('error') or reason or error or summary.get('launch_error')
         rows.append((item, summary, ready))
     checks = latest_checks([item.id for item, _, ready in rows if ready],
                            [org.id for org in organizations_for_user()]) if vault_ready else {}
     return render_template('devices/connections.html', rows=rows, page=page, term=term,
-                           diagnostic_checks=checks, diagnostic_config_error=allowed_networks()[1],
+                           diagnostic_checks=checks, diagnostic_config_errors={item.id: allowed_networks(item.device.organization_id)[1]
+                               if item.device.organization_id else 'network_unconfigured' for item, _, _ in rows},
+                           can_manage_networks=can_manage_networks(),
                            diagnostic_labels=LABELS, blocked=blocked,
                            protocol=protocol, protocols=PORTS, error=error, gateway_url=gateway_url,
                            candidates=candidates, sources=sources, scope=scope, show_unconfigured=show_unconfigured,

@@ -42,7 +42,8 @@
             {% if can_connect and not endpoint.error and item.entry_id in by_id %}
             {{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, manage_equipment) }}
             {% endif %}
-            {% if can_connect and not gateway_error and not endpoint.error and item.entry_id in by_id %}
+            {% if endpoint.launch_error %}<p class="small text-warning mb-1">{{ endpoint.launch_error }}</p>{% endif %}
+            {% if can_connect and not gateway_error and not endpoint.error and not endpoint.launch_error and item.entry_id in by_id %}
             {{ connect(device, endpoint) }}
             {% endif %}
             {% if manage_equipment and vault_access %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('devices.edit_equipment', device_id=device.id, item_id=item.id) }}">Редактировать</a>{% endif %}

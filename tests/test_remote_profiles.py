@@ -64,7 +64,7 @@ def test_protocol_specific_profile_is_passed_to_guacamole(ready, kind, options, 
     assert 'vault-secret' not in page
     spec = decoded(_post_equipment_connect(client, 1, 1))
     assert spec['protocol'] == kind.lower()
-    assert spec['parameters'] == {'hostname':'server.example',
+    assert spec['parameters'] == {'hostname':'192.0.2.20',
                                   'port':str({'SSH':22,'RDP':3389,'VNC':5900}[kind]),
                                   'username':'tech','password':'vault-secret',**expected}
     assert 'ignore-cert' not in spec['parameters'] and 'disable-auth' not in spec['parameters']
@@ -124,7 +124,7 @@ def test_device_address_change_invalidates_launch_and_viewer_cannot_edit(ready):
         db.session.commit()
     assert client.post('/devices/1/equipment/1/connect', data={'csrf_token':csrf(client),
                        'profile_version':old}).status_code == 409
-    assert decoded(_post_equipment_connect(client, 1, 1))['parameters']['hostname'] == 'changed.example'
+    assert decoded(_post_equipment_connect(client, 1, 1))['parameters']['hostname'] == '192.0.2.20'
     assert client.get('/devices/2/equipment/1/edit').status_code == 404
     with app.app_context():
         from models import Permission

@@ -13,6 +13,7 @@ from templates.base.requirements import get_current_user, get_current_user_permi
 from templates.cubes.cubes import is_global_cube_admin, selected_cubes
 from templates.devices.devices import ensure_equipment_csrf, scoped_devices, search_devices
 from templates.devices.remote import PORTS, connection_summary, gateway_settings
+from templates.devices.remote_networks import launch_readiness
 from templates.guest_wifi.guest_wify import _visible_wifi_query
 from templates.kkm.kkm_config import load_objects
 from templates.kkm.kkm_service import GLOBAL_SETTINGS, STATUS_CACHE
@@ -144,6 +145,7 @@ def site_connections(site, sections):
             continue
         try:
             endpoint = connection_summary(item, devices[item.device_id])
+            endpoint['launch_error'] = launch_readiness(endpoint['hostname'], site.organization_id)
         except ValueError:
             # The equipment page displays the configuration error.
             continue

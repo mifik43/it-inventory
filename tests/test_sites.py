@@ -226,7 +226,7 @@ def remote_site(app, monkeypatch):
 
     monkeypatch.setenv('PASSWORD_VAULT_KEY', Fernet.generate_key().decode())
     app.config.update(GUACAMOLE_PUBLIC_URL='https://gateway.example/guacamole/',
-                      GUACAMOLE_JSON_SECRET_KEY='01' * 16)
+                      GUACAMOLE_JSON_SECRET_KEY='01' * 16, REMOTE_DIAGNOSTIC_NETWORKS='192.0.2.0/24')
     with app.app_context():
         db.session.get(PasswordEntry, 1).password_encrypted = encrypt_password('vault-secret')
         db.session.get(Device, 1).ip_address = '192.0.2.1'
@@ -328,3 +328,11 @@ def test_separate_roles_do_not_share_site_management_permissions():
     manager = AppRole(None, 'Manager')
     manager.add_permission(Permissions.sites_manage)
     assert not AppRole(None, 'Viewer').is_permission_granted(Permissions.sites_manage)
+
+
+def test_passport_hides_launch_form_if_network_not_permitted(app, remote_site):
+    app.config['REMOTE_DIAGNOSTIC_NETWORKS'] = ''
+    response = remote_site.get('/sites/1')
+    assert response.status_code == 200
+    assert '/equipment/1/connect"' not in response.text
+    assert 'Настройте разрешённые подсети организации.' in response.text

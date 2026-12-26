@@ -92,7 +92,7 @@ LINKS = {
     'inventory': [('Инвентаризация', 'inventory.index', ())],
     'warehouse': [('Склад', 'warehouse.index', ())],
     'deadlines': [('Сроки и ТО', 'deadlines.index', ()), ('План по технике', 'deadlines.assets', ())],
-    'remote_access': [('Подключения', 'devices.connections', ()), ('Журнал подключений', 'devices.connection_history', ({P.password_manager_read},))],
+    'remote_access': [('Подключения', 'devices.connections', ()), ('Журнал подключений', 'devices.connection_history', ({P.password_manager_read},)), ('Разрешённые подсети', 'devices.remote_networks', ({P.devices_manage}, {P.roles_manage}, {P.organizations_manage_all}))],
     'ipam': [('Подсети', 'ipam.index', ())],
     'network_scan': [('Сканирование сети', 'network_scan.network_scan', ())],
     'network_graph': [('Карта сети', 'network_scan.graph_list', ())],

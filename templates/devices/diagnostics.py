@@ -8,12 +8,16 @@ import errno
 import socket
 import time
 from datetime import UTC, datetime, timedelta
-from ipaddress import ip_address, ip_network
 
-from flask import current_app
 from sqlalchemy import func
 
 from models import RemoteAccessEvent, db
+from templates.devices.remote_networks import (
+    NETWORK_ERRORS,
+    address_policy,
+    configured_networks,
+    effective_networks,
+)
 
 LABELS = {
     'launch_issued': 'Ссылка Guacamole выдана',
@@ -21,6 +25,7 @@ LABELS = {
     'credential_unavailable': 'Не удалось открыть учётные данные',
     'credential_invalid': 'Параметры учётной записи некорректны',
     'launch_failed': 'Не удалось подготовить ссылку запуска',
+    'dns_failed': NETWORK_ERRORS['dns_failed'],
     'tcp_open': 'TCP-порт доступен',
     'tcp_refused': 'Узел отказал в TCP-подключении',
     'tcp_timeout': 'Истекло время ожидания TCP',
@@ -41,38 +46,18 @@ def now_utc():
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-def allowed_networks():
-    raw = current_app.config.get('REMOTE_DIAGNOSTIC_NETWORKS', '')
-    if not raw:
-        return (), 'network_unconfigured'
-    try:
-        # Strict CIDR parsing prevents a typo from silently expanding a network.
-        networks = tuple(ip_network(value.strip(), strict=True) for value in raw.split(','))
-        if not networks or len(networks) > 64 or any(net.prefixlen == 0 for net in networks):
-            raise ValueError
-        return networks, None
-    except (ValueError, AttributeError):
-        return (), 'network_invalid'
+def allowed_networks(organization_id=None):
+    if organization_id is None:
+        return configured_networks()
+    return effective_networks(organization_id)
 
 
 def diagnostic_policy(host, networks, configured_error):
-    if configured_error:
-        return None, configured_error
-    try:
-        addr = ip_address(host)
-    except ValueError:
-        return None, 'numeric_ip_required'
-    if (addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_unspecified
-            or addr.is_reserved or getattr(addr, 'ipv4_mapped', None) is not None
-            or addr in (ip_address('fd00:ec2::254'), ip_address('100.100.100.200'))):
-        return None, 'address_blocked'
-    if not any(addr.version == net.version and addr in net for net in networks):
-        return None, 'network_denied'
-    return addr, None
+    return address_policy(host, networks, configured_error)
 
 
-def probe_tcp(host, port):
-    networks, error = allowed_networks()
+def probe_tcp(host, port, organization_id=None):
+    networks, error = allowed_networks(organization_id)
     addr, error = diagnostic_policy(host, networks, error)
     if error:
         return error, None

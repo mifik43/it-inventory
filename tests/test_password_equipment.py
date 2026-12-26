@@ -35,7 +35,9 @@ from templates.roles.permissions import Permissions, Role
 def vault(monkeypatch):
     monkeypatch.setenv('PASSWORD_VAULT_KEY', Fernet.generate_key().decode())
     app = Flask('vault-test', root_path=str(Path(__file__).resolve().parents[1]))
-    app.config.update(TESTING=True, SECRET_KEY='test', SQLALCHEMY_DATABASE_URI='sqlite://')
+    app.config.update(TESTING=True, SECRET_KEY='test', SQLALCHEMY_DATABASE_URI='sqlite://',
+                      REMOTE_DIAGNOSTIC_NETWORKS='192.0.2.0/24,2001:db8::/32')
+    monkeypatch.setattr('templates.devices.remote_networks._resolve_addresses', lambda host: {'192.0.2.20'})
     app.jinja_loader = ChoiceLoader([DictLoader({'base/base.html': '{% block content %}{% endblock %}'}), app.jinja_loader])
     db.init_app(app)
     app.register_blueprint(bluprint_articles_routes)
@@ -311,7 +313,7 @@ def test_equipment_connect_issues_encrypted_single_connection(vault, monkeypatch
     connection = payload['connections'][name]
     assert connection['protocol'] == 'ssh'
     assert connection['parameters'] == {
-        'hostname': 'server.example', 'port': '22', 'username': 'tech', 'password': 'vault-secret',
+        'hostname': '192.0.2.20', 'port': '22', 'username': 'tech', 'password': 'vault-secret',
     }
     with app.app_context():
         assert [(event.user_id, event.entry_id) for event in VaultReadEvent.query.all()] == [(1, 1)]
@@ -492,7 +494,7 @@ def test_browser_connect_from_card(vault, protocol, port, host, login, identity)
     (name, spec), = payload['connections'].items()
     assert name == route_name and name.isascii() and 'IT-000001' in name and spec['protocol'] == protocol.lower()
     params = spec['parameters']
-    assert params['hostname'] == host and params['port'] == port and params['username'] == 'operator'
+    assert params['hostname'] == ('192.0.2.20' if host == 'server.local' else host) and params['port'] == port and params['username'] == 'operator'
     assert params['password'] == 'vault-secret' and 'ignore-cert' not in params
     if protocol == 'RDP':
         assert params['domain'] == 'OFFICE'

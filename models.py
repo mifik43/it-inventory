@@ -100,6 +100,40 @@ class VaultReadEvent(db.Model):
     issued_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class RemoteAllowedNetwork(db.Model):
+    """Organization-specific remote access allowlist. Disabled rows retain policy ownership."""
+    __tablename__ = 'remote_allowed_networks'
+    __table_args__ = (
+        db.UniqueConstraint('organization_id', 'cidr', name='uq_remote_network_org_cidr'),
+        db.CheckConstraint('version >= 1', name='ck_remote_network_version'),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False, index=True)
+    cidr = Column(String(49), nullable=False)
+    label = Column(String(150), nullable=False, default='')
+    is_active = Column(Boolean, nullable=False, default=True)
+    version = Column(Integer, nullable=False, default=1)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class RemoteNetworkChange(db.Model):
+    """Append-only snapshots, including the original rule after edits."""
+    __tablename__ = 'remote_network_changes'
+    __table_args__ = (db.Index('ix_remote_network_change_org_time', 'organization_id', 'created_at'),)
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, nullable=False)
+    rule_id = Column(Integer, nullable=False)
+    actor_id = Column(Integer, nullable=False)
+    actor = Column(String(100), nullable=False)
+    action = Column(String(16), nullable=False)
+    previous_cidr = Column(String(49))
+    cidr = Column(String(49), nullable=False)
+    previous_active = Column(Boolean)
+    is_active = Column(Boolean, nullable=False)
+    label = Column(String(150), nullable=False, default='')
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class RemoteAccessEvent(db.Model):
     """Append-only metadata; historical IDs deliberately survive resource deletion."""
     __tablename__ = 'remote_access_events'

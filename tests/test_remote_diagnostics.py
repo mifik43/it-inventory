@@ -207,12 +207,12 @@ def test_postgres_diagnostic_route_and_historical_event(logged_in_admin, monkeyp
         item = DeviceEquipment(device_id=device.id, kind='SSH', name='Test profile', entry_id=entry.id)
         db.session.add(item)
         db.session.commit()
-        device_id, item_id = device.id, item.id
+        device_id, item_id, device_org_id = device.id, item.id, org.id
     assert client.get(f'/devices/{device_id}/equipment').status_code == 200
     result = client.post(f'/devices/{device_id}/equipment/{item_id}/diagnose',
                          data=form(app, client, item_id))
     assert result.status_code == 303
-    fake_probe.assert_called_once_with('192.0.2.44', 22)
+    fake_probe.assert_called_once_with('192.0.2.44', 22, device_org_id)
     with app.app_context():
         event = RemoteAccessEvent.query.filter_by(profile_id=item_id).one()
         assert event.outcome == 'tcp_open' and event.duration_ms == 7

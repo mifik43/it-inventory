@@ -21,6 +21,7 @@ class Config:
     BACKUP_MAX_AGE_HOURS = os.getenv('BACKUP_MAX_AGE_HOURS', '36')
     GUACAMOLE_PUBLIC_URL = os.environ.get('GUACAMOLE_PUBLIC_URL', '')
     GUACAMOLE_JSON_SECRET_KEY = os.environ.get('GUACAMOLE_JSON_SECRET_KEY', '')
+    REMOTE_ACCESS_NETWORKS = os.environ.get('REMOTE_ACCESS_NETWORKS', '')
     REMOTE_DIAGNOSTIC_NETWORKS = os.environ.get('REMOTE_DIAGNOSTIC_NETWORKS', '')
     
     SESSION_COOKIE_SAMESITE = 'Lax'
@@ -33,7 +34,7 @@ class Config:
     POSTGRES_PORT = os.environ.get('POSTGRES_PORT', '5432')
     POSTGRES_DB = os.environ.get('POSTGRES_DB', 'it_inventory')
     POSTGRES_USER = os.environ.get('POSTGRES_USER', 'postgres')
-    POSTGRES_PASSWORD = os.environ.get('POSTGRES_PASSWORD')
+    POSTGRES_PASSWORD = "REDACTED_FROM_HISTORY"
     SQLALCHEMY_ENGINE_OPTIONS = {
         'pool_size': 10,
         'pool_recycle': 3600,

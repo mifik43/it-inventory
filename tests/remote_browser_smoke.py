@@ -40,7 +40,7 @@ def main():
                           REMOTE_DIAGNOSTIC_NETWORKS='192.0.2.0/24')
         # Never connect to a real remote device from this browser test.
         checked = []
-        def mock_probe(host, port):
+        def mock_probe(host, port, organization_id=None):
             checked.append((host, port))
             return 'tcp_open', 7
         mp.setattr('templates.devices.devices.probe_tcp', mock_probe)
@@ -194,9 +194,39 @@ def main():
                     assert DeviceEquipment.query.count()==2 and VaultReadEvent.query.count()==3
                     assert RemoteAccessEvent.query.filter_by(kind='diagnostic').count()==1
                     assert RemoteAccessEvent.query.filter_by(kind='launch').count()==3
+                # Exercise the actual allowlist UI as a global security administrator.
+                assert page.goto(base+'/devices/connections/networks').status == 403
+                from models import RemoteAllowedNetwork, RemoteNetworkChange, UserRole
+                from templates.roles.database_roles import save_role
+                from templates.roles.permissions import Permissions, Role
+                with app.app_context():
+                    role = Role(None, 'Fixture network control', permissions={
+                        Permissions.roles_manage, Permissions.organizations_manage_all,
+                    })
+                    save_role(role, db=db.session)
+                    db.session.add(UserRole(user_id=1, role_id=role.id))
+                    db.session.commit()
+                page.set_viewport_size({'width':1360,'height':900})
+                page.goto(base+'/devices/connections')
+                page.get_by_role('link', name='Разрешённые подсети', exact=True).click()
+                expect(page.get_by_role('heading', name='Разрешённые подсети', exact=True)).to_be_visible()
+                page.locator('#cidr').fill('198.51.100.0/24')
+                page.locator('#label').fill('Fixture VPN')
+                page.get_by_role('button', name='Добавить', exact=True).click()
+                expect(page.locator('input[name="cidr"][value="198.51.100.0/24"]')).to_be_visible()
+                inherited = page.locator('form').filter(has=page.locator('input[name="cidr"][value="192.0.2.0/24"]'))
+                inherited.locator('select[name="is_active"]').select_option('0')
+                inherited.get_by_role('button', name='Сохранить', exact=True).click()
+                expect(page.get_by_text('Отключение', exact=True)).to_be_visible()
+                with app.app_context():
+                    assert RemoteAllowedNetwork.query.filter_by(organization_id=1, cidr='192.0.2.0/24').one().is_active is False
+                    assert RemoteNetworkChange.query.filter_by(organization_id=1).count() == 3
+                page.goto(base+'/devices/connections?q=192.0.2.179')
+                expect(page.locator('form[action$="/connect"]')).to_have_count(0)
+                expect(page.locator('[id^="reason-"]').filter(has_text='IP не входит в разрешённые подсети организации.')).to_have_count(1)
                 assert not errors,errors
                 browser.close()
-                print('PASS: IP discovery without profile, saved credential prefill, Unified device card, RDP/VNC/SSH editing and launch from HTTPS browser, vault key import and mobile.')
+                print('PASS: IP discovery, RDP/VNC/SSH HTTPS launch, vault key import, mobile and organization allowlist management.')
         finally:
             server.shutdown();thread.join(timeout=3)
             mock_server.shutdown();mock_thread.join(timeout=3)

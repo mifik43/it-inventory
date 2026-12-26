@@ -1,0 +1,57 @@
+{% extends 'base/base.html' %}
+{% block title %}Разрешённые подсети удалённого доступа{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+    <h1 class="h3 mb-0"><i class="bi bi-shield-check"></i> Разрешённые подсети</h1>
+    <a class="btn btn-outline-secondary" href="{{ url_for('devices.connections') }}">К подключениям</a>
+</header>
+<p>Правила действуют для SSH, RDP, VNC и проверки TCP из IT Inventory. Изменения разрешений не прерывают уже открытые сеансы Guacamole.</p>
+{% if not orgs %}<p class="alert alert-warning">Нет доступных организаций.</p>
+{% else %}
+<form method="get" class="d-flex gap-2 align-items-center flex-wrap mb-3">
+    <label for="organization_id" class="form-label mb-0">Организация</label>
+    <select class="form-select w-auto" id="organization_id" name="organization_id">
+        {% for org in orgs %}<option value="{{ org.id }}" {% if organization and org.id == organization.id %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-primary" type="submit">Выбрать</button>
+</form>
+{% if organization %}
+<section class="card p-3 mb-3">
+    <h2 class="h5">Добавить подсеть · {{ organization.name }}</h2>
+    {% if not rules %}
+    {% if inherited %}
+        <p class="text-muted">Сейчас используются диапазоны конфигурации: {{ inherited|join(', ') }}. При первом добавлении они будут перенесены в список этой организации, чтобы не потерять доступ.</p>
+    {% else %}
+        <p class="text-warning">Разрешённых подсетей пока нет. Подключения и TCP-проверка заблокированы до добавления правила.</p>
+    {% endif %}
+    {% else %}<p class="text-muted">Действуют только включённые правила этой организации; конфигурация сервера больше не наследуется.</p>{% endif %}
+    <form method="post" class="row g-2 align-items-end" action="{{ url_for('devices.add_remote_network', organization_id=organization.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ network_csrf }}">
+        <div class="col-md-4"><label class="form-label" for="cidr">Подсеть (CIDR)</label><input id="cidr" name="cidr" class="form-control" required maxlength="49" placeholder="192.168.10.0/24"></div>
+        <div class="col-md-5"><label class="form-label" for="label">Название (офис, VPN)</label><input id="label" name="label" class="form-control" maxlength="150" placeholder="Офис № 3"></div>
+        <div class="col-md-3"><button class="btn btn-primary" type="submit"><i class="bi bi-plus-lg"></i> Добавить</button></div>
+    </form>
+</section>
+<section class="card p-3 mb-3">
+    <h2 class="h5">Правила организации ({{ rules|length }})</h2>
+    {% for rule in rules %}
+    <form method="post" action="{{ url_for('devices.edit_remote_network', organization_id=organization.id, rule_id=rule.id) }}" class="row g-2 align-items-end border-bottom py-2">
+        <input type="hidden" name="csrf_token" value="{{ network_csrf }}">
+        <input type="hidden" name="version" value="{{ rule.version }}">
+        <div class="col-md-4"><label class="form-label" for="cidr-{{ rule.id }}">Подсеть</label><input class="form-control" id="cidr-{{ rule.id }}" name="cidr" value="{{ rule.cidr }}" required maxlength="49"></div>
+        <div class="col-md-4"><label class="form-label" for="label-{{ rule.id }}">Название</label><input class="form-control" id="label-{{ rule.id }}" name="label" maxlength="150" value="{{ rule.label }}"></div>
+        <div class="col-md-2"><label class="form-label" for="active-{{ rule.id }}">Статус</label><select class="form-select" id="active-{{ rule.id }}" name="is_active"><option value="1" {% if rule.is_active %}selected{% endif %}>Включена</option><option value="0" {% if not rule.is_active %}selected{% endif %}>Отключена</option></select></div>
+        <div class="col-md-2"><button type="submit" class="btn btn-outline-primary">Сохранить</button></div>
+    </form>
+    {% else %}<p class="text-muted mb-0">Индивидуальные правила ещё не созданы.</p>{% endfor %}
+</section>
+<section class="card p-3">
+    <h2 class="h5">Журнал изменений (последние 50)</h2>
+    <div class="table-responsive"><table class="table table-sm mb-0">
+        <thead><tr><th>Время (UTC)</th><th>Администратор</th><th>Действие</th><th>Подсеть</th><th>Статус</th></tr></thead>
+        <tbody>{% for event in history %}<tr><td>{{ event.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ event.actor }}</td><td>{{ {'create':'Добавление','update':'Изменение','enable':'Включение','disable':'Отключение'}[event.action] }}</td><td>{% if event.previous_cidr and event.previous_cidr != event.cidr %}{{ event.previous_cidr }} → {% endif %}{{ event.cidr }}{% if event.label %} · {{ event.label }}{% endif %}</td><td>{{ 'Включена' if event.is_active else 'Отключена' }}</td></tr>{% else %}<tr><td colspan="5" class="text-muted">Изменений нет.</td></tr>{% endfor %}</tbody>
+    </table></div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}
