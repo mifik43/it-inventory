@@ -71,7 +71,7 @@
                             <td><code>{{ device.mac_address or 'Unknown' }}</code></td>
                             <td>
                                 <form action="{{ url_for('network_scan.remove_device_from_graph', graph_id=graph.id, device_id=device.id) }}" 
-                                      method="POST" style="display:inline;">
+                                      method="POST" data-ui="display-inline">
                                     <button type="submit" class="btn btn-sm btn-outline-danger"
                                             onclick="return confirm('Удалить устройство из графа?')">
                                         <i class="fas fa-times"></i>
@@ -98,7 +98,7 @@
         <div class="card-header">
             <h5 class="mb-0">Визуализация графа</h5>
         </div>
-        <div class="card-body" style="min-height: 400px; background: #f8f9fa;">
+        <div class="card-body" data-ui="min-height-400px-background-f8f9fa">
             <p class="text-muted text-center py-5">
                 <i class="fas fa-project-diagram fa-3x"></i><br>
                 Здесь будет визуализация графа (в разработке)

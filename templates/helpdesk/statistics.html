@@ -1,0 +1,109 @@
+{% extends 'helpdesk/base.html' %}
+{% block title %}Статистика HelpDesk{% endblock %}
+{% macro metric(title, value, note, color='primary') %}
+<div class="col">
+    <article class="card h-100 p-3">
+        <span class="text-muted small">{{ title }}</span>
+        <strong class="fs-3 text-{{ color }}">{{ value }}</strong>
+        <span class="small text-muted">{{ note }}</span>
+    </article>
+</div>
+{% endmacro %}
+{% macro sla(kind, title) %}
+{% set rate = compliance(total, kind) %}
+<article class="card p-3 h-100">
+    <div class="desk-line">
+        <h2 class="h5 mb-0">{{ title }}</h2>
+        <span class="badge {{ 'bg-secondary' if rate is none else 'bg-success' if rate >= 90 else 'bg-warning text-dark' }}">{{ 'Нет завершённых измерений' if rate is none else rate|string + '%' }}</span>
+    </div>
+    {% if rate is not none %}<progress class="w-100 mt-3 desk-progress" value="{{ rate }}" max="100" aria-label="Доля соблюдённых сроков"></progress>{% endif %}
+    <dl class="small mt-3 mb-0">
+        <dt>В срок</dt><dd class="text-success">{{ total[kind + '_met'] }}</dd>
+        <dt>Позже срока</dt><dd class="text-danger">{{ total[kind + '_late'] }}</dd>
+        <dt>Просрочено сейчас</dt><dd class="text-danger">{{ total[kind + '_overdue'] }}</dd>
+        <dt>Срок ещё не истёк</dt><dd>{{ total[kind + '_pending'] }}</dd>
+        <dt>Нет измерения</dt><dd>{{ total[kind + '_unknown'] }}</dd>
+        <dt>Среднее время (зафиксировано)</dt><dd>{{ mean_duration(total, kind) }}</dd>
+    </dl>
+</article>
+{% endmacro %}
+{% macro groups(title, entries, label) %}
+<section class="card p-3 mb-3">
+    <h2 class="h5 mb-2">{{ title }}</h2>
+    <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>{{ label }}</th><th class="text-end">Поступило</th><th class="text-end">Решены/закрыты</th><th class="text-end">Открыты сейчас</th><th class="text-end">Просрочен ответ</th><th class="text-end">Просрочено решение</th><th class="text-end">Работа, мин</th></tr></thead>
+        <tbody>
+        {% for name, count in entries %}
+        <tr><th scope="row" class="fw-normal">{{ name }}</th>
+            <td class="text-end">{{ count.created }}</td><td class="text-end">{{ count.finished }}</td>
+            <td class="text-end">{{ count.queue }}</td>
+            <td class="text-end {{ 'text-danger' if count.queue_response_overdue }}">{{ count.queue_response_overdue }}</td>
+            <td class="text-end {{ 'text-danger' if count.queue_resolution_overdue }}">{{ count.queue_resolution_overdue }}</td>
+            <td class="text-end">{{ count.spent_minutes }}</td></tr>
+        {% else %}<tr><td colspan="7" class="text-muted py-3">Нет заявок по выбранным условиям.</td></tr>{% endfor %}
+        </tbody>
+    </table>
+    </div>
+</section>
+{% endmacro %}
+{% block desk_content %}
+<header class="desk-line mb-3">
+    <div>
+        <h1 class="h3 mb-1"><i class="bi bi-bar-chart me-1"></i>Статистика HelpDesk</h1>
+        <p class="text-muted mb-0">Заявки выбранной организации · МСК</p>
+    </div>
+    <nav class="d-flex gap-2 flex-wrap" aria-label="Период">
+        {% for period in periods %}
+        <a class="btn btn-sm {{ 'btn-primary' if period == days else 'btn-outline-secondary' }}" {% if period == days %}aria-current="page"{% endif %} href="{{ url_for('helpdesk.statistics', days=period) }}">{{ period }} дней</a>
+        {% endfor %}
+    </nav>
+</header>
+<p class="text-muted small">Период поступления: {{ moscow(start) }} — {{ moscow(end) }}. Текущая очередь и её просрочки учитывают все открытые заявки независимо от даты создания.</p>
+<div class="row row-cols-2 row-cols-lg-3 g-2 mb-3">
+    {{ metric('Поступило', total.created, 'За выбранный период') }}
+    {{ metric('Решены или закрыты', total.finished, 'Из поступивших за период', 'success') }}
+    {{ metric('Открыты сейчас', total.queue, 'Включая заявки старше периода') }}
+    {{ metric('Просрочен ответ сейчас', total.queue_response_overdue, 'Во всей открытой очереди', 'danger') }}
+    {{ metric('Просрочено решение сейчас', total.queue_resolution_overdue, 'Во всей открытой очереди', 'danger') }}
+    {{ metric('Учтено работы', duration(total.spent_minutes * 60) if total.spent_minutes else '0 мин', 'По заявкам, созданным за период') }}
+</div>
+<div class="alert alert-secondary small">SLA в карточках ниже рассчитывается для заявок, поступивших за выбранный период: доля в срок среди измеренных (в срок, позже срока или уже просрочено). Ожидающие в пределах срока и записи без измерений не входят в долю. Время считается круглосуточно; заявки без назначенного срока решения не считаются нарушениями.</div>
+<div class="row g-3 mb-3">
+    <div class="col-lg-6">{{ sla('response', 'SLA первого ответа') }}</div>
+    <div class="col-lg-6">{{ sla('resolution', 'SLA решения') }}</div>
+</div>
+<div class="row g-3 mb-3">
+    <div class="col-lg-6">
+        <section class="card p-3 h-100">
+            <h2 class="h5">Статусы поступивших заявок</h2>
+            {% for label, amount in states %}
+            <div class="desk-line small"><span>{{ label }}</span><strong>{{ amount }}</strong></div>
+            <progress class="w-100 desk-progress mb-2" value="{{ amount }}" max="{{ total.created or 1 }}" aria-label="{{ label }}"></progress>
+            {% endfor %}
+        </section>
+    </div>
+    <div class="col-lg-6">
+        <section class="card p-3 h-100">
+            <h2 class="h5">Приоритеты поступивших заявок</h2>
+            {% for label, amount in priorities %}
+            <div class="desk-line small"><span>{{ label }}</span><strong>{{ amount }}</strong></div>
+            <progress class="w-100 desk-progress mb-2" value="{{ amount }}" max="{{ total.created or 1 }}" aria-label="{{ label }}"></progress>
+            {% endfor %}
+        </section>
+    </div>
+</div>
+<section class="card p-3 mb-3">
+    <h2 class="h5">Поступление заявок по дням</h2>
+    <p class="small text-muted">Первый и последний день могут включать только часть суток.</p>
+    {% set peak = daily|map(attribute=1)|max or 1 %}
+    <div class="desk-daily">
+        {% for date, amount in daily %}
+        <div class="desk-day"><span class="small text-muted">{{ date }}</span><progress class="desk-progress" value="{{ amount }}" max="{{ peak }}" aria-label="{{ date }}"></progress><strong class="small text-end">{{ amount }}</strong></div>
+        {% endfor %}
+    </div>
+</section>
+{{ groups('По организациям', organizations, 'Организация') }}
+{{ groups('По текущему назначению', assignees, 'Исполнитель') }}
+<p class="small text-muted">Назначение и текущий статус показаны на момент просмотра. Учтённые минуты относятся к заявкам, а не являются исторической выработкой конкретного сотрудника.</p>
+{% endblock %}

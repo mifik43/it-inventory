@@ -3,18 +3,20 @@
 {% block title %}История публикаций в соцсетях{% endblock %}
 
 {% block content %}
+<div class="alert alert-info d-flex gap-2 align-items-center flex-wrap"><span>Это данные прежнего модуля. Новые согласованные публикации и каналы находятся в центре публикаций.</span><a class="btn btn-sm btn-primary" href="{{ url_for('publication.index') }}">Центр публикаций</a></div>
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h1 class="h3 mb-0">
             <i class="bi bi-clock-history me-2"></i>История публикаций
         </h1>
         <div>
+            <a class="btn btn-primary" href="{{ url_for('marketing.index') }}">Контент-план</a>
             <a href="{{ url_for('social.scheduled_posts') }}" class="btn btn-outline-primary">
                 <i class="bi bi-calendar-event"></i> Запланированные
             </a>
-            <a href="{{ url_for('social.social_platforms') }}" class="btn btn-outline-secondary">
+            {% if can_manage_social %}<a href="{{ url_for('social.social_platforms') }}" class="btn btn-outline-secondary">
                 <i class="bi bi-gear"></i> Настройки платформ
-            </a>
+            </a>{% endif %}
         </div>
     </div>
 
@@ -66,7 +68,7 @@
         <div class="card-header py-3">
             <h6 class="m-0 font-weight-bold text-primary">
                 Публикации
-                <span class="badge bg-primary ms-2">{{ posts|length }}</span>
+                <span class="badge bg-primary ms-2">{{ pagination.total }}</span>
             </h6>
         </div>
         <div class="card-body">
@@ -92,7 +94,7 @@
                                 </small>
                             </td>
                             <td>
-                                <div class="text-truncate" style="max-width: 300px;">
+                                <div class="text-truncate" data-ui="max-width-300px">
                                     {{ post.content[:150] }}{% if post.content|length > 150 %}...{% endif %}
                                 </div>
                                 <small class="text-muted">
@@ -104,7 +106,7 @@
                                 </small>
                             </td>
                             <td>
-                                {% for platform in post.platforms|from_json %}
+                                {% for platform in legacy_platforms(post.platforms) %}
                                     <span class="badge bg-secondary">{{ platform }}</span>
                                 {% endfor %}
                             </td>
@@ -119,17 +121,18 @@
                                     <i class="bi bi-eye"></i> Показать
                                 </button>
                                 <div class="collapse mt-2" id="results{{ post.id }}">
-                                    <pre class="small text-muted">{{ post.results }}</pre>
+                                    {% for platform, result in result_status(post.results) %}<p class="small mb-1">{{ platform }}: {{ result }}</p>{% else %}<span class="text-muted small">Нет структурированных результатов</span>{% endfor %}
                                 </div>
                                 {% else %}
                                 <span class="text-muted">Нет данных</span>
                                 {% endif %}
                             </td>
                             <td>
-                                <button class="btn btn-sm btn-outline-danger" 
-                                        onclick="if(confirm('Удалить эту публикацию?')) window.location.href='{{ url_for('social.delete_post', post_id=post.id) }}'">
-                                    <i class="bi bi-trash"></i>
-                                </button>
+                                {% if can_manage_social %}<form method="POST" action="{{ url_for('social.delete_post', post_id=post.id) }}" class="d-inline"
+                                      data-confirm="Удалить эту публикацию?" onsubmit="return confirm(this.dataset.confirm)">
+                                    {% include 'base/browser_csrf_input.html' %}
+                                    <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+                                </form>{% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -140,7 +143,7 @@
             {% if pagination %}
             <nav>
                 <ul class="pagination justify-content-center">
-                    {{ pagination.links }}
+                    {% if pagination.has_prev %}<li><a class="page-link" href="{{ url_for('social.social_history',page=pagination.prev_num,**filters) }}">← Назад</a></li>{% endif %}<li><span class="page-link">{{ pagination.page }} / {{ pagination.pages or 1 }}</span></li>{% if pagination.has_next %}<li><a class="page-link" href="{{ url_for('social.social_history',page=pagination.next_num,**filters) }}">Вперёд →</a></li>{% endif %}
                 </ul>
             </nav>
             {% endif %}

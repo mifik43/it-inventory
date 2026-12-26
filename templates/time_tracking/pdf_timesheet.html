@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Табель {{ month_name }} {{ year }}</title>
+    
+</head>
+<body>
+
+<h1>
+    Табель учёта рабочего времени
+    {% if site_filter %}— {{ site_filter }} —{% endif %}
+    {{ month_name }} {{ year }}
+</h1>
+
+<div class="legend">
+    Обозначения: <strong>О</strong> — отпуск, <strong>Б</strong> — больничный,
+    <strong>Н</strong> — неявка, <strong>К</strong> — командировка,
+    <strong>В</strong> — доп. выходной, <strong>?</strong> — незавершённая отметка
+</div>
+
+<table>
+    <thead>
+        <tr>
+            <th>№</th>
+            <th>ФИО</th>
+            <th>Площадка</th>
+            {% for d in range(1, days_in_month + 1) %}
+                <th>{{ d }}</th>
+            {% endfor %}
+            <th>Итого</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for emp in employees %}
+        <tr>
+            <td>{{ loop.index }}</td>
+            <td class="name">{{ emp.name }}</td>
+            <td class="site">{{ emp.site }}</td>
+            {% for cell in emp.days %}
+                <td class="{{ cell.class }} {% if cell.weekend %}weekend{% endif %}">
+                    {{ cell.value }}
+                </td>
+            {% endfor %}
+            <td class="total">{{ emp.total }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<h2>Сводка по площадкам</h2>
+<table class="summary-table">
+    <thead>
+        <tr>
+            <th>Площадка</th>
+            <th>Сотрудников</th>
+            <th>Всего часов</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for site, stat in sites_stats.items() %}
+        <tr>
+            <td>{{ site }}</td>
+            <td class="num">{{ stat.employees }}</td>
+            <td class="num">{{ stat.hours }}</td>
+        </tr>
+        {% endfor %}
+        <tr data-ui="font-weight-bold-background-e2efda">
+            <td>ИТОГО</td>
+            <td class="num">{{ sites_stats.values()|sum(attribute='employees') }}</td>
+            <td class="num">{{ sites_stats.values()|sum(attribute='hours')|round(2) }}</td>
+        </tr>
+    </tbody>
+</table>
+
+<div class="footer">
+    <div>Сформировано: {{ now if now else '' }}</div>
+    <div>Подпись руководителя: ______________________</div>
+</div>
+
+</body>
+</html>

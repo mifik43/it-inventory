@@ -58,7 +58,7 @@ def add_note():
     return render_template('knowledge/notes/add_note.html')
 
 
-@bluprint_notes_routes.route('/delete_note/<int:note_id>')
+@bluprint_notes_routes.post('/delete_note/<int:note_id>')
 @permissions_required(Permissions.notes_manage)
 def delete_note(note_id):
     note = Note.query.filter_by(id=note_id, author_id=session['user_id']).first()

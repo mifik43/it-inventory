@@ -1,0 +1,39 @@
+{% extends 'base/base.html' %}
+{% block title %}Закупка №{{ row.id }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <h1 class="h3 mb-0">Закупка №{{ row.id }} · {{ row.title }}</h1><a class="btn btn-outline-secondary" href="{{ url_for('expenses.purchases', org_id=org.id, month=row.month.strftime('%Y-%m')) }}">К закупкам</a>
+</div>
+<div class="card mb-3"><div class="card-body">
+  <dl class="row mb-0"><dt class="col-sm-4">Организация</dt><dd class="col-sm-8">{{ org.name }}</dd><dt class="col-sm-4">Плановый месяц</dt><dd class="col-sm-8">{{ row.month.strftime('%Y-%m') }}</dd><dt class="col-sm-4">Категория</dt><dd class="col-sm-8">{{ categories[row.category] }}</dd><dt class="col-sm-4">Поставщик</dt><dd class="col-sm-8">{{ row.supplier or '—' }}</dd><dt class="col-sm-4">Плановая сумма</dt><dd class="col-sm-8">{{ money(row.planned_kopecks) }} ₽</dd><dt class="col-sm-4">Статус</dt><dd class="col-sm-8"><strong>{{ statuses[row.status] }}</strong></dd></dl>
+  {% if expense %}<div class="alert {{ 'alert-warning' if reversed_ else 'alert-success' }} mt-2 mb-0">Фактический расход <a href="{{ url_for('expenses.report', org=org.id, month=expense.month.strftime('%Y-%m')) }}">№{{ expense.id }}</a>: {{ money(expense.amount_kopecks) }} ₽, {{ expense.month.strftime('%Y-%m') }}{% if reversed_ %}. Сторнирован в журнале; закупка остаётся в истории.{% endif %}</div>{% endif %}
+</div></div>
+{% if transitions %}<div class="card mb-3"><div class="card-body"><h2 class="h5">Влияние на бюджет · {{ categories[row.category] }}</h2>
+  <p class="mb-1">Прогноз с этой закупкой: <strong>{{ money(projected) }} ₽</strong>. Лимит: {% if budget.limit %}{{ money(budget.limit.limit_kopecks) }} ₽{% else %}не задан{% endif %}.</p>
+  {% if over_limit %}<p class="text-danger mb-0">Превышение лимита на {{ money(over_limit) }} ₽.</p>{% endif %}
+  <a href="{{ url_for('expenses.report', org=org.id, month=row.month.strftime('%Y-%m')) }}">Открыть бюджет месяца</a>
+</div></div>{% endif %}
+{% if can_manage and transitions %}<div class="card mb-3"><div class="card-body"><h2 class="h5">Следующее действие</h2>
+  {% for next in transitions if next != 'cancelled' or not has_receipts %}<details class="border rounded p-2 mb-2"><summary>{{ {'approved':'Согласовать', 'ordered':'Отметить заказ', 'received':'Отметить получение', 'posted':'Учесть фактический расход', 'cancelled':'Отменить'}[next] }}</summary>
+    <form method="post" action="{{ url_for('expenses.purchase_transition', org_id=org.id, purchase_id=row.id) }}" class="row g-2 mt-1">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}"><input type="hidden" name="status" value="{{ next }}">
+      {% if next == 'posted' %}<p class="small text-muted">Запись появится в журнале расходов один раз. Не используйте эту кнопку, если счёт уже внесён вручную.</p>
+      <label class="col-12 col-sm-6">Месяц фактического расхода<input class="form-control" type="month" name="actual_month" value="{{ row.month.strftime('%Y-%m') }}" required></label>
+      <label class="col-12 col-sm-6">Сумма по документу, ₽<input class="form-control" name="actual_amount" inputmode="decimal" required value="{{ money(row.planned_kopecks).replace(' ', '') }}"></label>{% endif %}
+      <label class="col-12">Основание / комментарий<input class="form-control" name="reason" maxlength="250" required></label>
+      <div><button class="btn {{ 'btn-outline-danger' if next == 'cancelled' else 'btn-primary' }}">Подтвердить</button></div>
+    </form></details>{% endfor %}
+{% if has_receipts and 'cancelled' in transitions %}<p class="small text-muted mb-0">Отмена после складской приёмки недоступна: физические операции и история сохраняются.</p>{% endif %}
+</div></div>{% endif %}
+{% if receipt_page is not none and receipt_page is defined %}<section class="card mb-3"><div class="card-body">
+  <h2 class="h5">Приёмка на склад · {{ receipt_page.total }}</h2>
+  <p class="small text-muted">Каждое фактическое поступление записывается отдельно. При частичных поставках добавляйте строки по мере получения, а статус «Получено» устанавливайте вручную по завершении поставки. Суммы расходов учитываются отдельно.</p>
+  {% if receipt_kinds %}<div class="d-flex flex-wrap gap-2 mb-3">{% for kind, label in receipt_kinds.items() %}<a class="btn btn-outline-primary" href="{{ url_for('expenses.purchase_receipt', org_id=org.id, purchase_id=row.id, kind=kind) }}">{{ label }}</a>{% endfor %}</div>{% endif %}
+  <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Техника / расходник</th><th>Количество</th><th>Приход (UTC)</th><th>Запись склада</th></tr></thead><tbody>
+  {% for receipt in receipt_page.items %}{% set movement = receipt.movement %}<tr><td>{% if movement.device_id %}<a href="{{ url_for('warehouse.device', device_id=movement.device_id) }}">{{ movement.device.name }}</a> · {{ movement.device.serial_number or ('№' ~ movement.device_id) }}<div class="small text-muted">{{ movement.device.status }} · {{ movement.device.location }}</div>{% else %}<a href="{{ url_for('warehouse.item', item_id=movement.item_id) }}">{{ movement.item.name }}</a><div class="small text-muted">Текущий остаток: {{ movement.item.quantity }} {{ movement.item.unit }}</div>{% endif %}</td><td>{% if receipt.quantity is not none %}{{ receipt.quantity }} {{ receipt.unit }}{% else %}См. движение{% endif %}</td><td>{{ movement.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>№{{ movement.id }} · {{ movement.before ~ ' → ' if movement.before else '' }}{{ movement.after }}<div class="small text-muted">Связь: {{ receipt.created_at.strftime('%d.%m.%Y %H:%M') }} UTC · ID {{ receipt.actor_id }}</div></td></tr>
+  {% else %}<tr><td colspan="4" class="text-muted">Связанных поступлений пока нет.</td></tr>{% endfor %}</tbody></table></div>
+  {% if receipt_page.pages > 1 %}<nav class="d-flex gap-2 align-items-center mt-2" aria-label="Страницы приёмки">{% if receipt_page.has_prev %}<a href="{{ url_for('expenses.purchase_detail', org_id=org.id, purchase_id=row.id, receipt_page=receipt_page.prev_num) }}">Назад</a>{% endif %}<span>{{ receipt_page.page }} из {{ receipt_page.pages }}</span>{% if receipt_page.has_next %}<a href="{{ url_for('expenses.purchase_detail', org_id=org.id, purchase_id=row.id, receipt_page=receipt_page.next_num) }}">Далее</a>{% endif %}</nav>{% endif %}
+</div></section>{% endif %}
+<section class="card"><div class="card-body"><h2 class="h5">История закупки</h2><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Дата (UTC)</th><th>Статус</th><th>Основание</th><th>ID автора</th></tr></thead><tbody>
+{% for event in events %}<tr><td>{{ event.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ statuses[event.status] }}</td><td>{{ event.reason }}</td><td>{{ event.actor_id }}</td></tr>{% endfor %}</tbody></table></div></div></section>
+{% endblock %}

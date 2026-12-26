@@ -4,6 +4,11 @@
 <div class="row">
     <div class="col-md-8">
         <h2>Редактировать устройство</h2>
+        {% if tracked %}
+        <p class="alert alert-info">Устройство на складском учёте. Статус, местоположение и сотрудник меняются в разделе «Склад».
+            {% if warehouse_access %}<a href="{{ url_for('warehouse.device', device_id=device.id) }}">Открыть карточку</a>{% endif %}
+        </p>
+        {% endif %}
         
         <form method="POST">
             <div class="row">
@@ -27,19 +32,25 @@
                             <option value="ПК" {% if device.type == 'ПК' %}selected{% endif %}>Стационарный ПК</option>
                             <option value="Монитор" {% if device.type == 'Монитор' %}selected{% endif %}>Монитор</option>
                             <option value="Принтер" {% if device.type == 'Принтер' %}selected{% endif %}>Принтер</option>
+                            <option value="МФУ" {% if device.type == "МФУ" %}selected{% endif %}>МФУ</option>
                             <option value="Сканер" {% if device.type == 'Сканер' %}selected{% endif %}>Сканер</option>
                             <option value="Сервер" {% if device.type == 'Сервер' %}selected{% endif %}>Сервер</option>
                             <option value="Сетевое оборудование" {% if device.type == 'Сетевое оборудование' %}selected{% endif %}>Сетевое оборудование</option>
                             <option value="Телефон" {% if device.type == 'Телефон' %}selected{% endif %}>IP-телефон</option>
+                            <option value="Мини ПК" {% if device.type == 'Мини ПК' %}selected{% endif %}>Мини ПК</option>
+                            <option value="Одноплатный компьютер" {% if device.type == 'Одноплатный компьютер' %}selected{% endif %}>Одноплатный компьютер</option>
+                            {% if device.type not in ['Ноутбук', 'ПК', 'Монитор', 'Принтер', 'МФУ', 'Сканер', 'Сервер', 'Сетевое оборудование', 'Телефон', 'Мини ПК', 'Одноплатный компьютер', 'ИБП', 'Другое'] %}
+                            <option value="{{ device.type }}" selected>{{ device.type }} (текущий тип)</option>
+                            {% endif %}
                             <option value="ИБП" {% if device.type == 'ИБП' %}selected{% endif %}>Источник бесперебойного питания</option>
                             <option value="Другое" {% if device.type == 'Другое' %}selected{% endif %}>Другое</option>
                         </select>
                     </div>
                     
                     <div class="mb-3">
-                        <label for="serial_number" class="form-label">Серийный номер *</label>
+                        <label for="serial_number" class="form-label">Серийный номер</label>
                         <input type="text" class="form-control" id="serial_number" name="serial_number" 
-                               value="{{ device.serial_number }}" required>
+                               value="{{ device.serial_number or '' }}" placeholder="Если есть">
                     </div>
                 </div>
                 
@@ -58,7 +69,7 @@
                     
                     <div class="mb-3">
                         <label for="location" class="form-label">Местоположение *</label>
-                        <input type="text" class="form-control" id="location" name="location" 
+                        <input type="text" class="form-control" id="location" name="location" {% if tracked %}disabled{% endif %}
                                value="{{ device.location }}" required>
                     </div>
                 </div>
@@ -68,7 +79,7 @@
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label for="status" class="form-label">Статус *</label>
-                        <select class="form-select" id="status" name="status" required>
+                        <select class="form-select" id="status" name="status" {% if tracked %}disabled{% endif %} required>
                             <option value="В использовании" {% if device.status == 'В использовании' %}selected{% endif %}>В использовании</option>
                             <option value="На складе" {% if device.status == 'На складе' %}selected{% endif %}>На складе</option>
                             <option value="В ремонте" {% if device.status == 'В ремонте' %}selected{% endif %}>В ремонте</option>
@@ -80,10 +91,24 @@
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label for="assigned_to" class="form-label">Закреплено за</label>
-                        <input type="text" class="form-control" id="assigned_to" name="assigned_to" 
+                        <input type="text" class="form-control" id="assigned_to" name="assigned_to" {% if tracked %}disabled{% endif %}
                                value="{{ device.assigned_to or '' }}" placeholder="ФИО сотрудника">
                     </div>
                 </div>
+            </div>
+
+            <!-- Выбор организации (только для админов) -->
+            
+            <div class="mb-3">
+                <label for="organization_id" class="form-label">Организация</label>
+                <select class="form-select" id="organization_id" name="organization_id" {% if tracked %}disabled{% endif %} required>
+                    <option value="">Выберите организацию</option>
+                    {% for org in organizations %}
+                    <option value="{{ org.id }}" {% if org.id == device.organization_id %}selected{% endif %}>
+                        {{ org.name }}
+                    </option>
+                    {% endfor %}
+                </select>
             </div>
             
             <div class="mb-3">
@@ -92,7 +117,7 @@
             </div>
             
             <button type="submit" class="btn btn-primary">Сохранить изменения</button>
-            <a href="{{ url_for('devices') }}" class="btn btn-secondary">Отмена</a>
+            <a href="{{ url_for('devices.devices') }}" class="btn btn-secondary">Отмена</a>
         </form>
     </div>
 </div>

@@ -1,0 +1,34 @@
+{% extends 'base/base.html' %}
+{% from 'warehouse/fields.html' import text_input, amount, note %}
+{% block title %}Приёмка по закупке №{{ purchase.id }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><h1 class="h3 mb-0">{{ kind_label }} · закупка №{{ purchase.id }}</h1><a class="btn btn-outline-secondary" href="{{ url_for('expenses.purchase_detail', org_id=purchase.organization_id, purchase_id=purchase.id) }}">К закупке</a></div>
+<p>{{ purchase.title }}. Оформляется только физический приход, без автоматического изменения финансового статуса или суммы.</p>
+{% if kind in ('item', 'link') %}<form method="get" class="row g-2 mb-3 align-items-end">
+    <label class="col-12 col-md-8">Поиск по названию{% if kind == 'link' %} или серийному номеру{% endif %}<input class="form-control" name="q" value="{{ term }}" maxlength="100"></label><div class="col-auto"><button class="btn btn-outline-primary">Найти</button></div>
+</form><p class="small text-muted">Первые 100 подходящих записей. Уточните поиск, если нужной записи нет.</p>{% endif %}
+{% if (kind == 'item' and not items) or (kind == 'link' and not movements) %}<p>Подходящих записей нет.</p>{% else %}
+<form method="post" class="card p-3 p-md-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="key" value="{{ key }}">
+    <div class="row g-3">
+      {% if kind in ('device', 'new_item') %}<div class="col-12">{{ text_input('name', 'Название', required=true) }}</div>{% endif %}
+      {% if kind == 'device' %}
+      <div class="col-md-6">{{ text_input('type', 'Тип устройства', 50, true, hint='Ноутбук') }}</div>
+      <div class="col-md-6">{{ text_input('model', 'Модель', 100) }}</div><div class="col-md-6">{{ text_input('serial_number', 'Серийный номер', 100) }}</div>
+      <div class="col-md-6">{{ text_input('location', 'Место хранения', required=true, initial='Склад') }}</div>
+      {% elif kind == 'new_item' %}
+      <div class="col-md-6"><label for="category" class="form-label">Категория</label><select class="form-select" name="category" id="category">{% for key, label in categories.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+      <div class="col-md-6">{{ text_input('unit', 'Единица измерения', 20, true, 'шт.') }}</div>
+      <div class="col-md-6">{{ amount('quantity', 'Количество поступило', 1, 1) }}</div><div class="col-md-6">{{ amount('minimum', 'Минимальный остаток', 0) }}</div>
+      {% elif kind == 'item' %}
+      <div class="col-12"><label for="item_id" class="form-label">Расходник</label><select class="form-select" id="item_id" name="item_id" required><option value="">Выберите позицию</option>{% for item in items %}<option value="{{ item.id }}">{{ item.name }} · остаток {{ item.quantity }} {{ item.unit }}</option>{% endfor %}</select></div>
+      <div class="col-md-6">{{ amount('quantity', 'Количество поступило (в единицах позиции)', 1, 1) }}</div>
+      {% else %}
+      <p class="small text-muted mb-0">Остаток не изменится: связывается уже сделанная операция. Повторно привязать её нельзя.</p>
+      <div class="col-12"><label class="form-label" for="movement_id">Существующий приход</label><select class="form-select" id="movement_id" name="movement_id" required><option value="">Выберите приход</option>{% for movement in movements %}<option value="{{ movement.id }}">№{{ movement.id }} · {{ movement.device.name if movement.device_id else movement.item.name }} · {{ movement.created_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ movement.after }}</option>{% endfor %}</select></div>
+      {% endif %}
+      {% if kind != 'link' %}<div class="col-12">{{ note() }}</div>{% endif %}
+      <div class="col-12"><button class="btn btn-primary">{{ 'Подтвердить привязку' if kind == 'link' else 'Принять на склад' }}</button></div>
+    </div>
+</form>{% endif %}
+{% endblock %}

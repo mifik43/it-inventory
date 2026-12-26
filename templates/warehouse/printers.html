@@ -1,0 +1,26 @@
+{% extends 'warehouse/base.html' %}
+{% from 'warehouse/fields.html' import pagination %}
+{% block title %}Принтеры и картриджи{% endblock %}
+{% block warehouse_content %}
+<div class="stock-line mb-3">
+    <h2 class="h4">Принтеры и МФУ</h2>
+    {% if manage_devices %}<a href="{{ url_for('devices.add_device') }}">Добавить устройство</a>{% endif %}
+</div>
+<form class="d-flex gap-2 mb-3">
+    <input class="form-control" type="search" name="q" value="{{ term }}" maxlength="100" placeholder="Название, модель, адрес или серийный номер" aria-label="Поиск принтеров">
+    <button class="btn btn-outline-primary">Найти</button>
+</form>
+<div class="card">
+    {% for row in page.items %}
+    {% set event = events.get(row.id) %}
+    <a class="stock-row p-3" href="{{ url_for('warehouse.printer', device_id=row.id) }}">
+        <div><strong>{{ row.name }}</strong> · {{ row.model or row.type }}
+            <div class="small text-muted">{{ row.organization.name }} · {{ row.location }} · {{ row.serial_number or ('№' ~ row.id) }}</div>
+        </div>
+        <div>{{ row.status }}</div>
+        <div>{% if event %}{{ printer_actions[event.action] }}<div class="small">{{ moscow(event.created_at) }} МСК</div>{% else %}Нет записей{% endif %}</div>
+    </a>
+    {% else %}<p class="p-3 mb-0">Ничего не найдено. Проверьте фильтр и тип устройства в реестре. Подходят «Принтер», «МФУ», Printer и MFP.</p>{% endfor %}
+</div>
+{{ pagination(page, 'warehouse.printers', q=term) }}
+{% endblock %}

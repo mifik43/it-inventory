@@ -1,0 +1,85 @@
+{% extends 'helpdesk/base.html' %}
+{% from 'helpdesk/fields.html' import files, badges, priority_select, response, resolution_sla with context %}
+{% block title %}Заявка №{{ ticket.id }}{% endblock %}
+{% block desk_content %}
+<div class="desk-line mb-3">
+    <a href="{{ url_for('helpdesk.index') }}">← Заявки</a>
+    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.chats', ticket_id=ticket.id) }}">{{ 'Открыть чат поддержки' if ticket.status in active_statuses else 'Переписка заявки' }}</a>
+    {% if has_unread %}
+    <form method="post" action="{{ url_for('helpdesk.read', ticket_id=ticket.id) }}">
+        <input type="hidden" name="version" value="{{ events[-1].id }}">
+        <button class="btn btn-sm btn-outline-primary"><i class="bi bi-check2-all"></i> Отметить прочитанным</button>
+    </form>
+    {% endif %}
+</div>
+<div class="row g-3">
+    <aside class="col-xl-4 order-xl-last">
+        <div class="card p-3">
+            <div class="mb-3">{{ badges(ticket) }}</div>
+            <dl class="small">
+                <dt>Организация</dt><dd>{{ ticket.organization.name }}</dd>
+                {% if show_sites and ticket.site and ticket.site.organization_id == ticket.organization_id %}
+                <dt>Объект</dt><dd><a href="{{ url_for('sites.detail', site_id=ticket.site_id) }}">{{ ticket.site.name }}</a></dd>
+                {% endif %}
+                {% if show_devices and ticket.device and ticket.device.organization_id == ticket.organization_id %}
+                <dt>Устройство</dt><dd><a href="{{ url_for('devices.card', device_id=ticket.device_id) }}">{{ ticket.device.name }}</a> · {{ ticket.device.serial_number or ticket.device.location }}</dd>
+                {% endif %}
+                <dt>Заявитель</dt><dd>{{ 'Мониторинг устройств' if events and events[0].source == 'monitoring' else ticket.requester.display_name if ticket.requester else 'Удалён' }}</dd>
+                {% if ticket.contact %}<dt>Контакт</dt><dd>{{ ticket.contact }}</dd>{% endif %}
+                <dt>Исполнитель</dt><dd>{{ ticket.assignee.display_name if ticket.assignee else 'Не назначен' }}</dd>
+                <dt>Трудозатраты</dt><dd>{{ ticket.spent_minutes }} мин</dd>
+                <dt>Срок ответа</dt><dd>{{ moscow(ticket.response_due_at) }}</dd>
+                {% if ticket.first_response_at %}<dt>Первый ответ</dt><dd>{{ moscow(ticket.first_response_at) }}</dd>{% endif %}
+                {% if ticket.resolution_due_at %}<dt>Срок решения</dt><dd>{{ moscow(ticket.resolution_due_at) }}</dd>{% endif %}
+                {% if ticket.resolved_at %}<dt>Время решения</dt><dd>{{ moscow(ticket.resolved_at) }}</dd>{% endif %}
+            </dl>
+            <div class="small border-top pt-3">{{ response(ticket) }} · МСК</div>
+            <div class="small mt-1">{{ resolution_sla(ticket) }}</div>
+            {% if staff and ticket.status in active_statuses and not ticket.assignee_id %}
+            <form method="post" class="mt-3">
+                <input type="hidden" name="version" value="{{ events[-1].id }}">
+                <input type="hidden" name="assignee_id" value="{{ actor.id }}">
+                <input type="hidden" name="status" value="in_progress">
+                <button class="btn btn-primary w-100">Взять в работу</button>
+            </form>
+            {% endif %}
+        </div>
+    </aside>
+    <div class="col-xl-8">
+        <article class="card p-3 p-md-4">
+            <h1 class="h4">№{{ ticket.id }} · {{ ticket.title }}</h1>
+            <p class="desk-text mb-0">{{ ticket.description }}</p>
+            {% if ticket.resolution %}
+            <div class="desk-answer mt-3">
+                <strong>Решение</strong>
+                <div class="desk-text">{{ ticket.resolution }}</div>
+                {% if can_article %}<a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('articles.add_article', ticket_id=ticket.id) }}">Подготовить статью</a>{% endif %}
+            </div>
+            {% endif %}
+        </article>
+        <h2 class="h5 mt-4">История заявки</h2>
+        <div class="card mb-3">
+            {% for event in events %}
+            <article class="desk-event p-3">
+                <div class="desk-line small">
+                    <strong>{{ 'Мониторинг устройств' if event.source == 'monitoring' else event.author.display_name if event.author else 'Пользователь удалён' }}</strong>
+                    <span class="text-muted">{{ moscow(event.created_at) }} МСК</span>
+                </div>
+                {% if event.changes %}<div class="desk-text small text-muted mt-1">{{ event.changes }}</div>{% endif %}
+                {% if event.minutes %}<div class="small text-muted">Затрачено {{ event.minutes }} мин</div>{% endif %}
+                {% if event.comment %}<p class="desk-text mt-2 mb-0">{{ event.comment }}</p>{% endif %}
+                {% if event.resolution %}<div class="desk-text desk-answer mt-2">{{ event.resolution }}</div>{% endif %}
+                {% for f in event.attachments %}
+                <a class="d-block mt-2" href="{{ url_for('helpdesk.download', ticket_id=ticket.id, file_id=f.id) }}">
+                    <i class="bi bi-paperclip"></i> {{ f.filename }} · {{ f.size_bytes|filesizeformat }}
+                </a>
+                {% endfor %}
+            </article>
+            {% endfor %}
+        </div>
+        {% if ticket.status != 'closed' or staff %}
+        {% include 'helpdesk/reply.html' %}
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

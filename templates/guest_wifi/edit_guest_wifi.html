@@ -23,6 +23,13 @@
                     </div>
                     
                     <div class="mb-3">
+                        <label for="organization_id" class="form-label">Организация в системе{% if not is_global_wifi_admin %} *{% endif %}</label>
+                        <select class="form-select" id="organization_id" name="organization_id" {% if not is_global_wifi_admin %}required{% endif %}>
+                            {% if is_global_wifi_admin %}<option value="" {% if not wifi.organization_id %}selected{% endif %}>Без организации</option>{% endif %}
+                            {% for org in organizations %}<option value="{{ org.id }}" {% if org.id == wifi.organization_id %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="mb-3">
                         <label for="organization" class="form-label">Обслуживающая организация</label>
                         <input type="text" class="form-control" id="organization" name="organization" value="{{ wifi.organization or '' }}">
                     </div>

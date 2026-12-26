@@ -53,7 +53,7 @@
     <!-- Контейнер для графа -->
     <div class="card">
         <div class="card-body">
-            <div id="graph-container" style="width: 100%; height: 700px; border: 1px solid #ddd; border-radius: 5px; background: #f8f9fa;"></div>
+            <div id="graph-container" data-ui="width-100pct-height-700px-border-1px-solid-ddd-border-radius-5px-background-f8f9fa"></div>
         </div>
     </div>
 
@@ -62,12 +62,12 @@
         <div class="card-body">
             <h6>Легенда</h6>
             <div class="d-flex flex-wrap gap-3">
-                <span><span class="badge bg-success" style="width: 20px; height: 20px; display: inline-block;"></span> Активное устройство</span>
-                <span><span class="badge bg-danger" style="width: 20px; height: 20px; display: inline-block;"></span> Неактивное устройство</span>
-                <span><span class="badge bg-primary" style="width: 20px; height: 20px; display: inline-block;"></span> Шлюз/Маршрутизатор</span>
-                <span><span class="badge bg-warning" style="width: 20px; height: 20px; display: inline-block;"></span> Коммутатор</span>
-                <span><span class="badge bg-info" style="width: 20px; height: 20px; display: inline-block;"></span> Рабочая станция</span>
-                <span><span class="badge bg-secondary" style="width: 20px; height: 20px; display: inline-block;"></span> Неизвестное</span>
+                <span><span class="badge bg-success" data-ui="width-20px-height-20px-display-inline-block"></span> Активное устройство</span>
+                <span><span class="badge bg-danger" data-ui="width-20px-height-20px-display-inline-block"></span> Неактивное устройство</span>
+                <span><span class="badge bg-primary" data-ui="width-20px-height-20px-display-inline-block"></span> Шлюз/Маршрутизатор</span>
+                <span><span class="badge bg-warning" data-ui="width-20px-height-20px-display-inline-block"></span> Коммутатор</span>
+                <span><span class="badge bg-info" data-ui="width-20px-height-20px-display-inline-block"></span> Рабочая станция</span>
+                <span><span class="badge bg-secondary" data-ui="width-20px-height-20px-display-inline-block"></span> Неизвестное</span>
                 <span><i class="bi bi-arrow-right"></i> Сетевое соединение</span>
             </div>
         </div>
@@ -265,16 +265,5 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 
-<style>
-#graph-container canvas {
-    width: 100% !important;
-    height: 100% !important;
-}
-.btn-group .btn {
-    margin-right: 2px;
-}
-.vis-network {
-    outline: none;
-}
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/network_scan/network_graph.css') }}">
 {% endblock %}

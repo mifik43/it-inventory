@@ -1,0 +1,124 @@
+{% extends "base/base.html" %}
+
+{% block title %}Дашборд организации{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <header class="mb-4">
+        <h1 class="h3 mb-1">Обзор организации</h1>
+        <p class="text-muted mb-0">{{ organization.name if organization else 'Организация не назначена' }}</p>
+    </header>
+
+    <nav class="card mb-4" aria-label="Быстрые действия">
+        <div class="card-body d-flex flex-wrap gap-2">
+            {% for action in quick_actions|default([]) %}
+            <a class="btn btn-outline-primary" href="{{ url_for(action.endpoint) }}">
+                <i class="bi {{ action.icon }} me-1" aria-hidden="true"></i>{{ action.label }}
+            </a>
+            {% endfor %}
+        </div>
+    </nav>
+
+    {% include 'dashboard/favorites.html' %}
+    {% include 'dashboard/reminders.html' %}
+
+    <div class="row g-3 mb-4">
+        {% if dashboard_access.devices %}<div class="col-6 col-xl-3">
+            <div class="card h-100"><div class="card-body">
+                <div class="small text-muted">Устройства</div>
+                <div class="h3 mb-0">{{ devices_count }}</div>
+            </div></div>
+        </div>{% endif %}
+        {% if dashboard_access.providers %}<div class="col-6 col-xl-3">
+            <div class="card h-100"><div class="card-body">
+                <div class="small text-muted">Активные провайдеры</div>
+                <div class="h3 mb-0">{{ active_providers_count }}</div>
+            </div></div>
+        </div>{% endif %}
+        {% if dashboard_access.guest_wifi %}<div class="col-6 col-xl-3">
+            <div class="card h-100"><div class="card-body">
+                <div class="small text-muted">Точки гостевого Wi-Fi</div>
+                <div class="h3 mb-0">{{ active_wifi_count }}<span class="fs-6 text-muted"> / {{ total_wifi_count }}</span></div>
+            </div></div>
+        </div>{% endif %}
+        {% if dashboard_access.cubes %}<div class="col-6 col-xl-3">
+            <div class="card h-100"><div class="card-body">
+                <div class="small text-muted">Лицензии программ</div>
+                <div class="h3 mb-0">{{ cubes_count }}</div>
+            </div></div>
+        </div>{% endif %}
+    </div>
+
+    <div class="row g-3">
+        {% if dashboard_access.devices %}<div class="col-lg-6">
+            <section class="card h-100">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h2 class="h6 mb-0">Последние устройства</h2>
+                    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('devices.devices') }}">Открыть устройства</a>
+                </div>
+                <div class="table-responsive"><table class="table table-sm mb-0">
+                    <thead><tr><th>Название</th><th>Тип</th><th>Статус</th><th>Место</th></tr></thead>
+                    <tbody>
+                    {% for device in recent_devices %}
+                        <tr><td>{{ device.name }}</td><td>{{ device.type }}</td><td>{{ device.status }}</td><td>{{ device.location }}</td></tr>
+                    {% else %}
+                        <tr><td colspan="4" class="text-muted text-center py-3">Устройств пока нет</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table></div>
+            </section>
+        </div>{% endif %}
+
+        {% if dashboard_access.providers %}<div class="col-lg-6">
+            <section class="card h-100">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h2 class="h6 mb-0">Активные провайдеры</h2>
+                    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('providers.providers') }}">Открыть список</a>
+                </div>
+                <div class="list-group list-group-flush">
+                {% for provider in active_providers %}
+                    <div class="list-group-item">
+                        <div class="fw-semibold">{{ provider.name }}</div>
+                        <div class="small text-muted">{{ provider.service_type }} · {{ provider.object_location }}</div>
+                    </div>
+                {% else %}
+                    <div class="list-group-item text-muted text-center py-3">Активных провайдеров нет</div>
+                {% endfor %}
+                </div>
+            </section>
+        </div>{% endif %}
+
+        {% if dashboard_access.guest_wifi %}<div class="col-lg-6">
+            <section class="card h-100">
+                <div class="card-header"><h2 class="h6 mb-0">Точки гостевого Wi-Fi</h2></div>
+                <div class="list-group list-group-flush">
+                {% for wifi in recent_wifi %}
+                    <div class="list-group-item d-flex justify-content-between gap-3">
+                        <span>{{ wifi.city }}{% if wifi.ssid %} · {{ wifi.ssid }}{% endif %}</span>
+                        <span class="badge {{ 'bg-success' if wifi.status == 'Активен' else 'bg-secondary' }}">{{ wifi.status }}</span>
+                    </div>
+                {% else %}
+                    <div class="list-group-item text-muted text-center py-3">Точек Wi-Fi нет</div>
+                {% endfor %}
+                </div>
+            </section>
+        </div>{% endif %}
+
+        {% if dashboard_access.shifts %}<div class="col-lg-6">
+            <section class="card h-100">
+                <div class="card-header"><h2 class="h6 mb-0">Мои ближайшие смены</h2></div>
+                <div class="list-group list-group-flush">
+                {% for shift in upcoming_shifts %}
+                    <div class="list-group-item d-flex justify-content-between gap-3">
+                        <span>{{ shift.user.username if shift.user else shift.employee_name or 'Сотрудник не указан' }}</span>
+                        <span>{{ shift.shift_date.strftime('%d.%m.%Y') }} · {{ shift.shift_type }}</span>
+                    </div>
+                {% else %}
+                    <div class="list-group-item text-muted text-center py-3">Ближайших смен нет</div>
+                {% endfor %}
+                </div>
+            </section>
+        </div>{% endif %}
+    </div>
+</div>
+{% endblock %}

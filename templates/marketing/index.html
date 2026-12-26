@@ -1,0 +1,59 @@
+{% extends 'marketing/base.html' %}
+{% from 'marketing/card.html' import item with context %}
+{% block title %}Реклама · Контент-план{% endblock %}
+{% block marketing_content %}
+<header class="marketing-line mb-4"><div><h1 class="h3 mb-1">Контент-план</h1><p class="text-muted mb-0">От идеи до размещения. Даты и время по Москве; показатели по выбранным фильтрам.</p></div>
+{% if manager %}<a class="btn btn-primary" href="{{ url_for('marketing.content_create', organization_id=active_campaign.organization_id if active_campaign else filters.org or none, campaign_id=active_campaign.id if active_campaign else none) }}"><i class="bi bi-plus-lg"></i> Новый материал</a>{% endif %}</header>
+<p class="alert alert-info py-2 small">План и ручная отметка не отправляют посты. Для согласованных текстов Telegram и MAX доступен отдельный центр публикаций.</p>
+<div class="marketing-metrics mb-4">
+    <a class="card p-3 text-decoration-none" href="{{ url_for('marketing.index', view='list', **dict(filters,status='review',overdue='')) }}"><small>На согласовании</small><strong class="h3 mb-0">{{ counts.get('review',0) }}</strong></a>
+    <a class="card p-3 text-decoration-none" href="{{ url_for('marketing.index', view='list', **dict(filters,status='',overdue='1')) }}"><small>Просрочено</small><strong class="h3 text-danger mb-0">{{ overdue_count }}</strong></a>
+    <a class="card p-3 text-decoration-none" href="{{ url_for('marketing.index', view='list', **dict(filters,status='planned',overdue='')) }}"><small>Запланировано</small><strong class="h3 mb-0">{{ counts.get('planned',0) }}</strong></a>
+    <a class="card p-3 text-decoration-none" href="{{ url_for('marketing.index', view='list', **dict(filters,status='published',overdue='')) }}"><small>Опубликовано</small><strong class="h3 text-success mb-0">{{ counts.get('published',0) }}</strong></a>
+</div>
+<div class="marketing-line mb-3">
+    <nav class="btn-group" aria-label="Вид контент-плана">
+    {% for key, label in [('board','Доска'),('calendar','Календарь'),('list','Список')] %}
+        <a class="btn {{ 'btn-primary' if view == key else 'btn-outline-secondary' }}" href="{{ url_for('marketing.index', view=key, **filters) }}">{{ label }}</a>
+    {% endfor %}
+    </nav>
+</div>
+<form method="get" class="card p-3 mb-3">
+    <input type="hidden" name="view" value="{{ view }}">
+    {% if view == 'calendar' %}<input type="hidden" name="month" value="{{ month }}">{% endif %}
+    <div class="marketing-filter">
+        <label class="form-label">Поиск<input class="form-control" name="q" type="search" value="{{ filters.q }}" placeholder="Тема, бриф, текст" maxlength="100"></label>
+        <label class="form-label">Организация<select class="form-select" name="org"><option value="">Текущая область</option>{% for o in organizations %}<option value="{{ o.id }}" {% if filters.org == o.id|string %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
+        <label class="form-label">Кампания<select class="form-select" name="campaign_id"><option value="">Все кампании</option>{% for c in campaign_choices %}<option value="{{ c.id }}" {% if filters.campaign_id == c.id|string %}selected{% endif %}>{{ c.name }} · {{ c.organization.name }}</option>{% endfor %}</select></label>
+        <label class="form-label">Канал<select class="form-select" name="channel"><option value="">Все каналы</option>{% for k,v in channels.items() %}<option value="{{ k }}" {% if filters.channel == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+        <label class="form-label">Статус<select class="form-select" name="status"><option value="">Все статусы</option>{% for k,v in states.items() %}<option value="{{ k }}" {% if filters.status == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+        <label class="form-label">Ответственный<select name="owner" class="form-select"><option value="">Все</option><option value="mine" {% if filters.owner=='mine' %}selected{% endif %}>Мои материалы</option><option value="free" {% if filters.owner=='free' %}selected{% endif %}>Без ответственного</option></select></label>
+    </div>
+    <div class="d-flex align-items-center gap-3 flex-wrap"><label class="form-check"><input class="form-check-input" type="checkbox" name="overdue" value="1" {% if filters.overdue %}checked{% endif %}> Просроченные</label><button class="btn btn-outline-primary">Найти</button><a href="{{ url_for('marketing.index',view=view) }}">Сбросить</a></div>
+</form>
+{% if view == 'board' %}
+<div class="marketing-board" aria-label="Доска материалов">
+    {% for state, rows in columns %}<section class="marketing-column">
+        <h2 class="h6 mb-3">{{ states[state] }} <span class="badge bg-secondary">{{ counts.get(state,0) }}</span></h2>
+        {% for row in rows %}{{ item(row) }}{% else %}<p class="text-muted small">Нет материалов</p>{% endfor %}
+        {% if counts.get(state,0) > rows|length %}<a class="small" href="{{ url_for('marketing.index',view='list', **dict(filters,status=state)) }}">Все {{ counts[state] }} →</a>{% endif %}
+    </section>{% endfor %}
+</div>
+{% elif view == 'list' %}
+<div class="card p-3"><p class="small text-muted">Найдено материалов: {{ page.total }}</p>
+    {% for row in page.items %}<div class="marketing-list-row"><span class="badge bg-secondary align-self-start">{{ states[row.status] }}</span>{{ item(row) }}</div>{% else %}<p class="text-muted text-center p-4">Нет материалов по выбранным условиям.</p>{% endfor %}
+    <nav class="marketing-line mt-3">{% if page.has_prev %}<a href="{{ url_for('marketing.index',view='list',page=page.prev_num,**filters) }}">← Назад</a>{% endif %}<span>Страница {{ page.page }} из {{ page.pages or 1 }}</span>{% if page.has_next %}<a href="{{ url_for('marketing.index',view='list',page=page.next_num,**filters) }}">Вперёд →</a>{% endif %}</nav>
+</div>
+{% else %}
+<div class="marketing-line mb-3"><a class="btn btn-outline-secondary" href="{{ url_for('marketing.index',view='calendar',month=previous,**filters) }}">← Предыдущий</a><strong>{{ month }}</strong><a class="btn btn-outline-secondary" href="{{ url_for('marketing.index',view='calendar',month=next_month,**filters) }}">Следующий →</a></div>
+{% if truncated %}<p class="alert alert-warning">Показано 500 материалов. Сузьте фильтры, чтобы увидеть остальные.</p>{% endif %}
+<div class="marketing-calendar">
+    {% for label in ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'] %}<div class="calendar-weekday">{{ label }}</div>{% endfor %}
+    {% for week in weeks %}{% for day in week %}<section class="calendar-day {{ 'calendar-outside' if day.strftime('%Y-%m') != month else '' }} {{ 'calendar-today' if day == today else '' }} {% if not days.get(day) %}calendar-empty{% endif %}">
+        <time datetime="{{ day.isoformat() }}">{{ day.strftime('%d.%m') }}</time>
+        {% for row, kind in days.get(day,[]) %}<a class="calendar-item {{ 'calendar-plan' if kind == 'plan' else 'calendar-due' }}" href="{{ url_for('marketing.content_detail',content_id=row.id) }}"><small>{{ row.planned_at.strftime('%H:%M') if kind=='plan' else 'Срок' }} · {{ channels[row.channel] }} · {{ states[row.status] }}</small><span>{{ row.title }}</span></a>{% endfor %}
+    </section>{% endfor %}{% endfor %}
+</div>
+<p class="small text-muted mt-3">Синий: запланированная дата размещения. Жёлтый: срок подготовки. Отмена и публикация отображаются в карточке.</p>
+{% endif %}
+{% endblock %}

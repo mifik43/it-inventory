@@ -1,0 +1,27 @@
+{% extends 'base/base.html' %}
+{% from 'ipam/form.html' import settings with context %}
+{% block title %}IPAM · Подсети{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3"><i class="bi bi-diagram-3 me-2"></i>IPAM · Подсети</h1>
+{% if manage and orgs %}
+<details class="card p-3 mb-3" {% if request.method == 'POST' or not rows and not term %}open{% endif %}>
+    <summary class="fw-bold">Добавить подсеть</summary>
+    {{ settings(csrf, orgs=orgs) }}
+</details>
+{% endif %}
+<form class="input-group mb-3">
+    <input class="form-control" name="q" value="{{ term }}" placeholder="Название, организация, VLAN или IP внутри подсети" aria-label="Поиск подсети">
+    <button class="btn btn-primary">Найти</button>
+    {% if term %}<a class="btn btn-outline-secondary" href="{{ url_for('ipam.index') }}">Сбросить</a>{% endif %}
+</form>
+<div class="list-group">
+    {% for row in rows %}
+    <a class="list-group-item list-group-item-action py-3" href="{{ url_for('ipam.detail', subnet_id=row.id, ip=address) }}">
+        <div class="d-flex justify-content-between flex-wrap gap-2 text-break">
+            <strong>{{ row.name }}</strong><span class="font-monospace">{{ row.cidr }}</span>
+        </div>
+        <div class="small text-muted">{{ row.organization.name }} · VLAN {{ row.vlan or '—' }} · Шлюз {{ row.gateway or '—' }}</div>
+    </a>
+    {% else %}<p class="text-muted">Подсетей не найдено.</p>{% endfor %}
+</div>
+{% endblock %}

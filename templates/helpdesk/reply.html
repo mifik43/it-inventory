@@ -1,0 +1,54 @@
+<form method="post" enctype="multipart/form-data" class="card p-3">
+    <input type="hidden" name="version" value="{{ events[-1].id }}">
+    <div class="row g-3">
+        {% if staff and ticket.status in active_statuses %}
+        <div class="col-md-6">
+            <label class="form-label" for="assignee">Исполнитель</label>
+            <select class="form-select" name="assignee_id" id="assignee">
+                <option value="">Не назначен</option>
+                {% if ticket.assignee_id and ticket.assignee not in technicians %}
+                <option selected value="{{ ticket.assignee_id }}">{{ ticket.assignee.display_name }} · недоступен</option>
+                {% endif %}
+                {% for person in technicians %}
+                <option value="{{ person.id }}" {% if person.id == ticket.assignee_id %}selected{% endif %}>{{ person.display_name }}{% if person.id == actor.id %} (я){% endif %}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label" for="priority">Приоритет</label>
+            {{ priority_select(ticket.priority) }}
+        </div>
+        {% endif %}
+        {% if transitions %}
+        <div class="col-md-6">
+            <label class="form-label" for="status">Статус</label>
+            <select class="form-select" id="status" name="status">
+                {% if ticket.status != 'closed' %}<option value="">Оставить текущий</option>{% endif %}
+                {% for key in transitions %}
+                <option value="{{ key }}" {% if request.form.get('status') == key %}selected{% endif %}>{{ 'Вернуть в работу' if key == 'in_progress' and ticket.status not in active_statuses else statuses[key] }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+        {% if staff %}
+        <div class="col-md-6">
+            <label class="form-label" for="minutes">Добавить минут работы</label>
+            <input class="form-control" type="number" min="0" max="1440" id="minutes" name="minutes" value="{{ request.form.get('minutes', '') }}">
+        </div>
+        {% endif %}
+        <div class="col-12">
+            <label class="form-label" for="comment">Комментарий</label>
+            <textarea class="form-control" rows="3" maxlength="10000" id="comment" name="comment">{{ request.form.get('comment', '') }}</textarea>
+            {% if ticket.status == 'waiting' and actor.id == ticket.requester_id %}<div class="form-text">Ваш ответ вернёт заявку в работу.</div>{% endif %}
+            {% if ticket.status not in active_statuses %}<div class="form-text">При возврате в работу укажите причину.</div>{% endif %}
+        </div>
+        {% if staff and 'resolved' in transitions %}
+        <div class="col-12">
+            <label class="form-label" for="resolution">Решение для статуса «Решена»</label>
+            <textarea class="form-control" rows="3" maxlength="10000" id="resolution" name="resolution">{{ request.form.get('resolution', '') }}</textarea>
+        </div>
+        {% endif %}
+        <div class="col-12">{{ files() }}</div>
+        <div class="col-12"><button class="btn btn-primary">Сохранить и уведомить</button></div>
+    </div>
+</form>

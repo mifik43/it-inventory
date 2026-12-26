@@ -1,0 +1,100 @@
+{% extends 'warehouse/base.html' %}
+{% from 'warehouse/fields.html' import balance, amount, text_input, note, pagination %}
+{% block title %}{{ source.name }} · Склад{% endblock %}
+{% block warehouse_content %}
+{% set device = kind == 'device' %}
+<div class="row g-3">
+    <div class="col-xl-5">
+        <section class="card p-3 p-md-4">
+            <div class="small text-muted mb-1">{{ source.organization.name }} · {{ source.type if device else categories[source.category] }}</div>
+            <h2 class="h4">{{ source.name }}</h2>
+            {% if device and is_printer(source) %}<a href="{{ url_for('warehouse.printer', device_id=source.id) }}">Картриджи и заправки →</a>{% endif %}
+            {% if device %}
+            <p class="text-muted">{{ source.model or '' }} · {{ source.serial_number or 'Без серийного номера' }}</p>
+            <div><strong>{{ source.status }}</strong> · {{ source.location }}</div>
+            {% if source.assigned_to %}<div class="mt-1">Закреплено за {{ source.assigned_to }}</div>{% endif %}
+            {% if holder_id %}<a href="{{ url_for('warehouse.index', tab='devices', employee_id=holder_id) }}">Вся техника сотрудника →</a>{% endif %}
+            {% for site in sites %}
+            <a class="mt-1" href="{{ url_for('sites.detail', site_id=site.id) }}">{{ site.name }}{% if site.archived %} · архив{% endif %}</a>
+            {% endfor %}
+            <a class="mt-2" href="{{ url_for('devices.card', device_id=source.id) }}">Карточка устройства →</a>
+            {% if qr_access %}<a class="small" href="{{ url_for('inventory.device', device_id=source.id, _anchor='device-labels') }}">Инвентарные наклейки</a>{% endif %}
+            {% else %}
+            <div>{{ balance(source) }}</div>
+            {% endif %}
+            {% include 'expenses/receipt_links.html' %}
+        </section>
+        {% if device and sites|length > 1 %}
+        <p class="alert alert-warning mt-3">Оставьте одну привязку в паспортах объектов, чтобы начать складской учёт.</p>
+        {% elif action %}
+        <section class="card p-3 p-md-4 mt-3">
+            <h3 class="h5 mb-3">Операция</h3>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                {% for key in choices %}
+                <a class="btn btn-sm {{ 'btn-primary' if action == key else 'btn-outline-secondary' }}"
+                   href="{{ request.path }}?action={{ key }}">{{ actions[key] }}</a>
+                {% endfor %}
+            </div>
+            {% if action == 'issue' and not people %}
+            <p class="mb-0">В организации нет активных сотрудников.</p>
+            {% elif action == 'transfer' and not destinations %}
+            <p class="mb-0">В организации нет действующих объектов. Создайте паспорт объекта для перемещения.</p>
+            {% else %}
+            <form method="post">
+                <input type="hidden" name="version" value="{{ version }}">
+                <input type="hidden" name="action" value="{{ action }}">
+                {% if action == 'register' %}<p>Текущие статус, местоположение и сотрудник сохранятся.</p>{% endif %}
+                {% if action == 'issue' %}
+                <div class="mb-3">
+                    <label class="form-label" for="employee_id">Получатель</label>
+                    <select class="form-select" name="employee_id" id="employee_id" required>
+                        <option value="">Выберите сотрудника</option>
+                        {% for person in people %}
+                        <option value="{{ person.id }}" {% if person.id|string == request.form.get('employee_id') %}selected{% endif %}>{{ person.display_name }} · {{ person.username }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+                {% if device %}
+                    {% if action == 'transfer' %}
+                    <div class="mb-3">
+                        <label class="form-label" for="site_id">Объект назначения</label>
+                        <select class="form-select" name="site_id" id="site_id" required>
+                            <option value="">Выберите объект</option>
+                            {% for site in destinations %}<option value="{{ site.id }}">{{ site.name }}</option>{% endfor %}
+                        </select>
+                        <div class="form-text">Перемещение обновит привязку в паспорте. Сотрудник сохранится.</div>
+                    </div>
+                    {% endif %}
+                    {% if action not in ['register', 'retire'] %}
+                    <div class="mb-3">{{ text_input('location', 'Местоположение после операции', hint='Название объекта' if action == 'transfer' else source.location) }}</div>
+                    {% endif %}
+                    {% if source.assigned_to and action in ['repair', 'return', 'retire'] %}
+                    <p class="text-muted">Устройство будет снято с сотрудника.</p>
+                    {% endif %}
+                {% elif action == 'minimum' %}
+                <div class="mb-3">{{ amount('minimum', 'Новый минимум, ' ~ source.unit, source.minimum) }}</div>
+                {% else %}
+                <div class="mb-3">{{ amount('quantity', 'Количество, ' ~ source.unit, 1, 1) }}</div>
+                {% endif %}
+                <div class="mb-3">{{ note(action in ['repair', 'retire']) }}</div>
+                {% if action == 'retire' %}
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" name="confirm" id="confirm" value="1" required>
+                    <label class="form-check-label" for="confirm">Подтверждаю списание{% if device %}. Вернуть устройство в работу будет нельзя{% endif %}.</label>
+                </div>
+                {% endif %}
+                <button class="btn {{ 'btn-danger' if action == 'retire' else 'btn-primary' }}">Оформить · {{ actions[action] }}</button>
+            </form>
+            {% endif %}
+        </section>
+        {% endif %}
+    </div>
+    <div class="col-xl-7">
+        <h2 class="h5 mt-2">История движения · {{ page.total }}</h2>
+        {% include 'warehouse/events.html' %}
+        {% if device %}{{ pagination(page, 'warehouse.device', device_id=source.id) }}
+        {% else %}{{ pagination(page, 'warehouse.item', item_id=source.id) }}{% endif %}
+    </div>
+</div>
+{% endblock %}

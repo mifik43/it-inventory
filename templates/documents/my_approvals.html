@@ -1,0 +1,68 @@
+{% extends "base/base.html" %}
+
+{% block title %}Мои согласования{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h1><i class="bi bi-inbox me-2"></i>Документы, ожидающие моего согласования</h1>
+            <p class="text-muted mb-0">Всего: {{ steps|length }}</p>
+        </div>
+        <a href="{{ url_for('documents.index') }}" class="btn btn-secondary">
+            <i class="bi bi-arrow-left"></i> К документам
+        </a>
+    </div>
+
+    {% if steps %}
+    <div class="card shadow">
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Документ</th>
+                            <th>Шаг</th>
+                            <th>Автор</th>
+                            <th>Приоритет</th>
+                            <th>Дата</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for step in steps %}
+                        <tr>
+                            <td>
+                                <strong>{{ step.route.document.title }}</strong>
+                                {% if step.route.document.document_number %}
+                                <br><small class="text-muted">№ {{ step.route.document.document_number }}</small>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <span class="badge bg-warning">{{ step.order_index + 1 }}-й шаг</span>
+                            </td>
+                            <td>{{ step.route.document.author.username }}</td>
+                            <td>{{ step.route.document.priority }}</td>
+                            <td><small>{{ step.created_at.strftime('%d.%m.%Y %H:%M') }}</small></td>
+                            <td>
+                                <a href="{{ url_for('documents.view', doc_id=step.route.document.id) }}"
+                                   class="btn btn-sm btn-primary">
+                                    <i class="bi bi-eye"></i> Открыть
+                                </a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% else %}
+    <div class="alert alert-success text-center py-5">
+        <i class="bi bi-check-circle display-1 d-block mb-3 text-success"></i>
+        <h4>У вас нет документов на согласовании</h4>
+        <p class="text-muted">Все задачи выполнены!</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,66 @@
+{% extends 'inventory/base.html' %}
+{% from 'inventory/fields.html' import pagination %}
+{% block title %}Наклейки{% endblock %}
+{% block inventory_content %}
+<h1 class="h3">Генератор QR и штрихкодов{% if site %} · {{ site.name }}{% endif %}</h1>
+<p>Выберите формат и устройства из базы. Оба кода подходят для сверки в разделе «Инвентаризация».</p>
+<form method="get" class="d-flex flex-wrap gap-2 mb-4">
+    {% if site %}<input type="hidden" name="site_id" value="{{ site.id }}">{% endif %}
+    <input class="form-control flex-fill w-auto" type="search" name="q" value="{{ term }}" maxlength="100" placeholder="Номер IT, название, серийный номер, IP или MAC" aria-label="Поиск устройства">
+    <button class="btn btn-outline-primary" type="submit">Найти</button>
+    {% if term %}<a class="btn btn-link" href="{{ url_for('inventory.labels', site_id=site.id if site else none) }}">Сбросить</a>{% endif %}
+</form>
+{% if page.items %}
+<form method="post" action="{{ url_for('inventory.print_labels') }}">
+    <fieldset class="mb-4">
+        <legend class="h5">Формат наклейки</legend>
+        <div class="inv-grid">
+            {% for kind, title, hint in [('qr', 'QR-код', 'Открывает карточку с телефона. Проверьте доступ к ' ~ origin),
+                                         ('code128', 'Штрихкод Code 128', 'Содержит номер устройства для сканера. Работает и при смене адреса сайта.')] %}
+            <label class="card inv-format p-3">
+                <input class="form-check-input flex-shrink-0" type="radio" name="format" value="{{ kind }}" {% if loop.first %}checked{% endif %}>
+                <img src="{{ url_for('inventory.png', device_id=page.items[0].id, kind=kind) }}" alt="Образец {{ title }}">
+                <span><strong>{{ title }}</strong><br><small class="text-muted">{{ hint }}</small></span>
+            </label>
+            {% endfor %}
+        </div>
+    </fieldset>
+    <div class="inv-line mb-3">
+        <label><input id="select-page" class="form-check-input me-2" type="checkbox">Все на странице ({{ page.items|length }} из {{ page.total }})</label>
+        <button type="submit" class="btn btn-primary">Печать выбранных <span id="label-count"></span></button>
+    </div>
+    <div class="card">
+        {% for device in page.items %}
+        <div class="inv-line inv-row px-3">
+            <label class="d-flex gap-3 align-items-center flex-grow-1 py-3">
+                <input class="form-check-input flex-shrink-0" type="checkbox" name="device_id" value="{{ device.id }}">
+                <span><strong>{{ device.name }}</strong> · {{ tag(device.id) }}<br>
+                    <small class="text-muted">{{ device.organization.name }} · {{ device.location }} · {{ device.status }} · {{ device.serial_number or 'Без серийного номера' }}</small>
+                </span>
+            </label>
+            <a href="{{ url_for('inventory.device', device_id=device.id) }}" class="py-2">Карточка →</a>
+        </div>
+        {% endfor %}
+    </div>
+</form>
+{% else %}<p class="text-muted">Устройства не найдены.</p>{% endif %}
+{{ pagination(page, 'inventory.labels', q=term, site_id=site.id if site else none) }}
+{% endblock %}
+{% block scripts %}
+{% if page.items %}
+<script>
+    const selectPage = document.getElementById('select-page');
+    const boxes = Array.from(selectPage.form.querySelectorAll('[name=device_id]'));
+    function updateLabels() {
+        const count = boxes.filter(box => box.checked).length;
+        selectPage.checked = count === boxes.length;
+        selectPage.indeterminate = count > 0 && count < boxes.length;
+        document.getElementById('label-count').textContent = '(' + count + ')';
+        selectPage.form.querySelector('button').disabled = count === 0;
+    }
+    selectPage.addEventListener('change', () => boxes.forEach(box => box.checked = selectPage.checked));
+    selectPage.form.addEventListener('change', updateLabels);
+    window.addEventListener('pageshow', updateLabels);
+</script>
+{% endif %}
+{% endblock %}

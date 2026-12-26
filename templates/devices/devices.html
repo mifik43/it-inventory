@@ -1,36 +1,45 @@
 {% extends "base/base.html" %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-4">
     <h2>Список устройств</h2>
-    {% if session.role == 'admin' %}
-        <a href="{{ url_for('devices.add_device') }}" class="btn btn-primary">Добавить устройство</a>
-    {% endif %}
-</div>
-
-<form method="GET" action="{{ url_for('devices.search') }}" class="mb-4">
-    <div class="input-group">
-        <input type="text" name="q" class="form-control" placeholder="Поиск по названию, модели, серийному номеру или сотруднику..." 
-               value="{{ search_query or '' }}">
-        <button class="btn btn-outline-secondary" type="submit">Найти</button>
-    </div>
-</form>
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <h2><i class="bi bi-pc-display me-2"></i>Устройства</h2>
-    <div>
+    <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-outline-primary" href="{{ url_for('devices.connections') }}">Подключения · RDP, SSH, VNC</a>
+        {% if availability_access %}<a class="btn btn-outline-primary" href="{{ url_for('availability.index', q=search_query) }}"><i class="bi bi-activity"></i> Доступность</a>{% endif %}
+        {% if qr_access %}<a class="btn btn-outline-primary" href="{{ url_for('inventory.labels', q=search_query) }}"><i class="bi bi-qr-code"></i> QR и штрихкоды</a>{% endif %}
         <a href="{{ url_for('export_data', data_type='devices.devices') }}" class="btn btn-success me-2">
             <i class="bi bi-download"></i> Экспорт в Excel
         </a>
-        {% if session.role == 'admin' %}
-        <a href="{{ url_for('import_data', data_type='devices.devices') }}" class="btn btn-primary me-2">
+        {% if can_manage %}<a href="{{ url_for('import_data', data_type='devices.devices') }}" class="btn btn-primary me-2">
             <i class="bi bi-upload"></i> Импорт из Excel
-        </a>
-        {% endif %}
-        <a href="{{ url_for('devices.add_device') }}" class="btn btn-primary">
+        </a>{% endif %}
+        {% if can_manage %}<a href="{{ url_for('devices.add_device') }}" class="btn btn-primary">
             <i class="bi bi-plus-circle"></i> Добавить устройство
-        </a>
+        </a>{% endif %}
     </div>
 </div>
+
+<form method="GET" action="{{ url_for('devices.devices') }}" class="row g-2 mb-4">
+    <div class="col-12 col-lg-5">
+        <label class="visually-hidden" for="device-search">Поиск устройств</label>
+        <input id="device-search" type="search" maxlength="100" name="q" class="form-control" placeholder="Название, модель, серийный номер, IP, MAC, сотрудник..." value="{{ search_query }}">
+    </div>
+    <div class="col-6 col-lg-2">
+        <label class="visually-hidden" for="device-status">Статус</label>
+        <select id="device-status" name="status" class="form-select"><option value="">Все статусы</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select>
+    </div>
+    <div class="col-6 col-lg-2">
+        <label class="visually-hidden" for="device-type">Тип</label>
+        <select id="device-type" name="type" class="form-select"><option value="">Все типы</option>{% for type in device_types %}<option value="{{ type }}" {% if type_filter == type %}selected{% endif %}>{{ type }}</option>{% endfor %}</select>
+    </div>
+    <div class="col-12 col-lg-auto d-flex gap-2">
+        <button class="btn btn-outline-primary" type="submit">Применить</button>
+        {% if search_query or status_filter or type_filter %}<a href="{{ url_for('devices.devices') }}" class="btn btn-outline-secondary">Сбросить</a>{% endif %}
+    </div>
+</form>
+
+<p class="text-muted small" aria-live="polite">Найдено устройств: {{ pagination.total }}</p>
+
 <div class="table-responsive">
     <table class="table table-striped">
         <thead>
@@ -39,19 +48,20 @@
                 <th>Модель</th>
                 <th>Тип</th>
                 <th>Серийный номер</th>
+                <th>IP / MAC</th>
                 <th>Местоположение</th>
                 <th>Статус</th>
                 <th>Сотрудник</th>
-                {% if session.role == 'admin' %}
-                    <th>Действия</th>
-                {% endif %}
+                <th>Организация</th>
+                <th>Действия</th>
             </tr>
         </thead>
         <tbody>
             {% for device in devices %}
             <tr>
                 <td>
-                    <strong>{{ device.name }}</strong>
+                    <a href="{{ url_for('devices.card', device_id=device.id) }}"><strong>{{ device.name }}</strong></a>
+                    {% if qr_access and device.organization_id %}<a href="{{ url_for('inventory.device', device_id=device.id, _anchor='device-labels') }}" aria-label="Наклейки {{ device.name }}"><i class="bi bi-qr-code"></i></a>{% endif %}
                     {% if device.specifications %}
                         <br><small class="text-muted">{{ device.specifications[:50] }}{% if device.specifications|length > 50 %}...{% endif %}</small>
                     {% endif %}
@@ -59,7 +69,13 @@
                 <td>{{ device.model or '-' }}</td>
                 <td>{{ device.type }}</td>
                 <td>{{ device.serial_number }}</td>
-                <td>{{ device.location }}</td>
+                <td>{% if ipam_access and device.ip_address %}<a href="{{ url_for('ipam.index', q=device.ip_address) }}">{{ device.ip_address }}</a>{% else %}{{ device.ip_address or '—' }}{% endif %}<br><small class="text-nowrap">{{ device.mac_address or '—' }}</small></td>
+                <td>
+                    {{ device.location }}
+                    {% for site in sites_by_record.get(device.id, []) %}
+                    <a class="d-block small" href="{{ url_for('sites.detail', site_id=site.id) }}">{{ site.name }}</a>
+                    {% endfor %}
+                </td>
                 <td>
                     <span class="badge 
                         {% if device.status == 'В использовании' %}bg-success
@@ -71,20 +87,32 @@
                     </span>
                 </td>
                 <td>{{ device.assigned_to or '-' }}</td>
-                {% if session.role == 'admin' %}
-                    <td>
-                        <a href="{{ url_for('devices.edit_device', device_id=device.id) }}" class="btn btn-sm btn-outline-primary">Редактировать</a>
-                        <a href="{{ url_for('devices.delete_device', device_id=device.id) }}" class="btn btn-sm btn-outline-danger" 
-                           onclick="return confirm('Удалить устройство?')">Удалить</a>
-                    </td>
-                {% endif %}
+                <td>{{ device.organization.name if device.organization else 'Без организации' }}</td>
+                <td>
+                    {% if warehouse_access and device.organization_id %}
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('warehouse.device', device_id=device.id) }}">Склад</a>
+                    {% endif %}
+                    {% if can_manage %}<a href="{{ url_for('devices.edit_device', device_id=device.id) }}" class="btn btn-sm btn-outline-primary">Редактировать</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('devices.equipment', device_id=device.id) }}">Оборудование и доступ</a>
+                    {% if device.id not in tracked_ids %}<form method="post" class="d-inline" action="{{ url_for('devices.delete_device', device_id=device.id) }}" onsubmit="return confirm('Удалить устройство и его оборудование?')"><button class="btn btn-sm btn-outline-danger">Удалить</button></form>{% endif %}
+                    {% else %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('devices.equipment', device_id=device.id) }}">Оборудование и доступ</a>{% endif %}
+                </td>
             </tr>
             {% else %}
             <tr>
-                <td colspan="{% if session.role == 'admin' %}8{% else %}7{% endif %}" class="text-center">Устройства не найдены</td>
+                <td colspan="10" class="text-center text-muted py-4">{% if search_query or status_filter or type_filter %}Устройств по выбранным условиям не найдено. Проверьте запрос или сбросьте фильтры.{% else %}Пока нет доступных устройств.{% endif %}</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
+{% if pagination.pages > 1 %}
+<nav aria-label="Страницы списка устройств" class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <span class="small text-muted">Страница {{ pagination.page }} из {{ pagination.pages }}</span>
+    <ul class="pagination mb-0">
+        <li class="page-item {% if not pagination.has_prev %}disabled{% endif %}"><a class="page-link" {% if pagination.has_prev %}href="{{ url_for('devices.devices', q=search_query, status=status_filter, type=type_filter, page=pagination.prev_num) }}"{% else %}aria-disabled="true"{% endif %}>Назад</a></li>
+        <li class="page-item {% if not pagination.has_next %}disabled{% endif %}"><a class="page-link" {% if pagination.has_next %}href="{{ url_for('devices.devices', q=search_query, status=status_filter, type=type_filter, page=pagination.next_num) }}"{% else %}aria-disabled="true"{% endif %}>Дальше</a></li>
+    </ul>
+</nav>
+{% endif %}
 {% endblock %}

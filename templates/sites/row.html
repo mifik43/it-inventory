@@ -1,0 +1,51 @@
+{% macro resource(kind, row, today, picker=false, can_task=false) %}
+    {% if kind == 'todo' %}
+        {% set title = row.title %}
+        {% set details = ['№ ' ~ row.id, row.priority, row.status] %}
+        {% set href = url_for('todo.edit_todo', todo_id=row.id) if can_task else url_for('todo.todo', q=title[:100], show_completed='true') %}
+    {% elif kind == 'devices' %}
+        {% set title = row.name %}
+        {% set details = [row.model, row.serial_number, row.ip_address, row.mac_address, row.location, row.status] %}
+        {% set href = url_for('devices.card', device_id=row.id) %}
+    {% elif kind == 'providers' %}
+        {% set title = row.name %}
+        {% set details = [row.service_type, row.contract_number, row.object_location, row.phone, row.status] %}
+        {% set href = url_for('providers.provider_search', q=(row.contract_number or title)[:100]) %}
+    {% elif kind == 'guest_wifi' %}
+        {% set title = row.ssid or row.city %}
+        {% set details = [row.organization, row.city, row.status] %}
+        {% set href = url_for('guest_wifi.guest_wifi_search', q=title[:100]) %}
+    {% elif kind == 'cubes' %}
+        {% set title = row.name %}
+        {% set details = [row.contract_number, row.object_location, row.status] %}
+        {% set href = url_for('cubes.cube_search', q=(row.contract_number or title)[:100]) %}
+    {% elif kind == 'kkm' %}
+        {% set title = row.name %}
+        {% set details = [row.city, row.address, row.status] %}
+        {% set href = url_for('kkm.index') %}
+    {% elif kind == 'password_manager' %}
+        {% set title = row.name %}
+        {% set details = [row.folder_name] %}
+        {% set href = url_for('password_manager.view_entry', entry_id=row.id) %}
+    {% endif %}
+    <div class="site-record">
+        {% if picker %}<strong>{{ title }}</strong>{% else %}<a class="fw-bold" href="{{ href }}">{{ title }}</a>{% endif %}
+        <div class="small text-muted">{{ details|select|join(' · ') }}</div>
+        {% if kind == 'todo' and row.due_date and not row.is_completed %}
+        <small class="{{ 'text-danger fw-bold' if row.due_date < today else 'text-muted' }}">
+            {{ 'Просрочено' if row.due_date < today else 'Срок' }} · {{ row.due_date.strftime('%d.%m.%Y') }}
+        </small>
+        {% elif kind == 'providers' and row.payment_date %}
+        <small>Дата оплаты · {{ row.payment_date.strftime('%d.%m.%Y') }}</small>
+        {% elif kind in ('cubes', 'guest_wifi') and row.renewal_date %}
+        <small>Продление · {{ row.renewal_date.strftime('%d.%m.%Y') if kind == 'cubes' else row.renewal_date }}</small>
+        {% elif kind == 'kkm' and not picker %}
+            {% if row.checked %}<small>Последний опрос · {{ row.checked.strftime('%d.%m.%Y %H:%M') }}</small>{% endif %}
+            {% for register in row.registers %}
+            <div class="small {{ 'text-danger' if register.problem else '' }}">
+                ККТ {{ register.number or '—' }} · {{ 'Ошибка' if register.problem else 'Без ошибок' }}
+            </div>
+            {% endfor %}
+        {% endif %}
+    </div>
+{% endmacro %}

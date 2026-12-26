@@ -1,0 +1,21 @@
+{% macro scanner() %}
+<div>
+    <label class="form-label" for="code">Номер наклейки, ссылка или серийный номер</label>
+    <input class="form-control" id="code" name="code" placeholder="Сканируйте код или введите IT-000123" autocomplete="off" maxlength="1024" spellcheck="false">
+</div>
+<div>
+    <label class="form-label" for="photo">Или снимок QR-кода или штрихкода Code 128</label>
+    <input class="form-control" type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" aria-describedby="photo-limit">
+    <small class="text-muted" id="photo-limit">JPEG, PNG или WebP до 10 МБ. Снимите одну наклейку крупным планом.</small>
+</div>
+{% endmacro %}
+
+{% macro pagination(page, endpoint) %}
+{% if page.pages > 1 %}
+<nav class="inv-line mt-3" aria-label="Страницы">
+    {% if page.has_prev %}<a href="{{ url_for(endpoint, page=page.prev_num, **kwargs) }}">← Назад</a>{% endif %}
+    <span>{{ page.page }} из {{ page.pages }}</span>
+    {% if page.has_next %}<a href="{{ url_for(endpoint, page=page.next_num, **kwargs) }}">Вперёд →</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}

@@ -1,0 +1,90 @@
+{% extends 'inventory/base.html' %}
+{% from 'inventory/fields.html' import scanner %}
+{% block title %}Проверка №{{ check.id }} · {{ check.site_name }}{% endblock %}
+{% block inventory_content %}
+{% set editable = manage and not check.closed_at %}
+{% set colors = {'found':'success', 'missing':'danger', 'moved':'primary', 'extra':'secondary'} %}
+<header class="inv-line mb-4">
+    <div>
+        <div class="text-muted">{{ check.organization.name }} · Проверка №{{ check.id }}</div>
+        <h1 class="h3">{{ check.site_name }}</h1>
+        <div class="small">Начало · {{ moscow(check.started_at) }} МСК · {{ check.started_by }}</div>
+        {% if check.closed_at %}<div class="small">Завершена · {{ moscow(check.closed_at) }} МСК · {{ check.closed_by }}</div>{% endif %}
+    </div>
+    <a class="btn btn-outline-success" href="{{ url_for('inventory.export', check_id=check.id) }}"><i class="bi bi-download"></i> Отчёт Excel</a>
+</header>
+<div class="inv-grid mb-4">
+    {% if editable %}
+    <form class="card p-3 d-grid gap-3" method="post" enctype="multipart/form-data" action="{{ url_for('inventory.scan', check_id=check.id) }}">
+        <h2 class="h5 mb-0">Отметить устройство</h2>
+        {{ scanner() }}
+        <div>
+            <label class="form-label" for="actual_site_id">Где найдено</label>
+            <select class="form-select" name="actual_site_id" id="actual_site_id" required>
+                <option value="{{ check.site_id }}">{{ check.site_name }} (по плану)</option>
+                {% for site in sites %}
+                <option value="{{ site.id }}" {% if actual == site.id %}selected{% endif %}>{{ site.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div>
+            <label class="form-label" for="note">Комментарий</label>
+            <input id="note" name="note" maxlength="500" class="form-control" placeholder="Например, кабинет 305">
+        </div>
+        <button type="submit" class="btn btn-primary">Отметить</button>
+    </form>
+    {% endif %}
+    <section class="card p-3">
+        <h2 class="h5">{{ 'Итоги проверки' if check.closed_at else 'Ход проверки' }}</h2>
+        <p class="mb-1">Отмечено по плану <strong>{{ checked }} из {{ planned }}</strong></p>
+        {% if planned %}<progress value="{{ checked }}" max="{{ planned }}" aria-label="Отмечено по плану"></progress>
+        {% else %}<p class="text-muted">На момент начала проверки в паспорте не было техники для сверки.</p>{% endif %}
+        <p class="mt-3">Не найдено по плану — <strong>{{ counts.missing }}</strong>. Дополнительно отмечено — <strong>{{ states|length - planned }}</strong>.</p>
+        <p class="small text-muted">Отметки сохраняются в отчёте. Они не меняют паспорт объекта и данные склада.</p>
+        {% if editable %}
+        <details class="mt-auto border-top pt-3">
+            <summary>Завершить проверку</summary>
+            <form method="post" class="mt-3" action="{{ url_for('inventory.close', check_id=check.id) }}">
+                <label class="mb-3"><input class="form-check-input me-2" type="checkbox" name="confirm" value="1" required>Подтверждаю результаты. После завершения исправить отметки будет нельзя.</label>
+                <button class="btn btn-outline-danger" type="submit">Завершить и сохранить отчёт</button>
+            </form>
+        </details>
+        {% endif %}
+    </section>
+</div>
+<nav class="inv-states mb-3" aria-label="Фильтр по результатам">
+    <a class="btn btn-outline-secondary {{ 'active' if not state }}" href="{{ url_for('inventory.detail', check_id=check.id, actual_site_id=actual) }}">Все · {{ states|length }}</a>
+    {% for key, label in results.items() %}
+    <a class="btn btn-outline-{{ colors[key] }} {{ 'active' if state == key }}" href="{{ url_for('inventory.detail', check_id=check.id, state=key, actual_site_id=actual) }}">{{ label }} · {{ counts[key] }}</a>
+    {% endfor %}
+</nav>
+<div class="card">
+    {% for row in rows %}
+    {% set status = states[row.device_number] %}
+    <article class="inv-row p-3">
+        <div class="inv-line">
+            <strong>{{ tag(row.device_number) }} · {{ row.name }}</strong>
+            <span class="badge bg-{{ colors[status] }}">{{ results[status] }}</span>
+        </div>
+        <div class="small text-muted">{{ row.serial_number or 'Без серийного номера' }} · {{ row.status }} · {{ row.location or 'Место не указано' }}</div>
+        {% if not row.expected %}<div>Вне плана · Объект по учёту — {{ row.expected_site or 'не указан' }}</div>{% endif %}
+        {% if row.scanned_at %}
+        <div class="inv-line mt-2">
+            <div>
+                <div>Где найдено — <strong>{{ row.actual_site }}</strong> · {{ moscow(row.scanned_at) }} МСК · {{ row.scanned_by }}</div>
+                {% if row.note %}<div class="small">{{ row.note }}</div>{% endif %}
+            </div>
+            {% if editable %}
+            <form method="post" action="{{ url_for('inventory.undo', check_id=check.id, number=row.device_number) }}">
+                <input type="hidden" name="stamp" value="{{ row.scanned_at.isoformat() }}">
+                <button class="btn btn-sm btn-outline-secondary" type="submit">Снять отметку</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endif %}
+    </article>
+    {% else %}
+    <p class="p-3 mb-0 text-muted">{{ 'Нет устройств с таким результатом.' if state else 'Список пока пуст.' }}</p>
+    {% endfor %}
+</div>
+{% endblock %}

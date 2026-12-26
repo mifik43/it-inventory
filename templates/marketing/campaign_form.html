@@ -1,0 +1,12 @@
+{% extends 'marketing/base.html' %}
+{% block title %}{{ 'Редактировать кампанию' if row else 'Новая кампания' }}{% endblock %}
+{% block marketing_content %}
+<div class="marketing-form"><a href="{{ url_for('marketing.campaigns') }}">← Кампании</a><h1 class="h3 my-3">{{ 'Редактировать кампанию' if row else 'Новая кампания' }}</h1>
+{% if not org %}{% include 'marketing/org_choice.html' %}{% else %}
+<form method="post" class="card p-4"><input type="hidden" name="organization_id" value="{{ org.id }}"><input type="hidden" name="csrf_token" value="{{ csrf }}">{% if row %}<input type="hidden" name="version" value="{{ row.version }}">{% else %}<input type="hidden" name="request_key" value="{{ request_key }}">{% endif %}
+<p class="text-muted">{{ org.name }}</p><label class="form-label">Название<input class="form-control" name="name" maxlength="200" required value="{{ row.name if row else '' }}" placeholder="Например, новогодняя акция"></label>
+<label class="form-label mt-2">Цель, аудитория и условия<textarea class="form-control" name="goal" rows="5" maxlength="10000">{{ row.goal if row else '' }}</textarea></label>
+<div class="row g-3 my-2"><label class="col-md-6 form-label">Начало<input class="form-control" name="starts_on" type="date" value="{{ row.starts_on.isoformat() if row and row.starts_on else '' }}"></label><label class="col-md-6 form-label">Окончание<input class="form-control" name="ends_on" type="date" value="{{ row.ends_on.isoformat() if row and row.ends_on else '' }}"></label></div>
+<button class="btn btn-primary align-self-start">{{ 'Сохранить' if row else 'Создать кампанию' }}</button>
+</form>{% endif %}</div>
+{% endblock %}

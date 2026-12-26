@@ -1,0 +1,108 @@
+.calendar-header {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+    margin-bottom: 4px;
+}
+.calendar-header-cell {
+    text-align: center;
+    font-weight: 600;
+    padding: 6px;
+    color: #555;
+    font-size: 0.85rem;
+}
+.calendar-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+}
+.calendar-cell {
+    min-height: 120px;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+    padding: 4px;
+    background: white;
+    cursor: pointer;
+    transition: all 0.15s;
+    overflow-y: auto;
+    max-height: 160px;
+}
+.calendar-cell:hover {
+    background: #f8f9fa;
+    box-shadow: 0 0 6px rgba(0,123,255,0.3);
+}
+.calendar-cell.empty {
+    background: #fafafa;
+    cursor: default;
+    border-color: #f0f0f0;
+}
+.calendar-cell.empty:hover {
+    box-shadow: none;
+    background: #fafafa;
+}
+.calendar-cell.weekend {
+    background: #fff8f0;
+}
+.calendar-cell.weekend:hover {
+    background: #fff0e0;
+}
+.calendar-cell.today {
+    border: 2px solid #0d6efd;
+    background: #f0f7ff;
+}
+.day-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 2px;
+}
+.day-number {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #333;
+}
+.day-content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.status-badge, .shift-badge {
+    font-size: 0.68rem;
+    padding: 2px 5px;
+    border-radius: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+}
+.shift-badge {
+    background: #e7f1ff;
+    color: #0d6efd;
+    border: 1px solid #b8d4fe;
+}
+.status-badge {
+    cursor: pointer;
+}
+.status-badge:hover {
+    opacity: 0.85;
+}
+.status-name, .shift-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 80px;
+}
+.shift-hours {
+    margin-left: auto;
+    font-weight: 600;
+    font-size: 0.65rem;
+    opacity: 0.8;
+}
+
+@media (max-width: 768px) {
+    .calendar-cell { min-height: 80px; max-height: 120px; }
+    .day-number { font-size: 0.8rem; }
+    .status-badge, .shift-badge { font-size: 0.6rem; padding: 1px 3px; }
+    .status-name, .shift-name { max-width: 40px; }
+}

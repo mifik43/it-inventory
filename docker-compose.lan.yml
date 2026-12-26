@@ -1,0 +1,74 @@
+# Optional LAN TLS gateway; combine with docker-compose.yml and
+# docker-compose.guacamole.yml. No database or guacd port is published.
+services:
+  app:
+    environment:
+      PUBLIC_ORIGIN: "https://${LAN_HOST:?Set LAN_HOST}:8443"
+      GUACAMOLE_PUBLIC_URL: "https://${LAN_HOST:?Set LAN_HOST}:8443/guacamole/"
+      SESSION_COOKIE_SECURE: "true"
+    networks:
+      - web_network
+
+  guacamole:
+    networks:
+      - web_network
+
+  lan-gateway:
+    image: nginx:1.28-alpine
+    environment:
+      LAN_HOST: "${LAN_HOST:?Set LAN_HOST to a DNS name or IPv4 address}"
+      LAN_BIND_IP: "${LAN_BIND_IP:?Set the specific Arch host IPv4 address}"
+      # Only interpolate LAN_HOST in the nginx template, not nginx variables.
+      NGINX_ENVSUBST_FILTER: "^LAN_HOST$$"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        case "$$LAN_BIND_IP" in
+          ''|0.0.0.0|*[!0-9.]*) echo "LAN_BIND_IP must be a specific IPv4 address, not a wildcard" >&2; exit 1 ;;
+        esac
+        case "$$LAN_HOST" in
+          ''|*[!A-Za-z0-9.-]*) echo "LAN_HOST must be an IPv4 address or DNS hostname, without scheme or port" >&2; exit 1 ;;
+        esac
+        exec /docker-entrypoint.sh nginx -g 'daemon off;'
+    ports:
+      - "${LAN_BIND_IP:?Set the specific Arch host IPv4 address}:8443:8443"
+    volumes:
+      - type: bind
+        source: ./docker/lan-nginx.conf
+        target: /etc/nginx/templates/default.conf.template
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${LAN_TLS_CERT:?Set the server certificate file}"
+        target: /etc/nginx/tls/server.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${LAN_TLS_KEY:?Set the server private key file}"
+        target: /etc/nginx/tls/server.key
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      app:
+        condition: service_healthy
+      guacamole:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nginx", "-t", "-q"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - web_network
+    restart: unless-stopped
+
+networks:
+  web_network:
+    driver: bridge

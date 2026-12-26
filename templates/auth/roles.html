@@ -2,7 +2,8 @@
     <div class="card-header">
         <h5 class="mb-0">Назначение ролей</h5>
     </div>
-    <div class="card-body" style="max-height: 300px; overflow-y: auto;">
+    <div class="card-body" data-ui="max-height-300px-overflow-y-auto">
+        <p class="small text-muted">Для сотрудника, который только подаёт заявки, выберите «Заявитель HelpDesk» и его организацию. Не добавляйте другие роли, если доступ должен быть только к поддержке.</p>
         {% if roles %}
             {% for role in roles %}
                 <div class="form-check">

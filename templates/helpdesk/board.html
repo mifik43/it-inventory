@@ -1,0 +1,101 @@
+{% extends 'helpdesk/base.html' %}
+{% from 'helpdesk/fields.html' import priority_select, response, resolution_sla with context %}
+{% block title %}Канбан · HelpDesk{% endblock %}
+{% block styles %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/helpdesk-board.css') }}">{% endblock %}
+{% block desk_content %}
+<section class="kanban" id="helpdesk-kanban">
+    <header class="desk-line mb-3">
+        <div>
+            <h1 class="h3 mb-1">{{ 'Доска заявок' if staff else 'Мои заявки · доска' }}</h1>
+            {% if site %}<a href="{{ url_for('sites.detail', site_id=site.id) }}">{{ site.name }}</a> · {% endif %}
+            {% if device %}<a href="{{ url_for('devices.card', device_id=device.id) }}">{{ device.name }}</a> · {% endif %}
+            <span class="text-muted small">HelpDesk · Все доступные заявки по статусам · МСК</span>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            {% if not site or not site.archived %}<a class="btn btn-primary" href="{{ url_for('helpdesk.create', chat=1, organization_id=site.organization_id if site else device.organization_id if device else none, site_id=filters.get('site_id'), device_id=filters.get('device_id')) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>{% endif %}
+        </div>
+    </header>
+    <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Представление заявок">
+        <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.index', **filters) }}"><i class="bi bi-list-ul"></i> Список</a>
+        <span class="btn btn-sm btn-primary" aria-current="page"><i class="bi bi-kanban"></i> Канбан-доска</span>
+    </nav>
+    <form class="kanban-filters card p-3 mb-3" method="get" action="{{ url_for('helpdesk.board') }}">
+        {% if site %}<input type="hidden" name="site_id" value="{{ site.id }}">{% endif %}
+        {% if device %}<input type="hidden" name="device_id" value="{{ device.id }}">{% endif %}
+        <div class="kanban-filter-grid">
+            <label class="kanban-search"><span class="small text-muted">Поиск</span><input class="form-control" type="search" name="q" value="{{ filters.q }}" placeholder="Номер, тема, описание или решение" maxlength="100"></label>
+            <label><span class="small text-muted">Очередь</span><select name="view" class="form-select">
+                {% for key, info in board_views.items() %}<option value="{{ key }}" {% if filters.view == key %}selected{% endif %}>{{ info[0] }}</option>{% endfor %}
+            </select></label>
+            <label><span class="small text-muted">Приоритет</span>{{ priority_select(filters.priority, true) }}</label>
+            <label><span class="small text-muted">Статус</span><select name="status" class="form-select"><option value="">Все статусы</option>
+                {% for key, label in statuses.items() %}<option value="{{ key }}" {% if filters.status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></label>
+            <label><span class="small text-muted">SLA решения</span><select name="sla" class="form-select"><option value="">Любой срок</option>
+                {% for key, label in resolution_labels.items() %}<option value="{{ key }}" {% if filters.sla == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></label>
+            <div class="d-flex flex-wrap gap-2 align-items-end"><button class="btn btn-outline-primary" type="submit">Найти</button><a class="btn btn-link" href="{{ url_for('helpdesk.board', site_id=filters.get('site_id'), device_id=filters.get('device_id')) }}">Сбросить</a></div>
+        </div>
+    </form>
+    <div class="desk-line mb-3">
+        <p class="small text-muted mb-0" role="status">Найдено заявок: {{ total }}</p>
+        <p class="small text-muted mb-0" id="kanban-hint" hidden>Перетащите карточку или нажмите «Переместить». Изменения вступят в силу только после подтверждения.</p>
+    </div>
+    <nav class="kanban-jump mb-3" aria-label="Перейти к колонке">
+        {% for column in columns %}<a href="#kanban-{{ column.key }}" class="kanban-jump-item kanban-{{ column.key }}"><span class="kanban-dot"></span>{{ column.label }} <b>{{ column.total }}</b></a>{% endfor %}
+    </nav>
+    <div class="kanban-scroll" tabindex="0" aria-label="Колонки Канбан-доски">
+        <div class="kanban-grid">
+            {% for column in columns %}
+            <section class="kanban-column kanban-{{ column.key }}" id="kanban-{{ column.key }}" data-kanban-column="{{ column.key }}" aria-labelledby="kanban-heading-{{ column.key }}">
+                <header class="kanban-column-header"><h2 id="kanban-heading-{{ column.key }}"><span class="kanban-dot"></span>{{ column.label }}</h2><span class="kanban-count">{{ column.total }}</span></header>
+                <div class="kanban-cards">
+                    {% for ticket in column.tickets %}
+                    {% set moves = allowed_moves.get(ticket.id, []) %}
+                    <article class="kanban-card" data-kanban-ticket="{{ ticket.id }}" data-kanban-source="{{ ticket.status }}"
+                        {% if moves %}data-kanban-moves="{{ moves|join(' ') }}" data-kanban-version="{{ versions[ticket.id] }}" data-kanban-action="{{ url_for('helpdesk.board_move', ticket_id=ticket.id, **filters) }}"{% endif %}>
+                        <div class="kanban-card-top">
+                            <span class="small text-muted">№{{ ticket.id }}</span>
+                            <span class="kanban-priority priority-{{ ticket.priority }}">{{ priorities[ticket.priority] }}</span>
+                            {% if ticket.id in unread %}<span class="kanban-unread" title="Новое событие" aria-label="Новое событие"><i class="bi bi-bell-fill"></i> Новое</span>{% endif %}
+                        </div>
+                        <a class="kanban-title" href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">{{ ticket.title }}</a>
+                        <div class="kanban-meta">{{ ticket.organization.name }}{% if show_sites and ticket.site and ticket.site.organization_id == ticket.organization_id %} · {{ ticket.site.name }}{% endif %}</div>
+                        {% if show_devices and ticket.device and ticket.device.organization_id == ticket.organization_id %}<div class="kanban-meta">Устройство: <a href="{{ url_for('devices.card', device_id=ticket.device_id) }}">{{ ticket.device.name }}</a></div>{% endif %}
+                        <div class="kanban-owner"><i class="bi bi-person"></i> {{ ticket.assignee.display_name if ticket.assignee else 'Без исполнителя' }}</div>
+                        <div class="kanban-sla small">{{ response(ticket) }}{% if resolution_sla is defined %}<div>{{ resolution_sla(ticket) }}</div>{% endif %}</div>
+                        <footer class="kanban-card-footer"><small class="text-muted">{{ moscow(ticket.updated_at) }}</small>
+                            {% if moves %}<button type="button" class="btn btn-sm btn-outline-secondary" data-kanban-move hidden><i class="bi bi-arrow-left-right"></i> Переместить</button>{% endif %}
+                        </footer>
+                    </article>
+                    {% else %}<div class="kanban-empty">Нет заявок</div>{% endfor %}
+                </div>
+                {% if column.pages > 1 %}<nav class="kanban-page" aria-label="Страницы колонки {{ column.label }}">
+                    {% if column.prev_url %}<a href="{{ column.prev_url }}" aria-label="Предыдущая страница колонки {{ column.label }}">←</a>{% else %}<span class="text-muted" aria-hidden="true">←</span>{% endif %}
+                    <span>{{ column.page }} / {{ column.pages }}</span>
+                    {% if column.next_url %}<a href="{{ column.next_url }}" aria-label="Следующая страница колонки {{ column.label }}">→</a>{% else %}<span class="text-muted" aria-hidden="true">→</span>{% endif %}
+                </nav>{% endif %}
+            </section>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+<dialog class="kanban-dialog" id="kanban-dialog" aria-labelledby="kanban-dialog-heading">
+    <form method="post" id="kanban-move-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <input type="hidden" name="version" id="kanban-version">
+        <div class="desk-line mb-2"><h2 class="h5 mb-0" id="kanban-dialog-heading">Переместить заявку</h2><button class="btn btn-sm btn-outline-secondary" type="button" id="kanban-cancel" aria-label="Закрыть">✕</button></div>
+        <p class="text-muted text-break" id="kanban-dialog-ticket"></p>
+        <label for="kanban-target" class="form-label">Новый статус</label>
+        <select class="form-select mb-3" id="kanban-target" name="status" required>
+            {% for key,label in statuses.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select>
+        <div class="mb-3"><label class="form-label" for="kanban-comment" id="kanban-comment-label">Комментарий</label><textarea class="form-control" name="comment" id="kanban-comment" rows="3" maxlength="10000"></textarea></div>
+        <div class="mb-3" id="kanban-resolution-group" hidden><label class="form-label" for="kanban-resolution">Решение заявки *</label><textarea class="form-control" name="resolution" id="kanban-resolution" rows="4" maxlength="10000" disabled></textarea></div>
+        <p class="small text-danger" id="kanban-error" role="alert" hidden></p>
+        <p class="small text-muted">Переход сохранится в истории заявки, участники получат стандартное уведомление.</p>
+        <button class="btn btn-primary" type="submit" id="kanban-confirm">Подтвердить перемещение</button>
+    </form>
+</dialog>
+{% endblock %}
+{% block scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/helpdesk-board.js') }}"></script>{% endblock %}

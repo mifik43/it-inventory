@@ -102,6 +102,16 @@
                 </div>
             </div>
 
+            <div class="mb-3">
+                <label for="organization_id" class="form-label">Организация</label>
+                <select class="form-select" id="organization_id" name="organization_id" {% if not is_global_cube_admin %}required{% endif %}>
+                    {% if is_global_cube_admin %}<option value="">Без организации</option>{% endif %}
+                    {% for org in organizations %}
+                    <option value="{{ org.id }}" {% if org.id|string == current_org_id|string %}selected{% endif %}>{{ org.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
             <div class="row">
                 <div class="col-md-4">
                     <div class="mb-3">

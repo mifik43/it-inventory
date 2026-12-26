@@ -12,6 +12,7 @@
                 </div>
                 <div class="card-body">
                     <form method="POST" action="{{ url_for('script.add_script') }}">
+                        <input type="hidden" name="csrf_token" value="{{ script_csrf }}">
                         <div class="row">
                             <div class="col-md-6">
                                 <div class="mb-3">
@@ -67,7 +68,7 @@
                                 <li>Все скрипты выполняются на сервере с ограниченными правами</li>
                                 <li>Время выполнения ограничено 5 минутами</li>
                                 <li>Все действия логируются</li>
-                                <li>Доступ к выполнению скриптов имеют только администраторы</li>
+                                <li>Доступ к выполнению скриптов имеют только пользователи с правом управления скриптами</li>
                             </ul>
                         </div>
 
@@ -86,12 +87,7 @@
     </div>
 </div>
 
-<style>
-.font-monospace {
-    font-family: 'Courier New', monospace;
-    font-size: 0.9em;
-}
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/scripts/add_script.css') }}">
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {

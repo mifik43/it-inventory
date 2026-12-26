@@ -1,0 +1,117 @@
+{% extends 'sites/base.html' %}
+{% from 'sites/row.html' import resource %}
+{% from 'devices/connect.html' import connect with context %}
+{% block title %}{{ site.name }} · Паспорт объекта{% endblock %}
+{% block site_content %}
+<a href="{{ url_for('sites.index', archived=site.archived|int) }}">← {{ 'Архив объектов' if site.archived else 'Объекты' }}</a>
+<header class="card p-3 p-md-4 my-3">
+    <div class="site-line">
+        <div>
+            <div class="small text-muted mb-1">Паспорт объекта · {{ site.organization.name }}</div>
+            <h1 class="h3 mb-0">{{ site.name }} {% if site.archived %}<span class="badge bg-secondary">Архив</span>{% endif %}</h1>
+        </div>
+        {% if not site.archived %}
+        <div class="d-flex flex-wrap gap-2">
+            {% if check_access %}
+            <a class="btn btn-outline-primary" href="{{ url_for('inventory.index', site_id=site.id) }}"><i class="bi bi-qr-code-scan"></i> Инвентаризация</a>
+            {% endif %}
+            {% if qr_access %}<a class="btn btn-outline-secondary" href="{{ url_for('inventory.labels', site_id=site.id) }}">Наклейки</a>{% endif %}
+            {% if can_manage %}<a class="btn btn-outline-secondary" href="{{ url_for('sites.edit', site_id=site.id) }}">Изменить</a>{% endif %}
+            {% if 'todo' in sections and can_task %}
+            <a class="btn btn-outline-primary" href="{{ url_for('sites.new_task', site_id=site.id) }}">Создать задачу</a>
+            {% endif %}
+            {% if tickets is not none %}
+            <a class="btn btn-primary" href="{{ url_for('helpdesk.create', chat=1, site_id=site.id, organization_id=site.organization_id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+    <div class="d-flex flex-wrap gap-3 mt-3">
+        <span><i class="bi bi-geo-alt me-1"></i>{{ [site.city, site.address]|select|join(', ') or 'Адрес не указан' }}</span>
+        {% if site.contact_person %}<span><i class="bi bi-person me-1"></i>{{ site.contact_person }}</span>{% endif %}
+        {% if site.phone %}<span><i class="bi bi-telephone me-1"></i>{{ site.phone }}</span>{% endif %}
+    </div>
+    {% if site.notes %}<p class="site-notes border-top pt-3 mt-3 mb-0">{{ site.notes }}</p>{% endif %}
+</header>
+{% if not site.archived %}{% include 'deadlines/linked.html' %}{% endif %}
+<nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Разделы паспорта">
+    {% if tickets is not none %}<a class="site-chip" href="#helpdesk">Открытые заявки <strong>{{ tickets.total }}</strong></a>{% endif %}
+    {% for kind, section in sections.items() %}
+    <a class="site-chip" href="#{{ kind }}">
+        {{ 'Открытые задачи' if kind == 'todo' else section.label }}
+        <strong>{{ open_tasks if kind == 'todo' else section.rows|length }}</strong>
+    </a>
+    {% endfor %}
+</nav>
+<div class="site-grid">
+    {% if tickets is not none %}
+    <section class="card align-self-start site-section" id="helpdesk">
+        <div class="card-header site-line py-3">
+            <h2 class="h6 mb-0"><i class="bi bi-headset me-1"></i>Открытые заявки · {{ tickets.total }}</h2>
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.index', site_id=site.id, view='all') }}">Все заявки</a>
+        </div>
+        <div class="px-3">
+            {% for ticket in tickets.items %}
+            <div class="site-line site-item py-3">
+                <a class="site-record" href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">№{{ ticket.id }} · {{ ticket.title }}</a>
+                <span class="text-muted small">{{ ticket_statuses[ticket.status] }}</span>
+            </div>
+            {% else %}
+            <p class="text-muted py-3 mb-0">Открытых заявок нет</p>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+    {% for kind, section in sections.items() %}
+    <section class="card align-self-start site-section" id="{{ kind }}">
+        <div class="card-header site-line py-3">
+            <h2 class="h6 mb-0"><i class="bi {{ section.icon }} me-1"></i>{{ section.label }} · {{ section.rows|length }}</h2>
+            {% if kind == 'cubes' and needs_cube_selection %}
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('organizations.switch_organization', org_id=site.organization_id, next=request.path) }}">Выбрать организацию</a>
+            {% elif can_manage and not site.archived %}
+            <a href="{{ url_for('sites.choose', site_id=site.id, kind=kind) }}" class="btn btn-sm btn-outline-primary">Привязать</a>
+            {% endif %}
+        </div>
+        <div class="px-3" data-ui="max-height-400px-overflow-y-auto">
+            {% for row in section.rows %}
+            <div class="site-line site-item py-3">
+                {{ resource(kind, row, today, can_task=can_task) }}
+                {% if availability_access and kind == 'devices' and row.id in device_states %}
+                <a class="badge {{ 'bg-danger' if device_states[row.id] == 'Нет связи' else 'bg-success' if device_states[row.id] == 'На связи' else 'bg-secondary' }}"
+                   href="{{ url_for('availability.detail', device_id=row.id) }}">{{ device_states[row.id] }}</a>
+                {% endif %}
+                {% if kind == 'devices' and row.id in tracked_ids %}
+                {% if warehouse_access %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('warehouse.device', device_id=row.id) }}">Склад</a>{% endif %}
+                {% elif can_manage and not site.archived %}
+                <form method="post" action="{{ url_for('sites.change_link', site_id=site.id, kind=kind) }}">
+                    <input type="hidden" name="resource_id" value="{{ row.id }}">
+                    <button class="btn btn-sm btn-outline-secondary" name="action" value="unlink">Отвязать</button>
+                </form>
+                {% endif %}
+                {% if kind == 'devices' %}
+                {% for endpoint in connections.get(row.id, []) %}
+                <div class="site-line w-100">
+                    <span class="site-record small">{{ endpoint.name }} · {{ endpoint.hostname }} · порт {{ endpoint.port }}</span>
+                    {{ connect(row, endpoint) }}
+                </div>
+                {% endfor %}
+                {% endif %}
+            </div>
+            {% else %}
+            <p class="text-muted py-3 mb-0">{{ 'Выберите организацию для просмотра лицензий.' if kind == 'cubes' and needs_cube_selection else 'Нет доступных привязанных записей' }}</p>
+            {% endfor %}
+        </div>
+    </section>
+    {% else %}
+    {% if tickets is none %}<p class="text-muted">Нет доступных разделов для этой роли.</p>{% endif %}
+    {% endfor %}
+</div>
+{% if can_manage %}
+<form class="site-line border-top pt-3 mt-4" method="post" action="{{ url_for('sites.archive', site_id=site.id) }}">
+    <span class="small text-muted">Архив сохраняет паспорт и все привязки.</span>
+    <button class="btn btn-outline-secondary btn-sm" name="archived" value="{{ 0 if site.archived else 1 }}">
+        {{ 'Восстановить объект' if site.archived else 'Перенести в архив' }}
+    </button>
+</form>
+{% endif %}
+{% endblock %}

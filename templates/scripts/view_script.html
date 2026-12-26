@@ -69,39 +69,36 @@
                     </h5>
                 </div>
                 <div class="card-body">
-                    <pre class="bg-dark text-light p-3 rounded" style="max-height: 500px; overflow-y: auto;"><code>{{ script.content }}</code></pre>
+                    <pre class="bg-dark text-light p-3 rounded" data-ui="max-height-500px-overflow-y-auto"><code>{{ script.content }}</code></pre>
                 </div>
             </div>
 
+            {% if can_manage_scripts %}
             <div class="mt-4 d-flex justify-content-between">
-                <a href="{{ url_for('script.script_run', script_id=script.id) }}" 
-                   class="btn btn-success">
-                    <i class="fas fa-play"></i> Выполнить скрипт
-                </a>
-                {% if session.role == 'admin' %}
+                <form method="POST" action="{{ url_for('script.script_run', script_id=script.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ script_csrf }}">
+                    <button type="submit" class="btn btn-success">
+                        <i class="fas fa-play"></i> Выполнить скрипт
+                    </button>
+                </form>
                 <div class="btn-group">
-                    <a href="{{ url_for('script.script_edit', script_id=script.id) }}" 
+                    <a href="{{ url_for('script.script_edit', script_id=script.id) }}"
                        class="btn btn-warning">
                         <i class="fas fa-edit"></i> Редактировать
                     </a>
-                    <a href="{{ url_for('script.script_delete', script_id=script.id) }}" 
-                       class="btn btn-danger" 
-                       onclick="return confirm('Удалить скрипт?')">
-                        <i class="fas fa-trash"></i> Удалить
-                    </a>
+                    <form method="POST" action="{{ url_for('script.script_delete', script_id=script.id) }}" class="d-inline"
+                          onsubmit="return confirm('Удалить скрипт?')">
+                        <input type="hidden" name="csrf_token" value="{{ script_csrf }}">
+                        <button type="submit" class="btn btn-danger">
+                            <i class="fas fa-trash"></i> Удалить
+                        </button>
+                    </form>
                 </div>
-                {% endif %}
             </div>
+            {% endif %}
         </div>
     </div>
 </div>
 
-<style>
-pre code {
-    font-family: 'Courier New', monospace;
-    font-size: 0.9em;
-    white-space: pre-wrap;
-    word-wrap: break-word;
-}
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/scripts/view_script.css') }}">
 {% endblock %}

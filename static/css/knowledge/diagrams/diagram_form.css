@@ -1,0 +1,13 @@
+.icon-preview {
+    width: 24px; height: 24px; display: inline-flex;
+    align-items: center; justify-content: center;
+    border-radius: 4px; color: white; font-size: 14px;
+    margin-right: 6px;
+}
+.node-item, .edge-item {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    padding: 6px 8px; border-radius: 4px; margin-bottom: 3px;
+    background: #f8f9fa; font-size: 0.85rem; transition: background 0.15s;
+    gap: 6px;
+}
+.node-item:hover, .edge-item:hover { background: #e9ecef; }

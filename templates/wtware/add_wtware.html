@@ -24,8 +24,24 @@
                     </div>
                     
                     <div class="mb-3">
-                        <label for="version" class="form-label">Версия WTware</label>
-                        <input type="text" class="form-control" id="version" name="version" placeholder="5.6.20">
+                        <label for="platform" class="form-label">Целевая платформа</label>
+                        <select class="form-select" id="platform" name="platform">
+                            <option value="wtware">WTware OS (x86 / Raspberry Pi)</option>
+                            <option value="linux">Linux (Raspberry Pi / мини-ПК)</option>
+                        </select>
+                        <div class="form-text">Установка ОС выполняется отдельно. Здесь создается только профиль подключения.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="connection_protocol" class="form-label">Протокол подключения</label>
+                        <select class="form-select" id="connection_protocol" name="connection_protocol">
+                            <option value="rdp" selected>RDP</option>
+                            <option value="vnc">VNC</option>
+                            <option value="ssh">SSH (только Linux-профиль)</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label for="version" class="form-label">Версия платформы/клиента</label>
+                        <input type="text" class="form-control" id="version" name="version">
                     </div>
                     
                     <div class="mb-3">
@@ -48,7 +64,8 @@
                     
                     <div class="mb-3">
                         <label for="server_port" class="form-label">Порт сервера</label>
-                        <input type="number" class="form-control" id="server_port" name="server_port" value="80">
+                        <input type="number" class="form-control" id="server_port" name="server_port" placeholder="3389" min="1" max="65535">
+                        <div class="form-text">По умолчанию: RDP 3389, VNC 5900, SSH 22.</div>
                     </div>
                     
                     <div class="mb-3">

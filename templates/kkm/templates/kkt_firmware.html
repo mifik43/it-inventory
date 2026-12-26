@@ -1,0 +1,581 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div x-data="kktFirmwareApp()" x-init="init()" class="min-h-screen bg-gray-950 text-gray-100 p-4 md:p-6">
+    <div class="max-w-[98rem] mx-auto space-y-6">
+
+        <!-- Шапка страницы -->
+        <div class="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-gray-900 border border-gray-800 p-6 rounded-2xl shadow-xl">
+            <div class="flex items-center gap-4">
+                <a href="/" class="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition border border-gray-700 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+                    <span>←</span> В Дашборд
+                </a>
+                <div>
+                    <h1 class="text-xl md:text-2xl font-black text-white flex items-center gap-3 tracking-wide">
+                        <span>🔍</span> Кассовый Паспорт и Реестр ККТ
+                    </h1>
+                    <p class="text-xs text-gray-400 mt-1">Инвентаризация парка касс, прошивок, адресов установки и гарантий АТОЛ</p>
+                </div>
+            </div>
+
+            <!-- Блок кнопок экспорта -->
+            <div class="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-start lg:justify-end">
+                <button @click="exportForAtol()" 
+                        class="px-3.5 py-2 bg-amber-950/80 hover:bg-amber-900 text-amber-300 border border-amber-600/50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-sm"
+                        title="Скачать .txt файл серийников для загрузки на сайт atol.ru">
+                    <span>📄</span> Для гарантии АТОЛ (.txt)
+                </button>
+
+                <button @click="copySerialsToClipboard()" 
+                        class="px-3 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
+                    <span>📋</span> <span x-text="copied ? 'Скопировано!' : 'Скопировать ЗН'"></span>
+                </button>
+
+                <button @click="exportToCSV()" 
+                        class="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-sm">
+                    <span>📥</span> Полный CSV
+                </button>
+
+                <button @click="fetchData(true)" 
+                        :disabled="loading"
+                        class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-lg shadow-indigo-500/20 disabled:opacity-50">
+                    <span :class="{'animate-spin': loading}">🔄</span>
+                    <span x-text="loading ? 'Опрос касс...' : 'Опросить все кассы'"></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Виджеты статистики -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl shadow-sm">
+                <div class="text-xs text-gray-400 font-semibold uppercase">Всего касс в сети</div>
+                <div class="text-2xl font-black text-white mt-1" x-text="items.length"></div>
+            </div>
+            <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl shadow-sm">
+                <div class="text-xs text-gray-400 font-semibold uppercase">Версий прошивок</div>
+                <div class="text-2xl font-black text-indigo-400 mt-1" x-text="uniqueFirmwaresCount"></div>
+            </div>
+            <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl shadow-sm">
+                <div class="text-xs text-gray-400 font-semibold uppercase">ФФД 1.2</div>
+                <div class="text-2xl font-black text-emerald-400 mt-1" x-text="ffd12Count"></div>
+            </div>
+            <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl shadow-sm">
+                <div class="text-xs text-gray-400 font-semibold uppercase">Подписка истекает в 2026</div>
+                <div class="text-2xl font-black text-amber-400 mt-1" x-text="expiringSoonCount"></div>
+            </div>
+        </div>
+
+                <!-- Панель поиска и фильтрации -->
+        <div class="bg-gray-900 border border-gray-800 p-4 rounded-xl flex flex-col md:flex-row items-center justify-between gap-4 shadow-sm">
+            <div class="w-full md:w-96">
+                <input type="text" 
+                       x-model="searchQuery" 
+                       placeholder="Поиск по городу, ИП, адресу, заводскому номеру..." 
+                       class="w-full bg-gray-950 border border-gray-700 text-gray-200 text-xs rounded-lg px-3.5 py-2.5 focus:outline-none focus:border-indigo-500">
+            </div>
+
+            <!-- FEAT-03: Переключатель периода аптайма -->
+            <div class="flex items-center gap-2 w-full md:w-auto select-none">
+                <span class="text-xs text-gray-500 font-semibold uppercase mr-1">Аптайм за:</span>
+                <template x-for="p in uptimePeriods" :key="p.code">
+                    <button @click="setUptimePeriod(p.code)"
+                            class="px-2.5 py-1 rounded-lg text-xs font-semibold transition border"
+                            :class="uptimePeriod === p.code ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600'"
+                            x-text="p.label">
+                    </button>
+                </template>
+            </div>
+
+            <!-- Фильтр по прошивкам -->
+            <div class="flex items-center gap-2 w-full md:w-auto overflow-x-auto pb-1 md:pb-0 select-none">
+                <span class="text-xs text-gray-500 font-semibold uppercase mr-1">Прошивка:</span>
+                <button @click="selectedFirmware = ''" 
+                        class="px-2.5 py-1 rounded-lg text-xs font-semibold transition border"
+                        :class="selectedFirmware === '' ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600'">
+                    Все
+                </button>
+                <template x-for="fw in uniqueFirmwares" :key="fw">
+                    <button @click="selectedFirmware = fw" 
+                            class="px-2.5 py-1 rounded-lg text-xs font-semibold transition border whitespace-nowrap"
+                            :class="selectedFirmware === fw ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-gray-800 text-gray-400 border-gray-700 hover:border-gray-600'"
+                            x-text="fw">
+                    </button>
+                </template>
+            </div>
+        </div>
+
+        <!-- Таблица Реестра -->
+        <div class="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden shadow-2xl">
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs text-gray-300">
+                                        <thead class="bg-gray-950 text-gray-400 font-bold uppercase tracking-wider border-b border-gray-800 select-none text-[11px]">
+                        <tr>
+                            <th class="px-3.5 py-3.5 w-12 text-center">#</th>
+                            <th @click="setSort('alpha')" class="px-4 py-3.5 min-w-[200px] cursor-pointer hover:text-white transition">
+                                <span class="inline-flex items-center gap-1">Юрлицо / Торговая точка <span x-text="sortIndicator('alpha')"></span></span>
+                            </th>
+                            <th class="px-4 py-3.5 min-w-[240px] max-w-[320px]">Адрес установки</th>
+                            <th class="px-4 py-3.5 min-w-[130px]">Модель ККТ</th>
+                            <th class="px-4 py-3.5 min-w-[150px]">Заводской № ККТ</th>
+                            <th class="px-4 py-3.5 min-w-[110px]">Прошивка</th>
+                                                        <th class="px-4 py-3.5 min-w-[150px]">Номер ФН</th>
+                            <th class="px-4 py-3.5 min-w-[130px]">Подписка АТОЛ</th>
+                            <th @click="setSort('ip')" class="px-4 py-3.5 min-w-[120px] cursor-pointer hover:text-white transition">
+                                <span class="inline-flex items-center gap-1">IP <span x-text="sortIndicator('ip')"></span></span>
+                            </th>
+                            <th @click="setSort('uptime')" class="px-4 py-3.5 min-w-[170px] cursor-pointer hover:text-white transition">
+                                <span class="inline-flex items-center gap-1">Аптайм <span x-text="sortIndicator('uptime')"></span></span>
+                            </th>
+                            <th @click="setSort('order')" class="px-4 py-3.5 min-w-[110px] cursor-pointer hover:text-white transition">
+                                <span class="inline-flex items-center gap-1">Добавлено <span x-text="sortIndicator('order')"></span></span>
+                            </th>
+                            <th class="px-4 py-3.5 min-w-[100px] text-right">Статус</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-800/60 font-mono text-xs">
+                        <template x-if="filteredItems.length === 0">
+                            <tr>
+                                <td colspan="12" class="text-center py-12 text-gray-500 font-sans">
+                                    <p class="text-sm">Данные не найдены</p>
+                                </td>
+                            </tr>
+                        </template>
+
+                                                <template x-for="(row, idx) in filteredItems" :key="row.obj_id + '_' + row.num_device">
+                            <tr class="hover:bg-gray-800/40 transition items-center cursor-pointer"
+                                @click="openDetail(row.obj_id, row.name)">
+                                <td class="px-3.5 py-3 text-gray-600 font-bold text-center" x-text="idx + 1"></td>
+                                
+                                <!-- Юрлицо и Площадка -->
+                                <td class="px-4 py-3 font-sans">
+                                    <div class="font-bold text-white text-xs" x-text="row.legal_entity"></div>
+                                    <div class="text-indigo-400 font-semibold text-[11px] mt-0.5" x-text="row.city + ' • ' + row.name"></div>
+                                </td>
+
+                                <!-- Адрес установки (Аккуратный 2-строчный перенос) -->
+                                <td class="px-4 py-3 font-sans">
+                                    <div class="text-gray-300 text-[11px] leading-snug line-clamp-2 break-words hover:line-clamp-none cursor-pointer transition"
+                                         :title="row.address + ' (Кликните чтобы развернуть)'"
+                                         x-text="row.address"></div>
+                                </td>
+
+                                <!-- Модель и Слот -->
+                                <td class="px-4 py-3 font-sans">
+                                    <span class="font-bold text-gray-200" x-text="row.model"></span>
+                                    <span class="ml-1 text-[10px] px-1.5 py-0.5 bg-gray-800 rounded text-gray-400 font-mono" x-text="'#' + row.num_device"></span>
+                                </td>
+
+                                <!-- Заводской номер -->
+                                <td class="px-4 py-3 font-bold text-amber-400 select-all" x-text="row.kkt_number"></td>
+
+                                <!-- Прошивка -->
+                                <td class="px-4 py-3">
+                                    <span class="px-2 py-0.5 rounded text-xs font-bold border"
+                                          :class="row.firmware !== '—' ? 'bg-indigo-950/80 text-indigo-300 border-indigo-700' : 'bg-gray-800 text-gray-500 border-gray-700'"
+                                          x-text="row.firmware"></span>
+                                </td>
+
+                                <!-- Номер ФН -->
+                                <td class="px-4 py-3 text-gray-400 select-all text-[11px]" x-text="row.fn_number"></td>
+
+                                <!-- Подписка АТОЛ -->
+                                <td class="px-4 py-3 font-sans">
+                                    <template x-if="row.atol_subscription.includes('2026')">
+                                        <span class="px-2 py-0.5 bg-amber-950 text-amber-400 border border-amber-800/80 rounded text-[11px] font-bold whitespace-nowrap" x-text="row.atol_subscription"></span>
+                                    </template>
+                                    <template x-if="row.atol_subscription.includes('2027')">
+                                        <span class="px-2 py-0.5 bg-emerald-950 text-emerald-400 border border-emerald-800/80 rounded text-[11px] font-bold whitespace-nowrap" x-text="row.atol_subscription"></span>
+                                    </template>
+                                                                        <template x-if="!row.atol_subscription.includes('2026') && !row.atol_subscription.includes('2027')">
+                                        <span class="text-gray-500 text-[11px]" x-text="row.atol_subscription"></span>
+                                    </template>
+                                </td>
+
+                                <!-- IP -->
+                                <td class="px-4 py-3 font-mono text-gray-300 text-[11px] select-all" x-text="row.host"></td>
+
+                                <!-- FEAT-03: Аптайм — мини-бар + % -->
+                                <td class="px-4 py-3 font-sans" @click.stop>
+                                    <div class="flex items-center gap-2">
+                                        <div class="flex items-center gap-[1px]" :title="uptimeTooltip(row.obj_id)">
+                                            <template x-for="(bar, bi) in (uptimeBarsMap[row.obj_id] || [])" :key="bi">
+                                                <span class="w-[3px] h-4 rounded-sm" :class="barColorClass(bar.uptime_pct)"></span>
+                                            </template>
+                                        </div>
+                                        <span class="text-[11px] font-bold" :class="uptimeTextClass(row.obj_id)" x-text="uptimePctText(row.obj_id)"></span>
+                                    </div>
+                                </td>
+
+                                <!-- Порядок добавления (obj_id) -->
+                                <td class="px-4 py-3 font-mono text-gray-500 text-[11px]" x-text="row.obj_id"></td>
+
+                                <!-- Статус связи -->
+                                <td class="px-4 py-3 text-right font-sans">
+                                    <template x-if="row.status === 0">
+                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800 whitespace-nowrap">
+                                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> В работе
+                                        </span>
+                                    </template>
+                                    <template x-if="row.status !== 0">
+                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-red-950 text-red-400 border border-red-800 whitespace-nowrap"
+                                              :title="row.error">
+                                            <span class="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse"></span> Сбой
+                                        </span>
+                                    </template>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+            
+                        <div class="px-6 py-3 bg-gray-950 border-t border-gray-800 flex justify-between items-center text-xs text-gray-500 font-sans">
+                <span>Отображено: <strong class="text-gray-300" x-text="filteredItems.length"></strong> из <strong class="text-gray-300" x-text="items.length"></strong> ККТ</span>
+                <span>Паспортные данные синхронизированы с <code class="text-gray-400">objects.json</code></span>
+            </div>
+        </div>
+
+        <!-- FEAT-03: Модалка деталей аптайма -->
+        <template x-if="detail">
+            <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" @click.self="closeDetail()">
+                <div class="bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col">
+                    <!-- Шапка модалки -->
+                    <div class="flex items-center justify-between p-5 border-b border-gray-800">
+                        <div>
+                            <h3 class="text-lg font-bold text-white" x-text="'Аптайм: ' + detail.name"></h3>
+                            <p class="text-xs text-gray-400 mt-0.5">Период: <span class="text-emerald-400 font-semibold" x-text="uptimePeriod"></span> · <span x-text="detail.obj_id"></span></p>
+                        </div>
+                        <button @click="closeDetail()" class="p-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-300 transition">✕</button>
+                    </div>
+
+                                        <div class="p-5 overflow-y-auto space-y-5">
+                        <!-- Индикатор загрузки -->
+                        <template x-if="detail.loading">
+                            <div class="py-10 text-center text-gray-400 text-sm">
+                                <span class="inline-block animate-spin mr-2">⏳</span> Загрузка данных...
+                            </div>
+                        </template>
+
+                        <template x-if="!detail.loading">
+                            <div class="space-y-5">
+                                <!-- Полоса доступности по дням -->
+                                <div>
+                                    <div class="text-xs text-gray-400 font-semibold uppercase mb-2">Доступность по дням</div>
+                                    <div class="flex items-end gap-1 h-16 overflow-x-auto pb-1">
+                                        <template x-for="(bar, bi) in detail.bars" :key="bi">
+                                            <div class="flex flex-col items-center min-w-[14px]"
+                                                 :title="bar.date + ': ' + (bar.uptime_pct !== null ? bar.uptime_pct + '%' : '—') + ', инцидентов: ' + bar.incidents + ', простой: ' + bar.downtime_min + 'м'">
+                                                <div class="w-3 rounded-sm" :class="barColorClass(bar.uptime_pct)"
+                                                     :style="'height:' + Math.max(6, (bar.uptime_pct !== null ? bar.uptime_pct : 0) * 0.55) + 'px'"></div>
+                                            </div>
+                                        </template>
+                                        <template x-if="detail.bars.length === 0">
+                                            <span class="text-gray-500 text-xs">Нет данных за период</span>
+                                        </template>
+                                    </div>
+                                </div>
+
+                                <!-- Список инцидентов -->
+                                <div>
+                                    <div class="text-xs text-gray-400 font-semibold uppercase mb-2">Инциденты (<span x-text="detail.incidents.length"></span>)</div>
+                                    <div class="max-h-64 overflow-y-auto border border-gray-800 rounded-lg divide-y divide-gray-800">
+                                        <template x-for="(inc, ii) in detail.incidents" :key="ii">
+                                            <div class="px-3 py-2 flex items-center justify-between gap-3 text-xs hover:bg-gray-800/40">
+                                                <div class="flex items-center gap-2">
+                                                    <span class="w-2 h-2 rounded-full flex-shrink-0" :class="inc.ongoing ? 'bg-red-500 animate-pulse' : 'bg-red-700'"></span>
+                                                    <span class="text-gray-300 font-mono" x-text="fmtTs(inc.start) + ' → ' + (inc.ongoing ? 'сейчас' : fmtTs(inc.end))"></span>
+                                                </div>
+                                                <div class="flex items-center gap-3">
+                                                    <span class="text-gray-400 truncate max-w-[180px]" :title="inc.reason" x-text="inc.reason"></span>
+                                                    <span class="font-bold text-amber-400 whitespace-nowrap" x-text="fmtDuration(inc.duration_sec)"></span>
+                                                </div>
+                                            </div>
+                                        </template>
+                                        <template x-if="detail.incidents.length === 0">
+                                            <div class="px-3 py-6 text-center text-gray-500 text-xs">Инцидентов за период нет 🎉</div>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </div>
+        </template>
+
+    </div>
+</div>
+
+<script>
+function kktFirmwareApp() {
+        return {
+        items: [],
+        loading: false,
+        copied: false,
+        searchQuery: '',
+        selectedFirmware: '',
+
+        // FEAT-03: Аптайм
+        uptimePeriod: '7d',
+        uptimePeriods: [],
+        uptimeSummary: {},     // obj_id -> {uptime_pct, incidents, downtime_sec, current_status}
+        uptimeBarsMap: {},     // obj_id -> [ {date, uptime_pct,...}, ... ]
+        sortKey: 'uptime',     // 'uptime' | 'alpha' | 'ip' | 'order'
+        sortDir: 'asc',        // 'asc' | 'desc'
+        detail: null,          // {obj_id, name, bars, incidents, loading}
+
+        async init() {
+            await Promise.all([this.fetchData(false), this.fetchPeriods()]);
+            await this.fetchUptimeSummary();
+        },
+
+        async fetchPeriods() {
+            try {
+                const res = await fetch('/api/uptime/periods');
+                const data = await res.json();
+                if (data.success && data.periods.length) {
+                    this.uptimePeriods = data.periods;
+                    this.uptimePeriod = data.default || '7d';
+                }
+            } catch (e) { console.error('periods:', e); }
+        },
+
+                async fetchUptimeSummary() {
+            try {
+                const res = await fetch(`/api/uptime/summary?period=${this.uptimePeriod}`);
+                const data = await res.json();
+                if (data.success) {
+                    this.uptimeSummary = data.objects || {};
+                    // Мини-бары за 14д — ОДНИМ запросом (бэкенд кеширует)
+                    await this.fetchAllBars();
+                }
+            } catch (e) { console.error('uptime summary:', e); }
+        },
+
+        async fetchAllBars() {
+            // Один батч-запрос вместо N отдельных (устраняет зависание при Ctrl+F5)
+            try {
+                const res = await fetch('/api/uptime/bars?period=14d');
+                const data = await res.json();
+                if (data.success) {
+                    const sliced = {};
+                    for (const [oid, days] of Object.entries(data.bars || {})) {
+                        sliced[oid] = (days || []).slice(-14);
+                    }
+                    this.uptimeBarsMap = sliced;
+                }
+            } catch (e) { console.error('uptime bars:', e); }
+        },
+
+        async setUptimePeriod(code) {
+            this.uptimePeriod = code;
+            await this.fetchUptimeSummary();
+        },
+
+        // --- Сортировка ---
+        setSort(key) {
+            if (this.sortKey === key) {
+                this.sortDir = this.sortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                this.sortKey = key;
+                this.sortDir = 'asc';
+            }
+        },
+
+        sortIndicator(key) {
+            if (this.sortKey !== key) return '';
+            return this.sortDir === 'asc' ? '▲' : '▼';
+        },
+
+        // --- Хелперы аптайма ---
+        uptimePct(objId) {
+            const s = this.uptimeSummary[objId];
+            return s && s.uptime_pct !== null && s.uptime_pct !== undefined ? s.uptime_pct : null;
+        },
+
+        uptimePctText(objId) {
+            const p = this.uptimePct(objId);
+            return p === null ? '—' : p.toFixed(1) + '%';
+        },
+
+        uptimeTextClass(objId) {
+            const p = this.uptimePct(objId);
+            if (p === null) return 'text-gray-500';
+            if (p >= 99.5) return 'text-emerald-400';
+            if (p >= 98) return 'text-amber-400';
+            return 'text-red-400';
+        },
+
+        barColorClass(pct) {
+            if (pct === null || pct === undefined) return 'bg-gray-700';
+            if (pct >= 99.5) return 'bg-emerald-500';
+            if (pct >= 98) return 'bg-amber-500';
+            if (pct >= 50) return 'bg-orange-500';
+            return 'bg-red-500';
+        },
+
+        uptimeTooltip(objId) {
+            const s = this.uptimeSummary[objId];
+            if (!s) return 'Нет данных';
+            return `Аптайм: ${s.uptime_pct}% | Инцидентов: ${s.incidents} | Простой: ${Math.round(s.downtime_sec / 60)} мин`;
+        },
+
+        // --- Модалка деталей ---
+        async openDetail(objId, name) {
+            this.detail = { obj_id: objId, name: name, bars: [], incidents: [], loading: true };
+            try {
+                const res = await fetch(`/api/uptime/detail?obj_id=${encodeURIComponent(objId)}&period=${this.uptimePeriod}`);
+                const data = await res.json();
+                if (data.success) {
+                    this.detail.bars = data.bars || [];
+                    this.detail.incidents = data.incidents || [];
+                }
+            } catch (e) { console.error('detail:', e); }
+            finally { this.detail.loading = false; }
+        },
+
+        closeDetail() { this.detail = null; },
+
+        fmtDuration(sec) {
+            if (sec === null || sec === undefined) return '—';
+            const h = Math.floor(sec / 3600);
+            const m = Math.floor((sec % 3600) / 60);
+            if (h > 0) return `${h}ч ${m}м`;
+            return `${m}м`;
+        },
+
+        fmtTs(iso) {
+            if (!iso) return '—';
+            const d = new Date(iso);
+            return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        },
+
+
+        async fetchData(forceRefresh = false) {
+            this.loading = true;
+            try {
+                const res = await fetch(`/api/kkt/firmware?refresh=${forceRefresh}`);
+                const data = await res.json();
+                if (data.success) {
+                    this.items = data.items;
+                }
+            } catch (e) {
+                console.error("Ошибка загрузки реестра ККТ:", e);
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        get uniqueFirmwares() {
+            const fws = this.items.map(i => i.firmware).filter(f => f && f !== '—');
+            return [...new Set(fws)].sort();
+        },
+
+        get uniqueFirmwaresCount() {
+            return this.uniqueFirmwares.length;
+        },
+
+        get ffd12Count() {
+            return this.items.filter(i => String(i.ffd_version).includes('1.2')).length;
+        },
+
+        get expiringSoonCount() {
+            return this.items.filter(i => String(i.atol_subscription).includes('2026')).length;
+        },
+
+        get validSerialNumbers() {
+            const rawSerials = this.items.map(i => String(i.kkt_number).trim());
+            const clean = rawSerials.filter(sn => sn && sn !== '—' && sn !== '-' && sn !== '0' && sn.length >= 8);
+            return [...new Set(clean)];
+        },
+
+                get filteredItems() {
+            const filtered = this.items.filter(item => {
+                const q = this.searchQuery.toLowerCase();
+                const matchesSearch = !q || 
+                    item.city.toLowerCase().includes(q) ||
+                    item.name.toLowerCase().includes(q) ||
+                    item.legal_entity.toLowerCase().includes(q) ||
+                    item.address.toLowerCase().includes(q) ||
+                    item.model.toLowerCase().includes(q) ||
+                    String(item.kkt_number).toLowerCase().includes(q) ||
+                    String(item.fn_number).toLowerCase().includes(q) ||
+                    String(item.firmware).toLowerCase().includes(q);
+
+                const matchesFw = !this.selectedFirmware || item.firmware === this.selectedFirmware;
+                return matchesSearch && matchesFw;
+            });
+
+            // FEAT-03: сортировка
+            const dir = this.sortDir === 'asc' ? 1 : -1;
+            const key = this.sortKey;
+            filtered.sort((a, b) => {
+                let va, vb;
+                if (key === 'uptime') {
+                    const pa = this.uptimePct(a.obj_id);
+                    const pb = this.uptimePct(b.obj_id);
+                    // Без данных — в конец
+                    va = pa === null ? Infinity : pa;
+                    vb = pb === null ? Infinity : pb;
+                } else if (key === 'alpha') {
+                    va = (a.legal_entity + ' ' + a.city + ' ' + a.name).toLowerCase();
+                    vb = (b.legal_entity + ' ' + b.city + ' ' + b.name).toLowerCase();
+                } else if (key === 'ip') {
+                    // Сравнение по октетам
+                    const ipNum = (h) => String(h).split('.').reduce((acc, o) => (acc * 256) + (parseInt(o, 10) || 0), 0);
+                    va = ipNum(a.host); vb = ipNum(b.host);
+                } else { // order
+                    va = a.obj_id; vb = b.obj_id;
+                }
+                if (va < vb) return -1 * dir;
+                if (va > vb) return 1 * dir;
+                return 0;
+            });
+            return filtered;
+        },
+
+        exportForAtol() {
+            const serials = this.validSerialNumbers;
+            if (serials.length === 0) {
+                alert('Нет корректных серийных номеров для экспорта.');
+                return;
+            }
+
+            const textContent = serials.join('\r\n');
+            const blob = new Blob([textContent], { type: 'text/plain;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = `atol_serials_${serials.length}_kkt.txt`;
+            link.click();
+        },
+
+        async copySerialsToClipboard() {
+            const serials = this.validSerialNumbers;
+            if (serials.length === 0) return;
+            
+            try {
+                await navigator.clipboard.writeText(serials.join('\n'));
+                this.copied = true;
+                setTimeout(() => { this.copied = false; }, 2000);
+            } catch (e) {
+                console.error('Ошибка копирования:', e);
+            }
+        },
+
+        exportToCSV() {
+            let csv = "Юрлицо;Город;Площадка;Адрес;IP:Порт;Слот;Модель;Заводской номер ККТ;Прошивка;Номер ФН;Подписка АТОЛ;Статус\n";
+            this.filteredItems.forEach(r => {
+                const st = r.status === 0 ? "В работе" : `Ошибка: ${r.error}`;
+                csv += `"${r.legal_entity}";"${r.city}";"${r.name}";"${r.address}";"${r.host}:${r.port}";"#${r.num_device}";"${r.model}";"${r.kkt_number}";"${r.firmware}";"${r.fn_number}";"${r.atol_subscription}";"${st}"\n`;
+            });
+            
+            const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = `kkt_passport_registry_${new Date().toISOString().slice(0,10)}.csv`;
+            link.click();
+        }
+    };
+}
+</script>
+{% endblock %}

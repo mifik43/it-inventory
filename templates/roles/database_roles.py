@@ -3,7 +3,7 @@ import templates.roles.permissions as permissions
 from sqlalchemy import delete, func, select
 
 from templates.base.database_helper import db as flask_db, get_db
-from models import Permission as ORMPermission, Role as ORMRole, RolePermission as ORMRolePermission, UserRole as ORMUserRole
+from models import Permission as ORMPermission, Role as ORMRole, RolePermission as ORMRolePermission, UserRole as ORMUserRole, SystemSettings
 
 
 def _permission_model_for(permission_enum, db):
@@ -38,7 +38,18 @@ def _ensure_permissions(db):
     existing_permissions = {name for (name,) in db.execute(select(ORMPermission.name)).all()}
     for p in permissions.Permissions:
         if p.value not in existing_permissions:
-            db.add(ORMPermission(name=p.value, description=permissions.Permissions.to_name(p)))
+            permission = ORMPermission(name=p.value, description=permissions.Permissions.to_name(p))
+            db.add(permission)
+            # Seed built-in roles once on upgrade. Later revocations must survive restarts.
+            if p in (permissions.Permissions.audit_view, permissions.Permissions.sites_read, permissions.Permissions.sites_manage,
+                     permissions.Permissions.helpdesk_submit, permissions.Permissions.helpdesk_manage, permissions.Permissions.social_approve,
+                     permissions.Permissions.social_publish, permissions.Permissions.social_accounts_manage,
+                     permissions.Permissions.news_manage, permissions.Permissions.news_publish_global,
+                     permissions.Permissions.inventory_read, permissions.Permissions.inventory_manage,
+                     permissions.Permissions.warehouse_read, permissions.Permissions.warehouse_manage):
+                names = ['SuperAdmin', 'Reader'] if p.value.endswith('_read') else ['SuperAdmin']
+                for role in db.scalars(select(ORMRole).where(ORMRole.name.in_(names))):
+                    role.permissions.append(permission)
     db.flush()
 
 
@@ -179,6 +190,23 @@ def init_default_admin_role(db):
         save_role(reader_role, db, False)
         
 
+APPLICANT_ROLE_NAME = 'Заявитель HelpDesk'
+
+
+def seed_applicant_role(db):
+    """Create the least-privilege role once, without overriding admin choices."""
+    key = 'helpdesk_applicant_role_seeded_v1'
+    if db.scalars(select(SystemSettings).filter_by(key=key)).first():
+        return
+    name = APPLICANT_ROLE_NAME
+    if find_role_by_name(name, db) is None:
+        save_role(permissions.Role(id=None, name=name,
+            description='Только свои заявки и переписка с техподдержкой. Назначайте без других ролей.',
+            permissions={permissions.Permissions.helpdesk_submit}), db, False)
+    db.add(SystemSettings(key=key, value='true'))
+    db.flush()
+
+
 def create_roles_tables(db):
     bind = None
     if hasattr(db, 'get_bind'):
@@ -191,4 +219,16 @@ def create_roles_tables(db):
 
     flask_db.metadata.create_all(bind=bind)
     _ensure_permissions(db)
+    cross_org_permission = _permission_model_for(permissions.Permissions.chat_cross_org_members, db)
+    previous_permission = db.scalars(
+        select(ORMPermission).filter_by(name=permissions.Permissions.organizations_manage_all.value)
+    ).first()
+    if previous_permission is not None:
+        admin_roles = db.scalars(
+            select(ORMRole).join(ORMRole.permissions).where(ORMPermission.name == previous_permission.name)
+        ).all()
+        for admin_role in admin_roles:
+            if cross_org_permission not in admin_role.permissions:
+                admin_role.permissions.append(cross_org_permission)
     init_default_admin_role(db)
+    seed_applicant_role(db)

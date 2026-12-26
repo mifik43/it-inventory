@@ -1,0 +1,317 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: ci_test
+          POSTGRES_PASSWORD: ci_test_only
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_test -d test_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      SECRET_KEY: ci-only-not-for-deployment
+      INITIAL_ADMIN_PASSWORD: ci-only-test-password
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: test_db
+      POSTGRES_USER: ci_test
+      POSTGRES_PASSWORD: ci_test_only
+      TEST_DATABASE_NAME: test_db
+      ALLOW_DESTRUCTIVE_TEST_DB: "1"
+      MIGRATION_TEST_DATABASE_URI: postgresql+psycopg2://ci_test:ci_test_only@127.0.0.1:5432/test_db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.dockerignore
+            /.env.example
+            /.gitignore
+            /dockerfile
+            /docker-compose*.yml
+            /docker/*.conf
+            /docker/*.sh
+            /requirements*.txt
+            /README.md
+            /REMOTE_ACCESS.md
+            /DEPLOYMENT*.md
+            /app.py
+            /config.py
+            /models.py
+            /logger.py
+            /excel_utils.py
+            /migrate_database.py
+            /migrate_password_vault.py
+            /script_utils.py
+            /wtware_client.py
+            /wtware_ssh.py
+            /agent.py
+            /server.py
+            /network_scanner.py
+            /network_inventory.py
+            /telegram_utils.py
+            /pytest.ini
+            /scripts/*.py
+            /scripts/*.sh
+            /migrations/*.sql
+            /tests/*.py
+            /templates/**/*.py
+            /templates/**/*.html
+            /templates/**/*.js
+            /templates/**/*.css
+            /templates/**/*.ico
+            /templates/*.py
+            /templates/*.html
+            /static/css/**/*.css
+            /static/css/*.css
+            /static/js/*.js
+            /static/kkm/js/*.js
+            /static/chat/*.js
+            /static/chat/icon.svg
+            /static/chat/manifest.json
+            /static/chat/message-notification.wav
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-constraints.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          pip check
+      - name: Check focused lint
+        run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py
+      - name: Run tests (SQLite + isolated PostgreSQL)
+        run: python -m pytest -q
+      - name: Remote profiles browser regression (synthetic mock gateway)
+        run: |
+          python -m playwright install --with-deps chromium
+          python tests/remote_browser_smoke.py
+          python tests/news_browser_smoke.py
+          python tests/network_map_browser.py
+          python tests/helpdesk_sla_browser_smoke.py
+          python tests/helpdesk_statistics_browser.py
+          python tests/helpdesk_board_browser.py
+          python tests/finance_browser_smoke.py
+          python tests/purchase_receipts_browser.py
+          python tests/asset_prevention_browser.py
+          python tests/support_chat_browser.py
+          python tests/applicant_portal_browser.py
+          python tests/marketing_browser.py
+          python tests/publication_browser.py
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: it-inventory-ci
+      POSTGRES_USER: ci_docker_test
+      POSTGRES_PASSWORD: ci-docker-test-only
+      SECRET_KEY: ci-docker-only-not-for-deployment
+      INITIAL_ADMIN_PASSWORD: ci-docker-admin-test-only
+      PASSWORD_VAULT_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      CHAT_KEY_ENCRYPTION_KEY: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+      GUACAMOLE_POSTGRES_PASSWORD: ci-guacamole-test-only
+      GUACAMOLE_JSON_SECRET_KEY: "0123456789abcdef0123456789abcdef"
+      LAN_BIND_IP: 127.0.0.1
+      LAN_HOST: 127.0.0.1
+      PUBLIC_ORIGIN: "https://127.0.0.1:8443"
+      GUACAMOLE_PUBLIC_URL: "https://127.0.0.1:8443/guacamole/"
+      MONITOR_WATCHDOG: "false"
+      KKM_POLLER_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.dockerignore
+            /.env.example
+            /.gitignore
+            /dockerfile
+            /docker-compose*.yml
+            /docker/*.conf
+            /docker/*.sh
+            /requirements*.txt
+            /README.md
+            /REMOTE_ACCESS.md
+            /DEPLOYMENT*.md
+            /app.py
+            /config.py
+            /models.py
+            /logger.py
+            /excel_utils.py
+            /migrate_database.py
+            /migrate_password_vault.py
+            /script_utils.py
+            /wtware_client.py
+            /wtware_ssh.py
+            /agent.py
+            /server.py
+            /network_scanner.py
+            /network_inventory.py
+            /telegram_utils.py
+            /pytest.ini
+            /scripts/*.py
+            /scripts/*.sh
+            /migrations/*.sql
+            /tests/*.py
+            /templates/**/*.py
+            /templates/**/*.html
+            /templates/**/*.js
+            /templates/**/*.css
+            /templates/**/*.ico
+            /templates/*.py
+            /templates/*.html
+            /static/css/**/*.css
+            /static/css/*.css
+            /static/js/*.js
+            /static/kkm/js/*.js
+            /static/chat/*.js
+            /static/chat/icon.svg
+            /static/chat/manifest.json
+            /static/chat/message-notification.wav
+      - name: Prepare disposable TLS and verify merged Compose configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-tls backup-status
+          chmod 700 .ci-tls
+          chmod 755 backup-status
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 \
+            -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' \
+            -keyout .ci-tls/server.key -out .ci-tls/server.crt >/dev/null 2>&1
+          chmod 600 .ci-tls/server.key
+          echo "LAN_TLS_CERT=$PWD/.ci-tls/server.crt" >> "$GITHUB_ENV"
+          echo "LAN_TLS_KEY=$PWD/.ci-tls/server.key" >> "$GITHUB_ENV"
+          LAN_TLS_CERT="$PWD/.ci-tls/server.crt" LAN_TLS_KEY="$PWD/.ci-tls/server.key" \
+            docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml config --quiet
+      - name: Build runtime image and verify sensitive build-context exclusions
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never inspect any real tracked secrets. Use unique synthetic sentinels.
+          mkdir -p templates/kkm/kkm_data static/uploads templates/social
+          printf 'synthetic-only\n' > templates/kkm/kkm_data/ci-context-sentinel.json
+          printf 'synthetic-only\n' > static/uploads/ci-context-sentinel.txt
+          test ! -e templates/social/.env
+          printf 'synthetic-only\n' > templates/social/.env
+          printf 'synthetic-only\n' > templates/social/.env.ci-context-sentinel
+          mkdir -p static/js/1
+          printf 'synthetic-only\n' > static/js/1/ci-context-sentinel.js
+          test ! -e app_backup.py
+          printf 'synthetic-only\n' > app_backup.py
+          docker compose build app
+          docker run --rm --network none --entrypoint sh it-inventory:local -ec '
+            test "$(id -u)" = 10001
+            test ! -e /app/.env
+            test ! -e /app/templates/social/.env
+            test ! -e /app/templates/social/.env.ci-context-sentinel
+            test ! -e /app/templates/kkm/devices_cache.json
+            test ! -e /app/templates/kkm/kkm_data/ci-context-sentinel.json
+            test ! -e /app/templates/kkm/logs/kkm_system.log
+            test ! -e /app/static/uploads/ci-context-sentinel.txt
+            test ! -e /app/static/js/1
+            test ! -e /app/app_backup.py
+            test ! -d /app/tests
+            test -f /app/templates/devices/remote_profile.html
+            test -f /app/static/chat/chat.js
+            test -f /app/static/css/chat/index.css
+            test -f /app/scripts/device_signal.py
+            python -m pip check
+          '
+      - name: Start PostgreSQL, Inventory, Guacamole and LAN TLS gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml up -d --wait --wait-timeout 300
+          curl --fail --silent --show-error --cacert "$LAN_TLS_CERT" https://127.0.0.1:8443/healthz | python -c 'import json,sys; assert json.load(sys.stdin)["status"]=="ok"'
+          curl --fail --silent --show-error --cacert "$LAN_TLS_CERT" https://127.0.0.1:8443/users/login -o /dev/null
+          curl --fail --silent --show-error --cacert "$LAN_TLS_CERT" https://127.0.0.1:8443/guacamole/ -o /dev/null
+          docker compose exec -T app sh -ec 'test "$(id -u)" = 10001; test -w /app/instance; test -w /app/static/uploads'
+          docker compose exec -T postgres psql -U ci_docker_test -d it_inventory -At -c "SELECT column_name FROM information_schema.columns WHERE table_name='device_equipment' AND column_name='remote_options'" | grep -qx remote_options
+      - name: Verify actual Guacamole JSON authentication via TLS (synthetic only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          payload="$(docker compose exec -T app python - <<'PY'
+          import time
+          from templates.devices.devices import encrypt_guacamole_payload
+          config = {'username':'fixture-only','expires':int((time.time()+60)*1000),
+                    'connections':{'Fixture SSH':{'protocol':'ssh',
+                                    'parameters':{'hostname':'192.0.2.1','port':'22'}}}}
+          print(encrypt_guacamole_payload(config,'0123456789abcdef0123456789abcdef'))
+          PY
+          )"
+          curl --fail --silent --show-error --cacert "$LAN_TLS_CERT" \
+            --data-urlencode "data=$payload" https://127.0.0.1:8443/guacamole/api/tokens \
+            | python -c 'import json,sys; v=json.load(sys.stdin); assert isinstance(v.get("authToken"),str) and v["authToken"]'
+          patterns="$(docker compose exec -T guacamole sh -ec '
+            conf="$(find /tmp -maxdepth 3 -path "*/conf/server.xml" -print -quit)"
+            test -n "$conf"
+            grep "pattern=" "$conf" || true
+          ')"
+          if printf '%s\n' "$patterns" | grep -Eq 'pattern="[^"]*(%r|%q|%\{[^}]+\}[ic])'; then exit 1; fi
+          echo 'PASS: Guacamole accepted synthetic JSON authentication through TLS; no remote connection was made.'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify direct browser launch with a disposable SSH shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements-dev.txt
+          python -m playwright install --with-deps chromium
+          C=(docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml)
+          network="$(docker inspect -f '{{range $name,$value := .NetworkSettings.Networks}}{{$name}}{{end}}' "$("${C[@]}" ps -q guacd)")"
+          test -n "$network"
+          fixture=it-inventory-ci-ssh
+          trap 'docker rm -f "$fixture" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$fixture" --network "$network" --network-alias it-fixture-ssh \
+            --entrypoint python -v "$PWD/tests/guacamole_fixture_ssh.py:/tmp/guacamole_fixture_ssh.py:ro" \
+            it-inventory:local /tmp/guacamole_fixture_ssh.py
+          for i in $(seq 1 30); do
+            if docker logs "$fixture" 2>&1 | grep -q FIXTURE_READY; then break; fi
+            sleep 1
+          done
+          docker logs "$fixture" 2>&1 | grep -q FIXTURE_READY
+          GUAC_TEST_URL=https://127.0.0.1:8443/guacamole/ GUAC_TEST_EXPECT_SHELL=1 \
+            python tests/guacamole_direct_browser.py
+          docker logs "$fixture" 2>&1 | grep -q FIXTURE_SHELL_OPEN
+          echo 'PASS: actual SSH shell opened using a fresh JSON session and direct browser route.'
+      - name: Confirm instance and uploads survive app recreation
+        shell: bash
+        run: |
+          set -euo pipefail
+          C=(docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml)
+          "${C[@]}" exec -T app sh -ec 'echo fixture > /app/instance/.ci-persist; echo fixture > /app/static/uploads/.ci-persist'
+          "${C[@]}" up -d --force-recreate --wait --wait-timeout 180 app
+          "${C[@]}" exec -T app sh -ec 'grep -qx fixture /app/instance/.ci-persist; grep -qx fixture /app/static/uploads/.ci-persist'
+          curl --fail --silent --show-error --cacert "$LAN_TLS_CERT" https://127.0.0.1:8443/healthz
+      - name: Collect disposable stack diagnostics
+        if: failure()
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml ps
+          docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml logs --tail=80 app app-data-init postgres guac-init guac-db guacamole lan-gateway
+      - name: Remove disposable CI containers and volumes
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml down -v --remove-orphans

@@ -21,6 +21,7 @@
                     <h6><i class="bi bi-info-circle"></i> Инструкция по импорту:</h6>
                     <ul class="mb-0">
                         <li>Файл должен быть в формате Excel (.xlsx или .xls)</li>
+                        <li>Для записей без organization_id используется выбранная организация. В режиме «Все» заполните organization_id в каждой строке. Для импорта организаций используется parent_id.</li>
                         <li>Столбцы должны соответствовать структуре таблицы</li>
                         <li>Для примера вы можете сначала <a href="{{ url_for('export_data', data_type=data_type) }}" class="alert-link">экспортировать данные</a> и посмотреть структуру файла</li>
                         <li>Существующие записи с одинаковыми данными могут быть продублированы</li>
@@ -28,6 +29,15 @@
                 </div>
 
                 <form method="POST" enctype="multipart/form-data">
+                    {% if simple_data_type == 'cubes' %}
+                    <div class="mb-3">
+                        <label for="organization_id" class="form-label">Организация для импортируемых программ</label>
+                        <select id="organization_id" name="organization_id" class="form-select" {% if not is_global_cube_admin %}required{% endif %}>
+                            {% if is_global_cube_admin %}<option value="">Без организации (только глобальный режим)</option>{% endif %}
+                            {% for org in organizations %}<option value="{{ org.id }}" {% if org.id|string == current_org_id|string %}selected{% endif %}>{{ org.name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    {% endif %}
                     <div class="mb-3">
                         <label for="excel_file" class="form-label">Выберите Excel файл:</label>
                         <input type="file" class="form-control" id="excel_file" name="excel_file" accept=".xlsx,.xls" required>
@@ -113,7 +123,7 @@
                                 <tr><td>email</td><td>text</td><td>нет</td><td>Email</td></tr>
                                 <tr><td>address</td><td>text</td><td>нет</td><td>Адрес</td></tr>
                                 <tr><td>notes</td><td>text</td><td>нет</td><td>Примечания</td></tr>
-                            {% elif simple_data_type == 'todos' %}
+                            {% elif simple_data_type == 'todo' %}
                                 <tr><td>title</td><td>text</td><td>да</td><td>Название задачи</td></tr>
                                 <tr><td>description</td><td>text</td><td>нет</td><td>Описание</td></tr>
                                 <tr><td>status</td><td>text</td><td>да</td><td>Статус</td></tr>
