@@ -121,7 +121,7 @@ def claim():
         db.session.rollback()
         return None
     account = Account.query.filter_by(id=job.publisher_id, organization_id=job.organization_id).with_for_update().first()
-    if not account or not account.active or account.version != job.publisher_version:
+    if not account or account.mode != 'auto' or not account.active or account.version != job.publisher_version:
         fail_before_send(row, job, 'account_changed')
         return False
     if now - job.scheduled_at > WINDOW:
@@ -169,7 +169,7 @@ def finish(cid, jid, claimed_version, result):
         mark_job(job, 'succeeded')
         row.status = 'published'
         row.published_at = utcnow()
-        row.publication_url = safe_url(result.url, {'max.ru', 'www.max.ru', 't.me'})
+        row.publication_url = safe_url(result.url, {'max.ru', 'www.max.ru', 't.me', 'discord.com', 'x.com', 'vk.com'})
         row.updated_at = utcnow()
         row.version += 1
         log(row, job, 'auto_published', f'Подтверждена отправка в канал {job.publisher_name}. ID: {job.provider_id}')

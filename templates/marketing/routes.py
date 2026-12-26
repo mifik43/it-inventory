@@ -390,8 +390,11 @@ def content_detail(content_id):
         joinedload(AssetLink.version_file).joinedload(AssetVersion.asset)).order_by(AssetLink.attached_at).all()
     queueable = (P.social_publish in get_current_user_permissions() and row.status in ('approved', 'planned')
                  and publication is None and not attachments and text_ready(row.channel, row.body, row.format, row.asset_url))
+    from models import MarketingPublisher
+    manual_profiles = MarketingPublisher.query.filter_by(organization_id=row.organization_id, channel=row.channel,
+                                                            mode='manual', active=True).order_by(MarketingPublisher.name).all()
     return render_template('marketing/content_detail.html', row=row, history=history, transitions=transitions(row),
-                           publication=publication, queueable=queueable, inflight=IN_FLIGHT, copy_key=str(uuid4()), attachments=attachments)
+                           publication=publication, queueable=queueable, inflight=IN_FLIGHT, copy_key=str(uuid4()), attachments=attachments, manual_profiles=manual_profiles)
 
 
 @marketing_bp.post('/<int:content_id>/comment')

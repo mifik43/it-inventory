@@ -187,3 +187,91 @@ def test_scheduled_time_and_missed_window(app, enabled):  # noqa: F811
         db.session.commit()
         assert run_one(lambda *_: pytest.fail('Late delivery'))
         assert db.session.get(Job,1).status == 'failed' and db.session.get(Job,1).error_code == 'missed_window'
+
+
+def test_catalog_manual_profiles_and_legacy_entry_point(app, monkeypatch):  # noqa: F811
+    from templates.marketing.channels import AUTO_CHANNELS, CHANNELS
+    from templates.marketing.platform_catalog import catalog
+    monkeypatch.delenv('MARKETING_PUBLISH_KEY', raising=False)
+    admin, editor, outside = login(app, 9), login(app, 1), login(app, 4, 2)
+    assert editor.get('/social/platforms/add').location.endswith('/social/publications/catalog')
+    assert editor.post('/social/platforms/add', data={'csrf_token': 'test-csrf', 'api_key': 'synthetic-only'}).status_code == 409
+    assert editor.get(PUB + '/catalog').status_code == 200
+    assert editor.get(PUB + '/accounts/new').status_code == 403
+    response = admin.get(PUB + '/catalog')
+    assert len(catalog()) == len(CHANNELS) == 34
+    assert set(AUTO_CHANNELS) == {'telegram', 'max', 'discord', 'twitter', 'vk'}
+    assert 'Официальная документация' in response.text and 'TenChat' in response.text
+    assert 'Discord' in response.text and 'Яндекс Бизнес' in response.text
+    fields = {'channel':'instagram', 'mode':'manual', 'token':'', 'target':'restaurant-test', 'public_url':'https://www.instagram.com/restaurant-test/'}
+    assert create_account(admin, **fields).status_code == 302
+    assert create_account(admin, **{**fields, 'target':'different', 'token':'synthetic-secret'}).status_code == 400
+    assert create_account(admin, **{**fields, 'target':'different', 'public_url':'https://discord.com/api/webhooks/123456789/secret'}).status_code == 400
+    assert create_account(admin, **{**fields, 'target':'different', 'public_url':'https://example.test/?access_token=secret'}).status_code == 400
+    assert create_account(admin, **{**fields, 'target':'different', 'mode':'auto','token':'unsupported'}).status_code == 400
+    assert create_account(admin, org=2, **fields).status_code == 403
+    with app.app_context():
+        account = db.session.get(Account, 1)
+        assert account.mode == 'manual' and account.encrypted_token == ''
+        assert account.public_url.endswith('/restaurant-test/')
+    assert 'Ручной профиль' in admin.get(PUB + '/accounts?mode=manual&channel=instagram&q=restaurant').text
+    assert 'restaurant-test' not in admin.get(PUB + '/accounts?mode=auto').text
+    assert pubpost(admin, '/accounts/1/edit', version=1, mode='manual', name='Manual', token='bad').status_code == 400
+    assert pubpost(admin, '/accounts/1/edit', version=1, mode='auto', name='Manual', token='bad').status_code == 400
+    assert content(editor, channel='instagram').status_code == 302
+    assert 'instagram.com/restaurant-test/' in editor.get('/social/marketing/1').text
+    assert outside.get('/social/marketing/1').status_code == 404
+
+
+def test_new_adapter_wires_and_target_verification():
+    webhook = 'https://discord.com/api/webhooks/456789012345678/synthetic-only'
+    channel, hook, guild, mid = '123456789012345', '456789012345678', '987654321098765', '333456789012345'
+    discord = Wire(Response(200, {'type':1,'id':hook,'channel_id':channel,'guild_id':guild}),
+                   Response(200, {'id':mid,'webhook_id':hook,'channel_id':channel}))
+    result = deliver('discord',channel,webhook,'Synthetic @everyone',http=discord)
+    assert result.status == 'succeeded' and result.url.endswith('/'+mid)
+    assert discord.calls[1][1] == f'https://discord.com/api/v10/webhooks/{hook}/synthetic-only'
+    assert discord.calls[1][2]['json']['allowed_mentions'] == {'parse': []}
+    assert discord.calls[1][2]['params'] == {'wait':'true'}
+    wrong = Wire(Response(200, {'type':1,'id':hook,'channel_id':'999','guild_id':guild}))
+    assert deliver('discord',channel,webhook,'Test',http=wrong).status == 'failed' and len(wrong.calls) == 1
+    bad = Wire()
+    assert deliver('discord', channel, 'https://evil.example/api/webhooks/456789012345678/token','Test',http=bad).status == 'failed'
+    assert not bad.calls
+    tw = Wire(Response(200, {'data':{'id':'1234','username':'example'}}),
+              Response(201, {'data':{'id':'5678','text':'Synthetic'}}))
+    assert deliver('twitter','1234','synthetic.oauth2','Synthetic',http=tw).url == 'https://x.com/i/web/status/5678'
+    assert tw.calls[1][1] == 'https://api.x.com/2/tweets'
+    assert tw.calls[0][2]['headers'] == {'Authorization':'Bearer synthetic.oauth2'}
+    assert all(call[2]['allow_redirects'] is False for call in tw.calls+discord.calls)
+    wrong = Wire(Response(200, {'data':{'id':'9999'}}))
+    assert deliver('twitter','1234','synthetic.oauth2','Synthetic',http=wrong).status == 'failed'
+    assert len(wrong.calls) == 1
+    vk = Wire(Response(200, {'response':8192}),
+              Response(200, {'response':{'groups':[{'id':123,'is_admin':1,'admin_level':2,'can_post':1}]}}),
+              Response(200, {'response':{'post_id':99}}))
+    assert deliver('vk','-123','synthetic-vk','Synthetic',http=vk).url == 'https://vk.com/wall-123_99'
+    assert vk.calls[-1][1] == 'https://api.vk.com/method/wall.post'
+    assert vk.calls[-1][2]['data'] == {'access_token':'synthetic-vk','v':'5.199','owner_id':'-123','from_group':'1','message':'Synthetic'}
+    wrong = Wire(Response(200, {'response':8192}), Response(200, {'response':{'groups':[{'id':123,'is_admin':1,'admin_level':1}]}}))
+    assert deliver('vk','-123','synthetic-vk','Test',http=wrong).status == 'failed' and len(wrong.calls) == 2
+
+
+def test_new_credentials_encrypted_and_manual_never_queued(app, enabled):  # noqa: F811
+    editor, reviewer, publisher, accounts = [login(app, uid) for uid in (1, 2, 8, 9)]
+    hook = 'https://discord.com/api/webhooks/456789012345678/synthetic-only'
+    assert create_account(accounts, channel='discord', token=hook, target='123456789012345').status_code == 302
+    assert hook not in accounts.get(PUB + '/accounts/1/edit').text
+    assert create_account(accounts, channel='discord', target='manual-profile', token='', mode='manual').status_code == 302
+    assert create_account(accounts, channel='vk', target='-123', token='synthetic-user-token').status_code == 302
+    assert create_account(accounts, channel='twitter', target='123', token='synthetic.oauth2').status_code == 302
+    with app.app_context():
+        account = db.session.get(Account, 1)
+        assert account.target == '123456789012345:456789012345678'
+        assert hook not in account.encrypted_token
+    create_approved(editor, reviewer, 1, channel='discord')
+    assert enqueue(publisher,1,account_id=2).status_code == 404
+    assert enqueue(publisher,1,account_id=1).status_code == 302
+    with app.app_context():
+        assert run_one(lambda channel,target,token,body: Delivery('succeeded',provider_id='123',url='https://discord.com/channels/1/2/3'))
+        assert db.session.get(Content,1).publication_url == 'https://discord.com/channels/1/2/3'

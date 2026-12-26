@@ -51,3 +51,6 @@
 .marketing-legacy-panel a { display:block; padding:.5rem .65rem; border-radius:var(--control-radius); color:var(--text-primary); text-decoration:none; }
 .marketing-legacy-panel a:hover, .marketing-legacy-panel a:focus-visible { background:var(--bg-hover); color:var(--link-color); }
 @media (max-width:767px) { .marketing-legacy-panel { position:static; margin-top:.3rem; } }
+
+/* Catalog filters must hide cards even when Bootstrap applies display:flex. */
+[data-platform-card][hidden], [data-platform-info][hidden], #platform-secret[hidden] { display: none !important; }

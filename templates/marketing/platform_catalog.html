@@ -1,0 +1,38 @@
+{% extends 'marketing/base.html' %}
+{% block title %}Каталог социальных платформ{% endblock %}
+{% block marketing_content %}
+<header class="marketing-line mb-3">
+    <div><h1 class="h3">Добавить социальную платформу</h1>
+        <p class="text-muted mb-0">{{ platform_catalog|length }} площадок для контент-плана и реестра профилей.</p></div>
+    {% if account_admin %}<a class="btn btn-outline-primary" href="{{ url_for('publication.accounts') }}">Мои подключения</a>{% endif %}
+</header>
+<div class="alert alert-info">
+    <strong>Два режима:</strong> ручной профиль хранит публичный адрес, без токенов. API-подключение хранит секрет зашифрованным и может отправлять только согласованные текстовые посты. Встроенный вход OAuth и автоматическое обновление токенов пока не реализованы.
+</div>
+{% if not account_admin %}<p class="text-muted">Для добавления профилей и ключей требуется право «Управление каналами публикаций» (social_accounts_manage).</p>{% endif %}
+<div class="d-flex flex-wrap gap-2 mb-3">
+    <label class="flex-grow-1">Поиск платформы<input type="search" class="form-control" id="platform-search" placeholder="Например, VK, бот, OAuth"></label>
+    <label>Режим<select class="form-select" id="platform-filter"><option value="">Все площадки</option><option value="auto">Есть API-отправка</option><option value="manual">Только ручная работа</option></select></label>
+</div>
+<div class="marketing-campaign-grid" id="platform-cards">
+{% for p in platform_catalog %}
+<article class="card p-3" data-platform-card data-auto="{{ 'auto' if p.auto else 'manual' }}">
+    <div class="marketing-line"><h2 class="h5 mb-0">{{ p.name }}</h2><span class="badge {{ 'bg-success' if p.auto else 'bg-secondary' }}">{{ 'API + вручную' if p.auto else 'Вручную' }}</span></div>
+    <p class="mt-2 mb-1"><strong>{{ p.method }}</strong></p>
+    <p class="small text-muted mb-2">{{ p.requirements }}</p>
+    <p class="small mb-2"><strong>Возможности площадки:</strong> {{ p.capabilities }}</p>
+    {% if p.auto %}<p class="small mb-2"><strong>IT Inventory:</strong> текст до {{ p.limit }} символов (консервативный лимит); без вложений.</p>{% endif %}
+    {% if p.docs %}<p><a href="{{ p.docs }}" target="_blank" rel="noopener noreferrer">Официальная документация ↗</a></p>{% else %}<p class="small text-muted">Документация зависит от выбранного сервиса.</p>{% endif %}
+    {% if account_admin %}
+        <div class="d-flex flex-wrap gap-2 mt-auto">
+        {% if p.auto and key_ready %}<a class="btn btn-sm btn-primary" href="{{ url_for('publication.account_create', channel=p.key, mode='auto') }}">Настроить API</a>{% endif %}
+        {% if p.auto and not key_ready %}<span class="small text-muted">Для API нужен ключ шифрования.</span>{% endif %}
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('publication.account_create', channel=p.key, mode='manual') }}">Добавить профиль</a>
+        </div>
+    {% endif %}
+</article>
+{% endfor %}
+</div>
+<p class="text-muted mt-3" id="platform-empty" hidden>По указанным условиям ничего не найдено.</p>
+<script defer src="{{ url_for('static', filename='js/social-platforms.js') }}"></script>
+{% endblock %}

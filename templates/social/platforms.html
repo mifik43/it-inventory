@@ -3,11 +3,11 @@
 {% block title %}Настройки социальных платформ{% endblock %}
 
 {% block content %}
-<div class="alert alert-info d-flex gap-2 align-items-center flex-wrap"><span>Это данные прежнего модуля. Новые согласованные публикации и каналы находятся в центре публикаций.</span><a class="btn btn-sm btn-primary" href="{{ url_for('publication.index') }}">Центр публикаций</a></div>
+<div class="alert alert-info d-flex gap-2 align-items-center flex-wrap"><span>Это данные прежнего модуля. Новые согласованные публикации и каналы находятся в центре публикаций.</span><a class="btn btn-sm btn-primary" href="{{ url_for('publication.index') }}">Центр публикаций</a><a class="btn btn-sm btn-outline-primary" href="{{ url_for('publication.platform_catalog') }}">Каталог и документация</a></div>
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h1 class="h3 mb-0">
-            <i class="bi bi-gear me-2"></i>Настройки платформ
+            <i class="bi bi-gear me-2"></i>Старые настройки платформ
         </h1>
         <a href="{{ url_for('social.social_history') }}" class="btn btn-outline-primary">
             <i class="bi bi-clock-history"></i> История
@@ -76,7 +76,7 @@
             <div class="text-center py-5">
                 <i class="bi bi-plug display-1 text-muted"></i>
                 <h4 class="text-muted mt-3">Платформы не настроены</h4>
-                <p class="text-muted">Добавьте настройки для социальных сетей</p>
+                <p class="text-muted">Добавьте профиль в новом каталоге социальных сетей</p>
                 <a href="{{ url_for('social.add_platform') }}" class="btn btn-primary">
                     <i class="bi bi-plus-circle"></i> Добавить платформу
                 </a>

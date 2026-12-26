@@ -436,7 +436,7 @@ def create_social_menu():
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-send", name="Центр публикаций",
         url="publication.index", module_key="social",
-        urls_to_be_active=['publication.index', 'publication.accounts', 'publication.account_create', 'publication.account_edit', 'publication.queue'],
+        urls_to_be_active=['publication.index', 'publication.accounts', 'publication.account_create', 'publication.account_edit', 'publication.queue', 'publication.platform_catalog'],
         permissions=rights,
     ))
     menu.add_item(MenuItem(
@@ -468,7 +468,7 @@ def create_social_menu():
         permissions=[Permissions.social_read, Permissions.social_manage],
     ))
     legacy.add_item(MenuItem(
-        button_class="dropdown-item", icon="bi-gear", name="Настройки платформ",
+        button_class="dropdown-item", icon="bi-gear", name="Старые настройки платформ",
         url="social.social_platforms",
         module_key="social",
         urls_to_be_active=['social.social_platforms'],
