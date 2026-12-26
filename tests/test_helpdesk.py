@@ -21,7 +21,7 @@ from templates.sites.routes import sites_bp
 @pytest.fixture
 def app(tmp_path):
     app = Flask('helpdesk-tests', root_path=str(Path(__file__).resolve().parents[1]), instance_path=str(tmp_path))
-    app.config.update(TESTING=True, SECRET_KEY='test', SQLALCHEMY_DATABASE_URI='sqlite://')
+    app.config.update(TESTING=True, SECRET_KEY='test', SQLALCHEMY_DATABASE_URI=f'sqlite:///{tmp_path / "helpdesk.sqlite"}')
     app.jinja_loader = ChoiceLoader([
         DictLoader({'base/base.html': '{{ unread_tickets }}{% block content %}{% endblock %}'}), app.jinja_loader,
     ])

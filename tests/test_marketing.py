@@ -27,6 +27,7 @@ from templates.auth.session_security import (
     credential_stamp,
     enforce_browser_security,
 )
+from templates.marketing.publication_routes import publication_bp
 from templates.marketing.routes import marketing_bp
 from templates.roles.database_roles import create_roles_tables
 from templates.social.social_routes import bluprint_social_routes
@@ -35,7 +36,7 @@ from templates.social.social_routes import bluprint_social_routes
 @pytest.fixture
 def app(tmp_path):
     app = Flask('marketing-tests', root_path=str(Path(__file__).resolve().parents[1]), instance_path=str(tmp_path))
-    app.config.update(TESTING=True, SECRET_KEY='test-only', SQLALCHEMY_DATABASE_URI='sqlite://', PUBLIC_ORIGIN='http://localhost')
+    app.config.update(TESTING=True, SECRET_KEY='test-only', SQLALCHEMY_DATABASE_URI=f'sqlite:///{tmp_path / "marketing.sqlite"}', PUBLIC_ORIGIN='http://localhost')
     app.jinja_env.globals['browser_action_csrf'] = browser_csrf_token
     app.jinja_loader = ChoiceLoader([
         DictLoader({'base/base.html': '<html><head>{% block styles %}{% endblock %}</head><body>{% block content %}{% endblock %}</body></html>'}),
@@ -43,18 +44,20 @@ def app(tmp_path):
     ])
     app.before_request(enforce_browser_security)
     app.register_blueprint(marketing_bp)
+    app.register_blueprint(publication_bp)
     app.register_blueprint(bluprint_social_routes)
     db.init_app(app)
     with app.app_context():
         db.create_all()
         create_roles_tables(db.session)
         for name, rights in [('editor', ['social_manage']), ('reviewer', ['social_approve']), ('reader', ['social_read']),
-                             ('none', []), ('global', ['social_manage','social_approve','organizations_manage_all'])]:
+                             ('none', []), ('global', ['social_manage','social_approve','social_publish','social_accounts_manage','organizations_manage_all']),
+                             ('publisher',['social_publish']), ('accounts',['social_accounts_manage'])]:
             db.session.add(Role(name=name, permissions=Permission.query.filter(Permission.name.in_(rights)).all()))
         db.session.add_all([Organization(id=1, name='Office A'), Organization(id=2, name='Office B')])
         db.session.flush()
         for uid, org, role in [(1, 1, 'editor'), (2, 1, 'reviewer'), (3, 1, 'reader'), (4, 2, 'editor'),
-                               (5, 1, 'none'), (6, None, 'global'), (7, 1, 'editor')]:
+                               (5, 1, 'none'), (6, None, 'global'), (7, 1, 'editor'), (8, 1, 'publisher'), (9, 1, 'accounts')]:
             user = User(id=uid, organization_id=org, username=f'user{uid}', password_hash='unused', is_active=uid != 7)
             db.session.add(user)
             db.session.add(UserRole(user_id=uid, role_id=Role.query.filter_by(name=role).one().id))

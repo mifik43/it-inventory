@@ -1,0 +1,8 @@
+{% extends 'marketing/base.html' %}
+{% block title %}Каналы публикаций{% endblock %}
+{% block marketing_content %}
+<header class="marketing-line mb-4"><div><h1 class="h3">Каналы публикаций</h1><p class="text-muted">Настройки для выбранной организации. Токены хранятся зашифрованными и не показываются.</p></div>{% if key_ready %}<a class="btn btn-primary" href="{{ url_for('publication.account_create') }}">Добавить канал</a>{% endif %}</header>
+{% if not key_ready %}<div class="alert alert-warning">Администратору нужно задать MARKETING_PUBLISH_KEY. Существующие записи можно отключить и без него.</div>{% endif %}
+<div class="marketing-campaign-grid">{% for account in page.items %}<article class="card p-3"><div class="marketing-line"><h2 class="h5">{{ account.name }}</h2><span class="badge {{ 'bg-success' if account.active else 'bg-secondary' }}">{{ 'Активен' if account.active else 'Отключён' }}</span></div><p>{{ account.organization.name }} · {{ channels[account.channel] }} · {{ account.target }}</p><small class="text-muted">Доступ к каналу проверяется перед каждой отправкой.</small><a class="btn btn-sm btn-outline-primary align-self-start mt-3" href="{{ url_for('publication.account_edit',account_id=account.id) }}">Настроить</a></article>{% else %}<p class="text-muted">Каналы пока не подключены.</p>{% endfor %}</div>
+<nav class="marketing-line mt-3">{% if page.has_prev %}<a href="{{ url_for('publication.accounts',page=page.prev_num) }}">← Назад</a>{% endif %}<span>{{ page.page }} / {{ page.pages or 1 }}</span>{% if page.has_next %}<a href="{{ url_for('publication.accounts',page=page.next_num) }}">Вперёд →</a>{% endif %}</nav>
+{% endblock %}

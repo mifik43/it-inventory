@@ -309,7 +309,7 @@ def test_site_permissions_upgrade_preserves_later_revocation():
         assert {p.name for p in admin.permissions} == {'sites_read', 'sites_manage', 'helpdesk_submit', 'helpdesk_manage',
                                                      'warehouse_read', 'warehouse_manage',
                                                      'inventory_read', 'inventory_manage', 'audit_view',
-                                                     'news_manage', 'news_publish_global', 'social_approve'}
+                                                     'news_manage', 'news_publish_global', 'social_approve', 'social_publish', 'social_accounts_manage'}
         assert {p.name for p in reader.permissions} == {'sites_read', 'warehouse_read', 'inventory_read'}
         reader.permissions.clear()
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'audit_view'))

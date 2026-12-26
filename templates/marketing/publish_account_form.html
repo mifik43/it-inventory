@@ -1,0 +1,17 @@
+{% extends 'marketing/base.html' %}
+{% block title %}{{ 'Настроить канал' if account else 'Добавить канал' }}{% endblock %}
+{% block marketing_content %}
+<div class="marketing-form"><a href="{{ url_for('publication.accounts') }}">← Каналы</a><h1 class="h3 my-3">{{ 'Настроить канал' if account else 'Добавить канал' }}</h1>
+{% if not org %}{% include 'marketing/org_choice.html' %}{% else %}
+<form method="post" class="card p-4"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="organization_id" value="{{ org.id }}">
+{% if account %}<input type="hidden" name="version" value="{{ account.version }}">{% endif %}<p class="text-muted">{{ org.name }}</p>
+<label class="form-label">Название<input class="form-control" name="name" required maxlength="200" value="{{ account.name if account else '' }}" placeholder="Канал ресторана"></label>
+{% if account %}<p class="text-muted">{{ channels[account.channel] }} · {{ account.target }}. Для смены ID создайте отдельную запись.</p>{% else %}
+<label class="form-label">Платформа<select class="form-select" name="channel">{% for key,value in auto_channels.items() %}<option value="{{ key }}">{{ value }}</option>{% endfor %}</select></label>
+<label class="form-label">Числовой ID канала<input class="form-control" name="target" required pattern="-?[0-9]{1,19}" maxlength="20" placeholder="-1001234567890"></label>{% endif %}
+<p class="small text-muted">Создайте бота и добавьте его администратором в собственный канал с правом размещать посты. Используйте ID канала, не личного пользователя. <a target="_blank" rel="noopener noreferrer" href="https://core.telegram.org/bots/api#getchat">Telegram API</a> · <a target="_blank" rel="noopener noreferrer" href="https://dev.max.ru/docs-api/methods/GET/chats">MAX API</a>.</p>
+<label class="form-label">Токен бота<input class="form-control" type="password" name="token" autocomplete="new-password" maxlength="1024" {% if not account %}required{% endif %} placeholder="{{ 'Пусто = оставить прежний токен' if account else 'Токен' }}"></label>
+{% if account %}<label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="active" value="1" {% if account.active %}checked{% endif %}> Активен</label><p class="small text-muted">Изменение настроек блокирует ранее подготовленные задания до повторного подтверждения.</p>{% endif %}
+<button class="btn btn-primary align-self-start">{{ 'Сохранить' if account else 'Добавить' }}</button>
+</form>{% endif %}</div>
+{% endblock %}

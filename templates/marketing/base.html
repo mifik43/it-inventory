@@ -5,8 +5,10 @@
     <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Разделы рекламы">
         <a class="btn btn-sm {{ 'btn-primary' if request.endpoint in ['marketing.index','marketing.content_create','marketing.content_edit','marketing.content_detail'] else 'btn-outline-secondary' }}" href="{{ url_for('marketing.index') }}"><i class="bi bi-kanban"></i> Контент-план</a>
         <a class="btn btn-sm {{ 'btn-primary' if 'campaign' in request.endpoint else 'btn-outline-secondary' }}" href="{{ url_for('marketing.campaigns') }}"><i class="bi bi-megaphone"></i> Кампании</a>
-        {% if show_integrations %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('social.social_history') }}">История интеграций</a><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('social.scheduled_posts') }}">Автопубликации</a>{% endif %}
-        {% if manager %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('social.social_platforms') }}">Настройки платформ</a>{% endif %}
+        <a class="btn btn-sm {{ 'btn-primary' if request.blueprint == 'publication' else 'btn-outline-secondary' }}" href="{{ url_for('publication.index') }}"><i class="bi bi-send"></i> Центр публикаций</a>
+        {% if account_admin %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('publication.accounts') }}">Каналы и токены</a>{% endif %}
+        {% if show_integrations %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('social.social_history') }}">Старый журнал</a><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('social.scheduled_posts') }}">Старый планировщик</a>{% endif %}
+        {% if manager %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('social.social_platforms') }}">Старые настройки</a>{% endif %}
     </nav>
     {% block marketing_content %}{% endblock %}
 </div>

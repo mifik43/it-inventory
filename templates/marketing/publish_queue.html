@@ -1,0 +1,13 @@
+{% extends 'marketing/base.html' %}
+{% block title %}Подготовить публикацию{% endblock %}
+{% block marketing_content %}
+<div class="marketing-form"><a href="{{ url_for('marketing.content_detail',content_id=row.id) }}">← Материал</a><h1 class="h3 my-3">Подготовить публикацию</h1>
+<article class="card p-4 mb-3"><h2 class="h5">{{ row.title }}</h2><p class="text-muted">{{ row.organization.name }} · {{ channels[row.channel] }}</p><div class="marketing-text marketing-copy">{{ row.body }}</div></article>
+{% if not publishing_ready %}<div class="alert alert-warning">Автоотправка отключена. Администратор должен задать ключ и включить планировщик.</div>{% elif not choices %}<div class="alert alert-warning">В этой организации нет активного канала {{ channels[row.channel] }}. {% if account_admin %}<a href="{{ url_for('publication.accounts') }}">Настроить канал</a>{% endif %}</div>{% else %}
+<form method="post" class="card p-4"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}"><input type="hidden" name="request_key" value="{{ request_key }}">
+<label class="form-label">Канал<select class="form-select" name="account_id" required><option value="">Выберите целевой канал</option>{% for account in choices %}<option value="{{ account.id }}">{{ account.name }} · {{ account.target }}</option>{% endfor %}</select></label>
+<fieldset class="mb-3"><legend class="h6">Время отправки (МСК)</legend><label class="form-check"><input class="form-check-input" type="radio" name="mode" value="now" checked> При следующей проверке очереди</label><label class="form-check"><input class="form-check-input" type="radio" name="mode" value="schedule"> Запланировать на дату и время</label><input class="form-control mt-2" type="datetime-local" name="planned_at" value="{{ row.planned_at.isoformat(timespec='minutes') if row.planned_at else '' }}"></fieldset>
+<label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="confirmed" value="1" required> Подтверждаю отправку показанного текста в выбранный канал. Публикация будет выполнена планировщиком, если он включён.</label>
+<button class="btn btn-success align-self-start">Подтвердить и поставить в очередь</button>
+</form>{% endif %}</div>
+{% endblock %}

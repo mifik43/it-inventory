@@ -78,6 +78,8 @@ class Permissions(enum.Enum):
     social_read = 'social_read'
     social_manage = 'social_manage'
     social_approve = 'social_approve'
+    social_publish = 'social_publish'
+    social_accounts_manage = 'social_accounts_manage'
 
     # Чек-лист
     checklist_read = 'checklist_read'
@@ -199,6 +201,8 @@ class Permissions(enum.Enum):
             Permissions.social_read: "Просмотр рекламы и соцсетей",
             Permissions.social_manage: "Управление рекламным контентом и соцсетями",
             Permissions.social_approve: "Согласование рекламного контента",
+            Permissions.social_publish: "Отправка согласованных материалов в каналы",
+            Permissions.social_accounts_manage: "Управление каналами и токенами публикаций",
 
             Permissions.checklist_read: "Чтение чек-листа",
             Permissions.checklist_manage: "Управление чек-листом",

@@ -28,6 +28,13 @@ from templates.auth.session_security import browser_csrf_token
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
+from templates.marketing.channels import AUTO_CHANNELS, CHANNELS, FORMATS
+from templates.marketing.publication_service import (
+    IN_FLIGHT,
+    active_job,
+    content_locked,
+)
+from templates.marketing.publish_adapters import text_ready
 from templates.roles.permissions import Permissions as P
 
 marketing_bp = Blueprint('marketing', __name__, url_prefix='/social/marketing')
@@ -38,12 +45,6 @@ STATES = {
     'cancelled': 'Отменено',
 }
 OPEN = ('draft', 'review', 'revision', 'approved', 'planned')
-CHANNELS = {
-    'vk': 'ВКонтакте', 'telegram': 'Telegram', 'ok': 'Одноклассники', 'instagram': 'Instagram',
-    'site': 'Сайт', 'email': 'Рассылка', 'print': 'Печать', 'offline': 'Офлайн', 'other': 'Другое',
-}
-FORMATS = {'post': 'Пост', 'story': 'История', 'video': 'Видео', 'banner': 'Баннер',
-           'article': 'Статья', 'print': 'Печатный материал', 'other': 'Другое'}
 ACTIONS = {
     'submit': 'На согласование', 'approve': 'Согласовать', 'revise': 'Вернуть на доработку',
     'plan': 'Запланировать размещение', 'reschedule': 'Перенести размещение',
@@ -74,7 +75,7 @@ def authorize():
         abort(401)
     if not is_module_enabled('social'):
         abort(404)
-    if not {P.social_read, P.social_manage, P.social_approve}.intersection(get_current_user_permissions()):
+    if not {P.social_read, P.social_manage, P.social_approve, P.social_publish, P.social_accounts_manage}.intersection(get_current_user_permissions()):
         abort(403)
     if request.method == 'POST':
         token = request.form.get('csrf_token', '')
@@ -88,7 +89,9 @@ def authorize():
 def common():
     return {'csrf': browser_csrf_token(), 'manager': can_manage(), 'approver': can_approve(),
             'states': STATES, 'channels': CHANNELS, 'formats': FORMATS, 'actions': ACTIONS,
-            'today': today(), 'active_states': OPEN,
+            'today': today(), 'active_states': OPEN, 'auto_channels': AUTO_CHANNELS,
+            'publisher': P.social_publish in get_current_user_permissions(),
+            'account_admin': P.social_accounts_manage in get_current_user_permissions(),
             'moscow': lambda x: (x + timedelta(hours=3)).strftime('%d.%m.%Y %H:%M'),
             'show_integrations': bool({P.social_read, P.social_manage}.intersection(get_current_user_permissions()))}
 
@@ -239,6 +242,8 @@ def event(row, action, note=''):
 
 
 def transitions(row):
+    if content_locked(row.id):
+        return []
     result = []
     if can_manage():
         if row.status in ('draft', 'revision'):
@@ -376,7 +381,44 @@ def content_detail(content_id):
     row = loaded(scoped(Content)).filter_by(id=content_id).first_or_404()
     history = Event.query.filter_by(content_id=row.id).order_by(Event.id.desc()).paginate(
         page=max(1, min(1000000, request.args.get('page', 1, type=int))), per_page=30, error_out=False)
-    return render_template('marketing/content_detail.html', row=row, history=history, transitions=transitions(row))
+    publication = active_job(row.id)
+    queueable = (P.social_publish in get_current_user_permissions() and row.status in ('approved', 'planned')
+                 and publication is None and text_ready(row.channel, row.body, row.format, row.asset_url))
+    return render_template('marketing/content_detail.html', row=row, history=history, transitions=transitions(row),
+                           publication=publication, queueable=queueable, inflight=IN_FLIGHT, copy_key=str(uuid4()))
+
+
+@marketing_bp.post('/<int:content_id>/comment')
+def content_comment(content_id):
+    if not (can_manage() or can_approve()):
+        abort(403)
+    row = scoped(Content).filter_by(id=content_id).first_or_404()
+    event(row, 'comment', text_field('note', 2000, True))
+    save()
+    return redirect(url_for('marketing.content_detail', content_id=row.id))
+
+
+@marketing_bp.post('/<int:content_id>/copy')
+def content_copy(content_id):
+    require_manager()
+    original = scoped(Content).filter_by(id=content_id).first_or_404()
+    source_campaign = None
+    if original.campaign_id:
+        source_campaign = active_campaigns(original.organization_id).filter_by(id=original.campaign_id).with_for_update().first()
+    row = Content(organization_id=original.organization_id, campaign_id=source_campaign.id if source_campaign else None,
+                  title=original.title[:192] + ' (копия)', brief=original.brief, body=original.body,
+                  channel=choice('channel', CHANNELS), format=choice('format', FORMATS),
+                  asset_url=original.asset_url, request_key=request_key(), created_by=get_current_user().id,
+                  created_at=now(), updated_at=now())
+    db.session.add(row)
+    try:
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        abort(409)
+    event(row, 'created_copy', f'Копия материала №{original.id}; требуется собственное согласование.')
+    save()
+    return redirect(url_for('marketing.content_detail', content_id=row.id))
 
 
 @marketing_bp.route('/<int:content_id>/edit', methods=['GET', 'POST'])

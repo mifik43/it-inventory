@@ -60,6 +60,8 @@ services:
       KKM_LOG_DIR: /app/instance/kkm/logs
       PASSWORD_VAULT_KEY: ${PASSWORD_VAULT_KEY:?Set and preserve a persistent password vault encryption key}
       CHAT_KEY_ENCRYPTION_KEY: ${CHAT_KEY_ENCRYPTION_KEY:?Set and preserve a persistent chat encryption key}
+      MARKETING_PUBLISH_ENABLED: ${MARKETING_PUBLISH_ENABLED:-0}
+      MARKETING_PUBLISH_KEY: ${MARKETING_PUBLISH_KEY:-}
       CHAT_VAPID_PRIVATE_KEY: ${CHAT_VAPID_PRIVATE_KEY:-}
       CHAT_VAPID_SUBJECT: ${CHAT_VAPID_SUBJECT:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}

@@ -4,7 +4,7 @@
 {% block marketing_content %}
 <header class="marketing-line mb-4"><div><h1 class="h3 mb-1">Контент-план</h1><p class="text-muted mb-0">От идеи до размещения. Даты и время по Москве; показатели по выбранным фильтрам.</p></div>
 {% if manager %}<a class="btn btn-primary" href="{{ url_for('marketing.content_create', organization_id=active_campaign.organization_id if active_campaign else filters.org or none, campaign_id=active_campaign.id if active_campaign else none) }}"><i class="bi bi-plus-lg"></i> Новый материал</a>{% endif %}</header>
-<p class="alert alert-info py-2 small">Планирование и отметка о размещении здесь не отправляют посты в интернет. Автопубликации остаются в отдельном разделе.</p>
+<p class="alert alert-info py-2 small">План и ручная отметка не отправляют посты. Для согласованных текстов Telegram и MAX доступен отдельный центр публикаций.</p>
 <div class="marketing-metrics mb-4">
     <a class="card p-3 text-decoration-none" href="{{ url_for('marketing.index', view='list', **dict(filters,status='review',overdue='')) }}"><small>На согласовании</small><strong class="h3 mb-0">{{ counts.get('review',0) }}</strong></a>
     <a class="card p-3 text-decoration-none" href="{{ url_for('marketing.index', view='list', **dict(filters,status='',overdue='1')) }}"><small>Просрочено</small><strong class="h3 text-danger mb-0">{{ overdue_count }}</strong></a>
