@@ -1,0 +1,57 @@
+{% extends "base/base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        {% if site %}<a href="{{ url_for('sites.detail', site_id=site.id) }}">← {{ site.name }}</a>{% endif %}
+        <h2>{{ 'Редактировать задачу' if task else ('Новая задача по объекту' if site else 'Добавить новую задачу') }}</h2>
+        <form method="post" class="row g-3">
+            <div class="col-12">
+                <label for="title" class="form-label">Название задачи *</label>
+                <input class="form-control" id="title" name="title" required maxlength="200"
+                       value="{{ request.form.get('title', task.title if task else '') }}">
+            </div>
+            <div class="col-12">
+                <label for="description" class="form-label">Описание</label>
+                <textarea class="form-control" id="description" name="description" rows="3">{{ request.form.get('description', (task.description or '') if task else '') }}</textarea>
+            </div>
+            <div class="col-md-6">
+                <label for="status" class="form-label">Статус</label>
+                <select class="form-select" id="status" name="status">
+                    {% set current = request.form.get('status', task.status if task else 'новая') %}
+                    {% for status in statuses %}
+                    <option value="{{ status }}" {% if current == status %}selected{% endif %}>{{ status|capitalize }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label for="priority" class="form-label">Приоритет</label>
+                <select class="form-select" id="priority" name="priority">
+                    {% set current = request.form.get('priority', task.priority if task else 'средний') %}
+                    {% for priority in priorities %}
+                    <option value="{{ priority }}" {% if current == priority %}selected{% endif %}>{{ priority|capitalize }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label for="organization_id" class="form-label">Организация</label>
+                <select class="form-select" id="organization_id" name="organization_id">
+                    {% set current = request.form.get('organization_id', task.organization_id if task else '') %}
+                    {% if allow_unassigned %}<option value="">Без организации</option>{% endif %}
+                    {% for org in organizations %}
+                    <option value="{{ org.id }}" {% if current|string == org.id|string %}selected{% endif %}>{{ org.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label for="due_date" class="form-label">Срок выполнения</label>
+                <input type="date" class="form-control" id="due_date" name="due_date"
+                       value="{{ request.form.get('due_date', task.due_date.isoformat() if task and task.due_date else '') }}">
+            </div>
+            <div class="col-12">
+                <button type="submit" class="btn btn-primary">{{ 'Сохранить изменения' if task else 'Создать задачу' }}</button>
+                <a href="{{ url_for('sites.detail', site_id=site.id) if site else url_for('todo.todo') }}" class="btn btn-secondary">Отмена</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

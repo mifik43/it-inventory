@@ -1,0 +1,58 @@
+{% extends 'warehouse/base.html' %}
+{% from 'warehouse/fields.html' import balance, pagination %}
+{% block warehouse_content %}
+{% set devices = tab == 'devices' %}
+{% if holder %}<h2 class="h5">Выдано сотруднику · {{ holder.display_name }} ({{ holder.username }})</h2>{% endif %}
+<form method="get" class="row g-2 mb-3">
+    {% if holder %}<input type="hidden" name="employee_id" value="{{ holder.id }}">{% endif %}
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <div class="col-md">
+        <input type="search" class="form-control" aria-label="Поиск по складу" name="q" value="{{ term }}" maxlength="100" placeholder="{{ 'Название, серийный номер, место или сотрудник' if devices else 'Название расходника или модель картриджа' }}">
+    </div>
+    <div class="col-md-auto">
+        <select class="form-select" name="status" aria-label="Фильтр склада">
+            <option value="">{{ 'Все состояния' if devices else 'Все категории' }}</option>
+            {% if devices %}
+            {% for state in statuses %}<option {% if state == status %}selected{% endif %}>{{ state }}</option>{% endfor %}
+            <option value="untracked" {% if status == 'untracked' %}selected{% endif %}>Без складского учёта</option>
+            {% else %}
+            {% for key, label in categories.items() %}<option value="{{ key }}" {% if key == status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            {% endif %}
+        </select>
+    </div>
+    <div class="col-auto">
+        <button class="btn btn-outline-primary">Найти</button>
+        <a class="btn btn-link" href="{{ url_for('warehouse.index', tab=tab) }}">Сбросить</a>
+    </div>
+</form>
+<p class="text-muted small" role="status">Найдено позиций · {{ page.total }}
+    {% if devices and manage_devices %} · Для техники из реестра откройте карточку и оформите первую операцию.{% endif %}
+    {% if tab == 'low' %} · Остаток достиг минимума или опустился ниже.{% endif %}
+</p>
+<div class="card">
+    {% for row in page.items %}
+    <a class="stock-row p-3" href="{{ url_for('warehouse.device', device_id=row.id) if devices else url_for('warehouse.item', item_id=row.id) }}">
+        <div>
+            <strong>{{ row.name }}</strong>
+            <div class="text-muted small">{{ row.organization.name }} · {{ row.type if devices else categories[row.category] }}</div>
+        </div>
+        {% if devices %}
+        <div>
+            {{ row.location }}
+            <div class="text-muted small">{{ row.serial_number or 'Без серийного номера' }}</div>
+        </div>
+        <div>
+            {{ row.status }}{% if row.id not in tracked %} <span class="badge bg-secondary">Без учёта</span>{% endif %}
+            {% if row.assigned_to %}<div class="small text-muted">{{ row.assigned_to }}</div>{% endif %}
+        </div>
+        {% else %}
+        <div>{{ balance(row) }}</div>
+        <div class="text-end text-primary">{{ 'Операции и история' if manage else 'История' }} →</div>
+        {% endif %}
+    </a>
+    {% else %}
+    <p class="p-4 mb-0 text-muted">{{ 'Нет позиций для пополнения.' if tab == 'low' and not term and not status else 'По выбранным условиям ничего не найдено.' }}</p>
+    {% endfor %}
+</div>
+{{ pagination(page, 'warehouse.index', tab=tab, q=term, status=status, employee_id=holder.id if holder else none) }}
+{% endblock %}

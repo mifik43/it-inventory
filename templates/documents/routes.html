@@ -1,0 +1,28 @@
+{% extends "base/base.html" %}
+{% block title %}Шаблоны согласования{% endblock %}
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4"><h1>Шаблоны маршрутов согласования</h1><a class="btn btn-secondary" href="{{ url_for('documents.index') }}">К документам</a></div>
+    <div class="row g-4">
+        <div class="col-lg-5"><div class="card"><div class="card-header">Новый шаблон</div><div class="card-body">
+            <form method="post">
+                <div class="mb-3"><label class="form-label">Организация</label><select class="form-select" name="organization_id" required><option value="">Выберите…</option>{% for org in organizations %}<option value="{{ org.id }}">{{ org.name }}</option>{% endfor %}</select></div>
+                <div class="mb-3"><label class="form-label">Название маршрута</label><input class="form-control" name="name" maxlength="200" required></div>
+                <div id="route-steps"><div class="row g-2 mb-2 route-step"><div class="col"><input class="form-control" name="position[]" placeholder="Должность, например Юрист" required></div><div class="col-4"><input class="form-control" type="number" name="deadline_days[]" min="1" max="365" value="3" title="Срок, дней" required></div></div></div>
+                <button type="button" class="btn btn-outline-secondary btn-sm mb-3" onclick="addStep()">Добавить шаг</button><button class="btn btn-primary d-block">Сохранить шаблон</button>
+            </form>
+        </div></div></div>
+        <div class="col-lg-7"><div class="card"><div class="card-header">Сохранённые маршруты</div><div class="card-body">
+            {% for route in templates %}<div class="border rounded p-3 mb-3"><strong>{{ route.name }}</strong> · {{ route.organization.name }}<ol class="mb-0 mt-2">{% for step in route.steps %}<li>{{ step.position }} — срок {{ step.deadline_days }} дн.</li>{% endfor %}</ol></div>{% else %}<p class="text-muted">Шаблонов пока нет.</p>{% endfor %}
+        </div></div></div>
+    </div>
+</div>
+<script>
+function addStep() {
+    const row = document.createElement('div');
+    row.className = 'row g-2 mb-2 route-step';
+    row.innerHTML = '<div class="col"><input class="form-control" name="position[]" placeholder="Должность" required></div><div class="col-4"><input class="form-control" type="number" name="deadline_days[]" min="1" max="365" value="3" required></div><div class="col-auto"><button type="button" class="btn btn-outline-danger" aria-label="Удалить шаг" onclick="this.closest(\'.route-step\').remove()">×</button></div>';
+    document.getElementById('route-steps').appendChild(row);
+}
+</script>
+{% endblock %}

@@ -1,0 +1,39 @@
+{% macro files() %}
+<label class="form-label" for="attachments">Вложения</label>
+<input class="form-control" type="file" id="attachments" name="attachments" multiple accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.log">
+<div class="form-text">До пяти файлов по 10 МБ. PNG, JPEG, WebP, PDF, TXT или LOG. Удалите пароли и ключи из снимков и журналов.</div>
+{% endmacro %}
+
+{% macro priority_select(value, blank=false) %}
+<select class="form-select" name="priority" id="priority" aria-label="Приоритет">
+    {% if blank %}<option value="">Любой приоритет</option>{% endif %}
+    {% for key, label in priorities.items() %}
+    <option value="{{ key }}" {% if value == key %}selected{% endif %}>{{ label }}{% if not blank %} · ответ {{ response_minutes[key] }} мин / решение {{ resolution_hours[key] }} ч{% endif %}</option>
+    {% endfor %}
+</select>
+{% endmacro %}
+
+{% macro response(ticket) %}
+{% if ticket.first_response_at %}
+    <span class="{{ 'text-danger' if ticket.first_response_at > ticket.response_due_at else 'text-success' }}">
+        {{ 'Ответ с опозданием' if ticket.first_response_at > ticket.response_due_at else 'Ответ вовремя' }}
+    </span>
+{% else %}
+    {% set late = ticket.response_due_at < now %}
+    <span class="{{ 'text-danger fw-bold' if late else '' }}">{{ 'Ответ просрочен' if late else 'Ответ до' }} · {{ moscow(ticket.response_due_at) }}</span>
+{% endif %}
+{% endmacro %}
+
+{% macro resolution_sla(ticket) %}
+{% set state = resolution_state(ticket, now) %}
+<span class="{{ 'text-danger fw-bold' if state in ['overdue', 'late'] else 'text-success' if state == 'on_time' else 'text-muted' }}">
+    {% if state == 'pending' %}Решить до · {{ moscow(ticket.resolution_due_at) }}
+    {% elif state == 'overdue' %}{{ resolution_labels[state] }} · {{ moscow(ticket.resolution_due_at) }}
+    {% else %}{{ resolution_labels[state] }}{% endif %}
+</span>
+{% endmacro %}
+
+{% macro badges(ticket) %}
+<span class="badge bg-{{ {'new':'primary','in_progress':'info text-dark','waiting':'warning text-dark','resolved':'success','closed':'secondary'}[ticket.status] }}">{{ statuses[ticket.status] }}</span>
+<span class="small {{ 'text-danger fw-bold' if ticket.priority in ['critical','high'] else 'text-muted' }}">{{ priorities[ticket.priority] }}</span>
+{% endmacro %}

@@ -1,0 +1,29 @@
+{% extends 'base/base.html' %}
+{% block title %}Профилактика и замена техники{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3"><h1 class="h3 mb-0">Профилактика и замена техники</h1><a class="btn btn-outline-secondary" href="{{ url_for('deadlines.index') }}">Все сроки и ТО</a></header>
+<p class="text-muted">Вся активная техника выбранных организаций ({{ total }}). По каждому типу показан ближайший активный срок, без автоматического определения гарантии или даты покупки. Списанные устройства исключены. Сроки показаны по московской дате.</p>
+<div class="row g-3 mb-3">
+{% for key in plans %}<div class="col-12 col-md-4"><section class="card h-100 p-3"><h2 class="h5">{{ kinds[key] }}</h2><dl class="row mb-0">
+  <dt class="col-8">Просрочено</dt><dd class="col-4"><a class="{{ 'text-danger' if summary[key].past else '' }}" href="{{ url_for('deadlines.assets', kind=key, view='past', days=horizon, q=q) }}">{{ summary[key].past }}</a></dd>
+  <dt class="col-8">До {{ end.strftime('%d.%m.%Y') }}</dt><dd class="col-4"><a href="{{ url_for('deadlines.assets', kind=key, view='soon', days=horizon, q=q) }}">{{ summary[key].soon }}</a></dd>
+  <dt class="col-8">Не задано</dt><dd class="col-4"><a href="{{ url_for('deadlines.assets', kind=key, view='missing', days=horizon, q=q) }}">{{ summary[key].missing }}</a></dd>
+</dl></section></div>{% endfor %}
+</div>
+<form method="get" class="row g-2 align-items-end mb-3">
+  <label class="col-12 col-lg-3">Поиск по устройству<input class="form-control" type="search" name="q" value="{{ q }}" maxlength="100" placeholder="Название, IP, серийный номер"></label>
+  <label class="col-12 col-sm-4 col-lg-3">Вид срока<select name="kind" class="form-select"><option value="">Все</option>{% for key in plans %}<option value="{{ key }}" {% if kind == key %}selected{% endif %}>{{ kinds[key] }}</option>{% endfor %}</select></label>
+  <label class="col-12 col-sm-4 col-lg-3">Фильтр<select name="view" class="form-select">{% for key,label in views.items() %}<option value="{{ key }}" {% if view == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label class="col-12 col-sm-4 col-lg-2">Горизонт<select name="days" class="form-select">{% for n in horizons %}<option value="{{ n }}" {% if horizon == n %}selected{% endif %}>{{ n }} дней</option>{% endfor %}</select></label>
+  <div class="col-auto"><button class="btn btn-primary">Показать</button></div>
+</form>
+<p class="small text-muted">«Срок не задан» означает отсутствие активной записи для выбранного типа; при выборе «Все» — отсутствие хотя бы одного из трёх типов. Неизвестный срок не считается просрочкой или гарантией.</p>
+<div class="card table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Устройство</th><th>Организация / статус</th>{% for key in plans %}<th>{{ kinds[key] }}</th>{% endfor %}</tr></thead><tbody>
+{% for row in rows %}{% set d = row.device %}<tr><th scope="row"><a href="{{ url_for('devices.card', device_id=d.id) }}">{{ d.name }}</a><div class="small text-muted">{{ d.model or '' }}{% if d.serial_number %} · {{ d.serial_number }}{% endif %}</div></th><td>{{ d.organization.name }}<div class="small text-muted">{{ d.status }} · {{ d.location }}</div></td>
+{% for key in plans %}{% set due = row.schedule[key] %}<td>{% if due %}<a class="text-nowrap {{ 'text-danger' if due < now else '' }}" href="{{ url_for('deadlines.detail', record_id=row.nearest[(d.id,key,due)]) if (d.id,key,due) in row.nearest else url_for('deadlines.index', device_id=d.id, kind=key) }}">{{ due.strftime('%d.%m.%Y') }}</a>
+  {% if due < now %}<div><span class="badge bg-danger">Просрочено</span></div>{% elif due <= end %}<div><span class="badge bg-warning text-dark">{{ 'Сегодня' if due == now else 'В горизонте' }}</span></div>{% endif %}
+  {% if key == 'maintenance' %}<div><a class="small" href="{{ url_for('deadlines.index', device_id=d.id, kind=key) }}">Все работы</a></div>{% endif %}
+  {% else %}<span class="text-muted">Не задано</span>{% if manage %}<div><a class="small" href="{{ url_for('deadlines.create', organization_id=d.organization_id, device_id=d.id, kind=key, title=kinds[key] ~ ': ' ~ d.name[:170]) }}">{{ {'warranty':'Добавить гарантию', 'maintenance':'Добавить ТО', 'replacement':'Планировать замену'}[key] }}</a></div>{% endif %}{% endif %}</td>{% endfor %}</tr>
+{% else %}<tr><td colspan="5" class="text-muted p-3">По выбранным условиям устройств нет.</td></tr>{% endfor %}</tbody></table></div>
+<nav aria-label="Страницы сводки" class="d-flex flex-wrap gap-2 align-items-center mt-3">{% if page.has_prev %}<a class="btn btn-outline-secondary" href="{{ url_for('deadlines.assets', page=page.prev_num, q=q, kind=kind, view=view, days=horizon) }}">Назад</a>{% endif %}<span>Страница {{ page.page }} из {{ page.pages or 1 }} · {{ page.total }} устройств</span>{% if page.has_next %}<a class="btn btn-outline-secondary" href="{{ url_for('deadlines.assets', page=page.next_num, q=q, kind=kind, view=view, days=horizon) }}">Далее</a>{% endif %}</nav>
+{% endblock %}

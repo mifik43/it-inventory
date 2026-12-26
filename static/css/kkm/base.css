@@ -1,0 +1,54 @@
+[x-cloak] { display: none !important; }
+
+/* Focused dashboard chrome uses the same design tokens as the main app. */
+.kkm-shell { font-family: var(--font-ui) !important; }
+.kkm-workspace-bar { display:flex; align-items:center; flex-wrap:wrap; gap:.75rem; background:var(--bg-topbar); border-bottom:1px solid var(--border-color); color:var(--text-primary); padding:.6rem clamp(.8rem,2vw,1.5rem); }
+.kkm-back-link { font-weight:650; color:var(--link-color); text-decoration:none; padding:.45rem .7rem; border-radius:var(--control-radius); background:var(--accent-soft); }
+.kkm-workspace-title { flex:1; font-weight:600; }
+.kkm-shell :is(button,a,input,select,textarea):focus-visible { outline:2px solid var(--link-color); outline-offset:2px; }
+
+.kkm-shell :is([class~="bg-gray-900"], [class~="bg-gray-900/60"], [class~="bg-gray-950"], [class~="bg-gray-950/60"], [class~="bg-gray-950/80"], [class~="bg-slate-900"], [class~="bg-slate-900/40"], [class~="bg-slate-900/80"], [class~="bg-slate-950"]) { background-color: var(--bg-body) !important; }
+
+.kkm-shell :is([class~="bg-[#0e1422]"], [class~="bg-gray-800"], [class~="bg-gray-800/40"], [class~="bg-gray-800/50"], [class~="bg-gray-800/60"], [class~="bg-gray-800/90"], [class~="bg-slate-750"], [class~="bg-slate-800"], [class~="bg-slate-800/60"]) { background-color: var(--bg-card) !important; }
+
+.kkm-shell :is([class~="bg-gray-600"], [class~="bg-gray-700"], [class~="bg-slate-600"], [class~="bg-slate-700"]) { background-color: var(--bg-hover) !important; }
+
+.kkm-shell :is([class~="text-gray-100"], [class~="text-gray-200"], [class~="text-gray-300"], [class~="text-slate-100"], [class~="text-slate-200"], [class~="text-slate-300"]) { color: var(--text-primary) !important; }
+
+.kkm-shell :is([class~="text-gray-400"], [class~="text-gray-500"], [class~="text-gray-600"], [class~="text-gray-700"], [class~="text-slate-400"], [class~="text-slate-500"]) { color: var(--text-muted) !important; }
+
+.kkm-shell :is([class~="border-gray-500"], [class~="border-gray-600"], [class~="border-gray-700"], [class~="border-gray-800"], [class~="border-gray-800/60"], [class~="border-gray-800/70"], [class~="border-gray-800/90"], [class~="border-slate-600"], [class~="border-slate-700"], [class~="border-slate-800"]) { border-color: var(--border-color) !important; }
+
+[data-theme="light"] .kkm-shell .text-white:not([class*="bg-indigo-"]):not([class*="bg-emerald-"]):not([class*="bg-red-"]):not([class*="bg-amber-"]):not([class*="bg-blue-"]):not([class*="bg-purple-"]):not([class*="bg-rose-"]) { color:var(--text-primary) !important; }
+.kkm-shell :is(input, select, textarea) { color:var(--text-primary); background-color:var(--bg-input); border-color:var(--border-color); }
+/* Soft semantic backgrounds remain differentiated in light mode. */
+
+[data-theme="light"] .kkm-shell :is([class~="bg-emerald-900"], [class~="bg-emerald-950"], [class~="bg-emerald-950/50"], [class~="bg-emerald-950/60"], [class~="bg-emerald-950/70"]) { background-color: #e2f5e9 !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="text-emerald-300"], [class~="text-emerald-300/90"], [class~="text-emerald-400"]) { color: #166038 !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="bg-red-900"], [class~="bg-red-950"], [class~="bg-red-950/15"], [class~="bg-red-950/20"], [class~="bg-red-950/40"], [class~="bg-red-950/60"], [class~="bg-red-950/80"], [class~="bg-red-950/90"]) { background-color: #ffe6e7 !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="text-red-300"], [class~="text-red-400"], [class~="text-red-400/90"]) { color: #98272d !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="bg-rose-900"], [class~="bg-rose-900/60"], [class~="bg-rose-950/50"]) { background-color: #ffe6e7 !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="text-rose-200"], [class~="text-rose-300"], [class~="text-rose-400"]) { color: #9c2852 !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="bg-amber-900"], [class~="bg-amber-900/60"], [class~="bg-amber-950"], [class~="bg-amber-950/40"], [class~="bg-amber-950/60"], [class~="bg-amber-950/80"]) { background-color: #fff0ce !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="text-amber-200"], [class~="text-amber-300"], [class~="text-amber-400"], [class~="text-amber-400/90"]) { color: #865208 !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="bg-indigo-900"], [class~="bg-indigo-950"], [class~="bg-indigo-950/70"], [class~="bg-indigo-950/80"]) { background-color: #e9edff !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="text-indigo-200"], [class~="text-indigo-300"], [class~="text-indigo-400"]) { color: #3746a4 !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="bg-purple-900/60"], [class~="bg-purple-950"], [class~="bg-purple-950/20"], [class~="bg-purple-950/40"]) { background-color: #f1e7ff !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="text-purple-300"], [class~="text-purple-400"]) { color: #6b3596 !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="bg-blue-900/60"], [class~="bg-blue-950"], [class~="bg-blue-950/80"]) { background-color: #e4efff !important; }
+
+[data-theme="light"] .kkm-shell :is([class~="text-blue-300"], [class~="text-blue-400"], [class~="text-blue-500"]) { color: #215da3 !important; }
+
+[data-theme="light"] .kkm-shell :is([class*="bg-indigo-600"], [class*="bg-emerald-600"], [class*="bg-rose-700"], [class*="bg-red-600"], [class*="bg-blue-600"], [class*="bg-purple-600"]) { color:white; }

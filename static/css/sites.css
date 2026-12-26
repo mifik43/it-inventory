@@ -1,0 +1,15 @@
+.site-page { max-width: 1440px; margin-inline: auto; overflow-wrap: anywhere; }
+.site-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem; }
+.site-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.site-page .card { border-radius: .75rem; overflow: hidden; }
+.site-page .site-search { max-width: 32rem; }
+.site-form { max-width: 54rem; }
+.site-tile { text-decoration: none; }
+.site-page .site-tile:is(:hover, :focus-visible), .site-page .site-section:target { border-color: var(--link-color) !important; }
+.site-section { scroll-margin-top: 1rem; }
+.site-record { flex: 1 1 12rem; min-width: 0; }
+.site-notes { white-space: pre-wrap; }
+.site-item + .site-item { border-top: 1px solid var(--border-color); }
+.site-chip { padding: .4rem .8rem; border: 1px solid var(--border-color); border-radius: 2rem; background: var(--bg-card); color: var(--text-primary); font-size: .9rem; text-decoration: none; }
+.site-chip strong { color: var(--link-color); margin-left: .5rem; }
+.site-chip:hover { background: var(--bg-hover); }

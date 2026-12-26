@@ -1,0 +1,82 @@
+{% extends 'base/base.html' %}
+{% from 'ipam/form.html' import settings with context %}
+{% block title %}{{ subnet.name }} · IPAM{% endblock %}
+{% block content %}
+<a href="{{ url_for('ipam.index') }}">← Все подсети</a>
+<h1 class="h3 mt-3 text-break">{{ subnet.name }} · {{ subnet.cidr }}</h1>
+<p>{{ subnet.organization.name }} · VLAN {{ subnet.vlan or '—' }} · Шлюз {{ subnet.gateway or '—' }}</p>
+{% if manage %}
+<details class="card p-3 mb-3">
+    <summary>Настройки подсети</summary>
+    {{ settings(csrf, subnet) }}
+    <details class="border-top mt-3 pt-2">
+        <summary class="text-danger">Удалить подсеть</summary>
+        <form method="post" class="mt-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <label>Снимите резервы и введите {{ subnet.cidr }} для подтверждения
+                <input class="form-control" name="confirm" required>
+            </label>
+            <button class="btn btn-outline-danger" name="action" value="delete">Удалить</button>
+        </form>
+    </details>
+</details>
+{% endif %}
+<p class="small text-muted">Свободные адреса определяются по записям в системе. Перед выдачей проверьте фактическую доступность адреса.</p>
+{% if not agents %}<p class="alert alert-warning">Отчёты агентов недоступны. Показаны данные карточек устройств и резервы.</p>{% endif %}
+<nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Статус адреса">
+    {% for key, title in labels.items() %}
+    <a class="btn btn-sm btn-{{ '' if view == key and not raw else 'outline-' }}{{ 'danger' if key == 'conflict' and counts[key] else 'primary' }}"
+       href="{{ url_for('ipam.detail', subnet_id=subnet.id, view=key) }}">{{ title }} · {{ counts[key] }}</a>
+    {% endfor %}
+</nav>
+<form class="input-group mb-3">
+    <input class="form-control" name="ip" value="{{ raw }}" required placeholder="Перейти к IP-адресу" aria-label="IP-адрес">
+    <button class="btn btn-outline-primary">Найти</button>
+</form>
+<div class="card px-3">
+    {% for item in items %}
+    <div class="row py-3 gy-1 align-items-center text-break {{ 'border-top' if not loop.first }}">
+        <div class="col-lg-4">
+            <div class="font-monospace">{{ item.ip }}</div>
+            {% set color, label = {'free':('success','Свободен'), 'used':('primary','Занят'), 'conflict':('danger','Конфликт'), 'reserved':('secondary','Резерв'), 'service':('secondary',item.note)}[item.state] %}
+            <span class="badge bg-{{ color }}">{{ label }}</span>
+            {% if item.note and item.state == 'conflict' %}{{ item.note }}{% endif %}
+        </div>
+        <div class="col-lg-8">
+            {% for did, device in item.devices.items() %}
+            <div><a href="{{ url_for('devices.equipment', device_id=did) }}">{{ device.name }}</a> · {{ device.sources|join(' · ') }}</div>
+            {% endfor %}
+            {% if item.reservation %}
+            <div class="d-flex gap-2 align-items-center justify-content-between flex-wrap">
+                <span>Резерв · {{ item.reservation.purpose }}</span>
+                {% if manage %}
+                <form method="post">
+                    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                    <input type="hidden" name="reservation_id" value="{{ item.reservation.id }}">
+                    <button class="btn btn-sm btn-outline-secondary" name="action" value="release">Снять резерв</button>
+                </form>
+                {% endif %}
+            </div>
+            {% elif manage and item.state == 'free' %}
+            <details>
+                <summary class="text-primary">Зарезервировать</summary>
+                <form method="post" class="input-group mt-2">
+                    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                    <input type="hidden" name="address" value="{{ item.ip }}">
+                    <input class="form-control" name="purpose" maxlength="200" required placeholder="Назначение" aria-label="Назначение резерва">
+                    <button class="btn btn-primary" name="action" value="reserve">Сохранить</button>
+                </form>
+            </details>
+            {% endif %}
+        </div>
+    </div>
+    {% else %}<p class="text-muted my-3">Нет адресов с выбранным статусом.</p>{% endfor %}
+</div>
+{% if pages > 1 %}
+<nav class="d-flex justify-content-center gap-2 my-3 flex-wrap">
+    {% if page > 1 %}<a href="{{ url_for('ipam.detail', subnet_id=subnet.id, view=view, page=page-1) }}">← Назад</a>{% endif %}
+    <span>Страница {{ page }} из {{ pages }}</span>
+    {% if page < pages %}<a href="{{ url_for('ipam.detail', subnet_id=subnet.id, view=view, page=page+1) }}">Далее →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,21 @@
+.status-donut {
+    position: absolute;
+    width: 200px;
+    height: 200px;
+    border-radius: 50%;
+    background: conic-gradient(#198754 attr(data-done %, 0%), #ffc107 0 attr(data-started %, 0%), #6c757d 0);
+}
+@media print {
+    .btn, .no-print {
+        display: none !important;
+    }
+
+    .card {
+        border: 1px solid #dee2e6 !important;
+        box-shadow: none !important;
+    }
+
+    .progress-bar {
+        border: 1px solid #000;
+    }
+}

@@ -13,27 +13,41 @@
                         <!-- Левая колонка - основная форма -->
                         <div class="col-md-6">
                             <div class="mb-3">
-                                <label for="username" class="form-label">Имя пользователя *</label>
+                                <label for="username" class="form-label">Логин *</label>
                                 <input type="text" class="form-control" id="username" name="username" required>
                             </div>
 
                             <div class="mb-3">
+                                <label for="last_name" class="form-label">Фамилия *</label>
+                                <input type="text" class="form-control" id="last_name" name="last_name" autocomplete="family-name" maxlength="100" required>
+                                <label for="first_name" class="form-label">Имя *</label>
+                                <input type="text" class="form-control" id="first_name" name="first_name" autocomplete="given-name" maxlength="100" required>
+                                <label for="patronymic" class="form-label">Отчество</label>
+                                <input type="text" class="form-control" id="patronymic" name="patronymic" maxlength="100">
+                            </div>
+
+                            <div class="mb-3">
                                 <label for="password" class="form-label">Пароль *</label>
-                                <input type="password" class="form-control" id="password" name="password" required>
-                                <div class="form-text">Пароль должен быть не менее 6 символов</div>
+                                <input type="password" class="form-control" id="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" title="От 8 до 128 символов" required>
+                                <div class="form-text">Пароль должен быть от 8 до 128 символов</div>
                             </div>
                             
+                            
+
                             <div class="mb-3">
-                                <label for="role" class="form-label">Роль *</label>
-                                <select class="form-select" id="role" name="role" required>
-                                    <option value="user">Обычный пользователь</option>
-                                    <option value="admin">Администратор</option>
+                                <label for="organization_id" class="form-label">Организация</label>
+                                <select class="form-select" id="organization_id" name="organization_id">
+                                    <option value="">Без организации</option>
+                                    {% for org in organizations %}
+                                    <option value="{{ org.id }}">{{ org.name }}</option>
+                                    {% endfor %}
                                 </select>
+                                <div class="form-text">Выберите организацию, к которой будет привязан пользователь.</div>
                             </div>
                             
                             <div class="btn-group" role="group">
                                 <button type="submit" class="btn btn-primary">Сохранить</button>
-                                <a href="{{ url_for('users.login') }}" class="btn btn-outline-secondary">Отмена</a>
+                                <a href="{{ url_for('users.admin_panel') }}" class="btn btn-outline-secondary">Отмена</a>
                             </div>
                         </div>
 
@@ -49,5 +63,4 @@
 </div>
 
 {% include "auth/roles_styles.html" %}
-
 {% endblock %}

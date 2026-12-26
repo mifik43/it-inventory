@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+
+{% block content %}
+    {% include 'components/header.html' %}
+        {% include 'components/table.html' %}
+    </main>
+
+    {% include 'components/modal_device.html' %}
+    {% include 'components/modal_logs.html' %}
+    {% include 'components/modal_history.html' %}
+    {% include 'components/modal_manage.html' %}
+    {% include 'components/modal_fn.html' %}
+    {% include 'components/modal_correction.html' %}
+    {% include 'components/modal_shifts.html' %}
+    {% include "components/modal_system_logs.html" %}
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base/base.html" %}
+{% block title %}Уведомления документов{% endblock %}
+{% block content %}
+<div class="container"><h1 class="h3 mb-4">Уведомления по документам</h1>
+    {% for item in notifications %}<div class="alert {{ 'alert-light' if item.read_at else 'alert-warning' }} d-flex justify-content-between align-items-center">
+        <div>{{ item.message }}<br><small class="text-muted">{{ item.created_at.strftime('%d.%m.%Y %H:%M') }}</small></div>
+        {% if not item.read_at %}<form method="post" action="{{ url_for('documents.read_notification', notification_id=item.id) }}"><button class="btn btn-sm btn-primary">Открыть и отметить прочитанным</button></form>{% else %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.view', doc_id=item.document_id) }}">Открыть</a>{% endif %}
+    </div>{% else %}<p class="text-muted">Уведомлений пока нет.</p>{% endfor %}
+</div>
+{% endblock %}

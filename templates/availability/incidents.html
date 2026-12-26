@@ -1,0 +1,78 @@
+{% extends 'base/base.html' %}
+{% block title %}Центр аварий{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div>
+        <a href="{{ url_for('availability.index') }}">← Доступность устройств</a>
+        <h1 class="h3 mt-2 mb-1"><i class="bi bi-activity me-2"></i>Центр аварий</h1>
+        <p class="text-muted mb-0">Все открытые аварии и завершённые за выбранный период · МСК</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('availability.incidents', days=days, view=view, q=term) }}"><i class="bi bi-arrow-clockwise"></i> Обновить</a>
+</header>
+<form method="get" class="row g-2 mb-3">
+    <input type="hidden" name="view" value="{{ view }}">
+    <div class="col-md">
+        <input type="search" class="form-control" name="q" value="{{ term }}" maxlength="100" placeholder="Устройство, IP, MAC, номер IT" aria-label="Поиск устройства">
+    </div>
+    <div class="col-md-auto">
+        <select class="form-select" name="days" aria-label="Период">
+            {% for option in (7, 30, 90) %}<option value="{{ option }}" {% if days == option %}selected{% endif %}>Последние {{ option }} дней</option>{% endfor %}
+        </select>
+    </div>
+    <div class="col-auto"><button class="btn btn-primary">Найти</button></div>
+    <div class="col-auto"><a href="{{ url_for('availability.incidents') }}" class="btn btn-outline-secondary">Сбросить</a></div>
+</form>
+<nav class="row g-2 mb-3" aria-label="Состояние аварий">
+    {% for key, title, icon, color in [('all', 'Все', 'list-ul', 'primary'), ('active', 'Продолжаются', 'exclamation-triangle', 'danger'), ('recovered', 'Связь восстановлена', 'check-circle', 'success'), ('stopped', 'Контроль отключён', 'pause-circle', 'secondary')] %}
+    <div class="col-6 col-lg-3">
+        <a href="{{ url_for('availability.incidents', view=key, days=days, q=term) }}"
+           class="card text-decoration-none p-3 h-100 {% if view == key %}border-{{ color }}{% endif %}" {% if view == key %}aria-current="page"{% endif %}>
+            <span class="text-muted small"><i class="bi bi-{{ icon }} me-1"></i>{{ title }}</span>
+            <strong class="fs-3 text-{{ color }}">{{ counts.values()|sum if key == 'all' else counts.get(key, 0) }}</strong>
+        </a>
+    </div>
+    {% endfor %}
+</nav>
+<section class="card">
+    <div class="list-group list-group-flush">
+        {% for outage, device in rows %}
+        {% set ticket = tickets.get(outage.ticket_id) %}
+        <article class="list-group-item py-3 bg-transparent">
+            <div class="row gy-2 align-items-center">
+                <div class="col-lg-4 text-break">
+                    {% if not outage.ended_at %}
+                    <span class="badge bg-danger">Авария продолжается</span>
+                    {% elif outage.stopped %}
+                    <span class="badge bg-secondary">Контроль отключён</span>
+                    {% else %}
+                    <span class="badge bg-success">Связь восстановлена</span>
+                    {% endif %}
+                    <div class="fw-semibold mt-1"><a href="{{ url_for('availability.detail', device_id=device.id) }}">{{ device.name }}</a></div>
+                    <div class="small text-muted">{{ device.organization.name }} · {{ device.ip_address or 'IP не указан' }}</div>
+                </div>
+                <div class="col-sm-6 col-lg-4 small">
+                    <div>{{ reasons[outage.reason] }}</div>
+                    <div class="text-muted">Начало: {{ moscow(outage.started_at) }}</div>
+                    {% if outage.ended_at %}<div class="text-muted">Конец: {{ moscow(outage.ended_at) }}</div>{% endif %}
+                </div>
+                <div class="col-sm-6 col-lg-2"><span class="small text-muted">Длительность</span><br><strong>{{ duration(outage) }}</strong></div>
+                <div class="col-lg-2 text-lg-end">
+                    {% if ticket and ticket.device_id == device.id and ticket.organization_id == device.organization_id %}
+                    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">Заявка №{{ ticket.id }}</a>
+                    {% endif %}
+                </div>
+            </div>
+        </article>
+        {% else %}
+        <p class="text-muted p-4 mb-0">По выбранным условиям аварий нет.</p>
+        {% endfor %}
+    </div>
+</section>
+{% if pages > 1 %}
+<nav class="d-flex justify-content-center align-items-center gap-3 mt-3" aria-label="Страницы">
+    {% if page_number > 1 %}<a href="{{ url_for('availability.incidents', days=days, view=view, q=term, page=page_number-1) }}">← Назад</a>{% endif %}
+    <span>{{ page_number }} из {{ pages }}</span>
+    {% if page_number < pages %}<a href="{{ url_for('availability.incidents', days=days, view=view, q=term, page=page_number+1) }}">Далее →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

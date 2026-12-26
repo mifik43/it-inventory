@@ -1,4 +1,14 @@
-
-<ul class="nav nav-pills flex-column mb-auto">
-    {{ menu.draw(request.endpoint) | safe }}
-</ul>
+<div class="menu-search" hidden id="menu-search-wrap">
+    <i class="bi bi-search" aria-hidden="true"></i>
+    <input type="search" class="form-control form-control-sm" id="menu-filter"
+           aria-label="Поиск по меню" placeholder="Найти раздел…" autocomplete="off">
+</div>
+<nav aria-label="Главное меню" class="inventory-nav">
+    <details class="menu-favorites" id="menu-favorites" hidden>
+        <summary class="nav-link"><i class="bi bi-star" aria-hidden="true"></i> <span>Избранное</span></summary>
+        <ul id="menu-favorite-links"></ul>
+    </details>
+    <ul class="nav nav-pills flex-column" id="menu-tree" data-user="{{ current_user.id if current_user else '' }}">{{ menu.draw(request.endpoint) | safe }}</ul>
+    <p hidden class="small text-muted menu-no-results" role="status">Таких пунктов нет</p>
+</nav>
+<script defer src="{{ url_for('static', filename='js/menu-filter.js', v='20261226') }}"></script>

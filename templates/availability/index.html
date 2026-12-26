@@ -1,0 +1,67 @@
+{% extends 'base/base.html' %}
+{% block title %}Доступность устройств{% endblock %}
+{% block content %}
+<header class="d-flex align-items-center flex-wrap justify-content-between gap-2 mb-3">
+    <div>
+        <h1 class="h3 mb-1"><i class="bi bi-activity me-2"></i>Доступность устройств</h1>
+        <p class="text-muted mb-0">Последние сигналы от агентов и систем мониторинга · МСК</p>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <a class="btn btn-outline-primary" href="{{ url_for('availability.incidents') }}"><i class="bi bi-exclamation-circle"></i> Центр аварий</a>
+        <a class="btn btn-outline-success" href="{{ url_for('availability.export', q=term, view=view, report=report) }}"><i class="bi bi-download"></i> Excel</a>
+        <a class="btn btn-outline-secondary" href="{{ request.full_path }}"><i class="bi bi-arrow-clockwise"></i> Обновить</a>
+    </div>
+</header>
+<form class="row g-2 mb-3" method="get">
+    <input type="hidden" name="view" value="{{ view }}">
+    <div class="col-md"><input class="form-control" type="search" name="q" value="{{ term }}" maxlength="100" placeholder="Устройство, IP, MAC, номер IT, ОС или процессор" aria-label="Поиск устройств"></div>
+    <div class="col-md-auto">
+        <select class="form-select" name="report" aria-label="Отчёт агента">
+            {% for key, title in report_filters.items() %}<option value="{{ key }}" {% if report == key %}selected{% endif %}>{{ title }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="col-auto"><button class="btn btn-primary">Найти</button></div>
+    {% if term or report %}<div class="col-auto"><a class="btn btn-outline-secondary" href="{{ url_for('availability.index', view=view) }}">Сбросить</a></div>{% endif %}
+</form>
+<nav class="d-flex gap-2 flex-wrap mb-3" aria-label="Состояние устройств">
+    {% for key, (title, count) in filters.items() %}
+    {% set color = 'danger' if key == 'down' and count else 'primary' %}
+    <a class="btn btn-sm btn-{{ '' if view == key else 'outline-' }}{{ color }}" {% if view == key %}aria-current="page"{% endif %}
+       href="{{ url_for('availability.index', view=key, q=term, report=report) }}">{{ title }} · {{ count }}</a>
+    {% endfor %}
+</nav>
+<div class="card px-3">
+    {% for device in page.items %}
+    {% set monitor = monitors.get(device.id) %}
+    {% set profile = profiles.get(device.id) %}
+    <div class="row py-3 align-items-center gy-2 {{ 'border-top' if not loop.first }}">
+        <div class="col-md-5 text-break">
+            <a class="fw-bold" href="{{ url_for('availability.detail', device_id=device.id) }}">{{ device.name }}</a>
+            <div class="small text-muted">{{ device.organization.name }} · {{ device.ip_address or 'IP не указан' }}</div>
+            {% if profile %}
+            <div class="small mt-1">{{ profile.hostname }} · {{ profile.os }} · {{ capacity(profile.ram|int) }}</div>
+            {% if profile.received_at < cutoff %}<span class="badge bg-warning text-dark">Отчёт старше 48 часов</span>{% endif %}
+            {% if profile.low_space %}<span class="badge bg-danger">Мало места на диске</span>{% endif %}
+            {% endif %}
+        </div>
+        <div class="col-6 col-md-3">
+            {% if monitor %}
+            <span class="badge {{ 'bg-danger' if monitor.state == 'down' else 'bg-success' if monitor.state == 'up' else 'bg-secondary' }}">{{ states[monitor.state] }}</span>
+            <div class="small text-muted">{{ 'Тайм-аут ' ~ monitor.timeout_minutes ~ ' мин' if monitor.timeout_minutes else 'Только события' }}</div>
+            {% else %}<span class="text-muted">Без контроля</span>{% endif %}
+        </div>
+        <div class="col-6 col-md-4 text-end small">
+            {% if monitor %}Последний сигнал<br>{{ moscow(monitor.last_signal) }}
+            {% elif manage %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('availability.detail', device_id=device.id) }}">Настроить</a>{% endif %}
+        </div>
+    </div>
+    {% else %}<p class="text-muted my-4">По выбранным условиям устройств нет.</p>{% endfor %}
+</div>
+{% if page.pages > 1 %}
+<nav class="d-flex justify-content-center gap-3 mt-3">
+    {% if page.has_prev %}<a href="{{ url_for('availability.index', q=term, view=view, report=report, page=page.prev_num) }}">← Назад</a>{% endif %}
+    <span>{{ page.page }} из {{ page.pages }}</span>
+    {% if page.has_next %}<a href="{{ url_for('availability.index', q=term, view=view, report=report, page=page.next_num) }}">Далее →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

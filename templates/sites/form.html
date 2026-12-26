@@ -1,0 +1,41 @@
+{% extends 'sites/base.html' %}
+{% block title %}{{ 'Изменить объект' if site else 'Новый объект' }}{% endblock %}
+{% block site_content %}
+{% set back = url_for('sites.detail', site_id=site.id) if site else url_for('sites.index') %}
+<a href="{{ back }}">← {{ site.name if site else 'Объекты' }}</a>
+<h1 class="h3 my-3">{{ self.title() }}</h1>
+{% if not organizations %}
+<div class="alert alert-info">Сначала создайте организацию или попросите администратора назначить её вашей учётной записи.</div>
+{% else %}
+<form method="post" class="card p-4 site-form">
+    <div class="row g-3">
+        <div class="col-md-6">
+            <label class="form-label" for="organization_id">Организация *</label>
+            <select class="form-select" name="organization_id" id="organization_id" required {% if site %}disabled{% endif %}>
+                {% if not site and organizations|length > 1 %}<option value="">Выберите организацию</option>{% endif %}
+                {% for org in organizations %}
+                <option value="{{ org.id }}" {% if (site and site.organization_id == org.id) or request.form.get('organization_id') == org.id|string %}selected{% endif %}>{{ org.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% for key, label, size in [('name','Название объекта *',200), ('city','Город',100), ('address','Адрес',300), ('contact_person','Ответственный',200), ('phone','Телефон',50)] %}
+        <div class="col-md-6">
+            <label class="form-label" for="{{ key }}">{{ label }}</label>
+            <input id="{{ key }}" class="form-control" name="{{ key }}" maxlength="{{ size }}"
+                   value="{{ request.form.get(key, (site[key] or '') if site else '') }}"
+                   {% if key == 'name' %}required{% elif key == 'phone' %}type="tel"{% endif %}>
+        </div>
+        {% endfor %}
+        <div class="col-12">
+            <label for="notes" class="form-label">Примечание</label>
+            <textarea name="notes" id="notes" maxlength="5000" rows="4" class="form-control">{{ request.form.get('notes', (site.notes or '') if site else '') }}</textarea>
+            <div class="form-text">Примечание видят все читатели паспорта. Для паролей используйте ссылки на хранилище.</div>
+        </div>
+        <div class="col-12 d-flex gap-2">
+            <button type="submit" class="btn btn-primary">{{ 'Сохранить' if site else 'Создать объект' }}</button>
+            <a href="{{ back }}" class="btn btn-outline-secondary">Отмена</a>
+        </div>
+    </div>
+</form>
+{% endif %}
+{% endblock %}

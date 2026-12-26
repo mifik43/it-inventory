@@ -1,0 +1,9 @@
+{% extends 'base/base.html' %}
+{% block title %}История лимитов{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><h1 class="h3 mb-0">История лимитов · {{ org.name }} · {{ month }}</h1><a class="btn btn-outline-secondary" href="{{ url_for('expenses.report', org=org.id, month=month) }}">К бюджету</a></div>
+<div class="table-responsive"><table class="table"><thead><tr><th>Категория</th><th>Версия</th><th>Лимит, ₽</th><th>Основание</th><th>Дата (UTC)</th><th>ID автора</th></tr></thead><tbody>
+{% for row in pagination.items %}<tr><td>{{ categories[row.category] }}</td><td>{{ row.version }}</td><td>{{ money(row.limit_kopecks) }}</td><td>{{ row.reason }}</td><td>{{ row.created_at.strftime('%d.%m.%Y %H:%M') }}</td><td>{{ row.actor_id }}</td></tr>{% else %}<tr><td colspan="6">Лимиты ещё не заданы.</td></tr>{% endfor %}
+</tbody></table></div>
+<nav class="d-flex gap-2 align-items-center" aria-label="Страницы истории">{% if pagination.has_prev %}<a class="btn btn-outline-secondary" href="{{ url_for('expenses.budget_history', org_id=org.id, month=month, page=pagination.prev_num) }}">Назад</a>{% endif %}<span>Страница {{ pagination.page }} из {{ pagination.pages or 1 }}</span>{% if pagination.has_next %}<a class="btn btn-outline-secondary" href="{{ url_for('expenses.budget_history', org_id=org.id, month=month, page=pagination.next_num) }}">Далее</a>{% endif %}</nav>
+{% endblock %}

@@ -1,0 +1,56 @@
+.marketing { max-width: 1540px; margin-inline: auto; overflow-wrap: anywhere; }
+.marketing-line { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; }
+.marketing-form { max-width: 56rem; margin-inline: auto; }
+.marketing-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:.8rem; }
+.marketing-metrics a { color:var(--text-primary); }
+.marketing-filter { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:.6rem; }
+.marketing-board { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(15rem,1fr); overflow-x:auto; gap:.8rem; padding-bottom:.8rem; align-items:start; }
+.marketing-column { border:1px solid var(--border-color); border-radius:.75rem; background:var(--bg-hover); padding:.75rem; min-width:0; }
+.marketing-card { color:var(--text-primary); min-width:0; }
+.marketing-card:hover,.marketing-card:focus-visible { border-color:var(--bs-primary); }
+.marketing-column .marketing-card + .marketing-card { margin-top:.5rem; }
+.marketing-list-row { display:grid; grid-template-columns:minmax(7rem,10rem) minmax(0,1fr); gap:.75rem; align-items:center; border-bottom:1px solid var(--border-color); padding:.5rem 0; }
+.marketing-list-row .marketing-card { border:0; }
+.marketing-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); border:1px solid var(--border-color); border-radius:.5rem; overflow:hidden; }
+.calendar-weekday { padding:.5rem; text-align:center; font-weight:600; }
+.calendar-day { min-height:7rem; border-top:1px solid var(--border-color); border-right:1px solid var(--border-color); padding:.4rem; min-width:0; }
+.calendar-day time { display:block; font-size:.8rem; font-weight:600; margin-bottom:.3rem; }
+.calendar-outside { background:var(--bg-hover); opacity:.65; }
+.calendar-today { box-shadow:inset 0 0 0 2px var(--bs-primary); }
+.calendar-item { display:block; border-inline-start:.2rem solid var(--bs-primary); border-radius:.3rem; padding:.3rem; margin-bottom:.3rem; background:var(--bg-hover); color:var(--text-primary); text-decoration:none; font-size:.8rem; }
+.calendar-item small,.calendar-item span { display:block; }
+.calendar-due { border-inline-start-color:var(--bs-warning); }
+.marketing-detail { display:grid; grid-template-columns:minmax(0,2fr) minmax(16rem,1fr); gap:1rem; align-items:start; }
+.marketing-text { white-space:pre-wrap; }
+.marketing-copy { border:1px solid var(--border-color); border-radius:.5rem; background:var(--bg-hover); padding:1rem; }
+.marketing-facts { display:grid; grid-template-columns:minmax(6rem,1fr) minmax(0,1.3fr); gap:.5rem; margin-bottom:0; }
+.marketing-facts dt { font-weight:normal; color:var(--text-muted); }.marketing-facts dd { margin:0; }
+.marketing-campaign-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:1rem; align-items:start; }
+@media (max-width:760px) {
+    .marketing-detail,.marketing-list-row { grid-template-columns:1fr; }
+    .marketing-board { grid-auto-flow:row; grid-auto-columns:auto; grid-template-columns:1fr; }
+    .marketing-calendar { display:block; }
+    .calendar-weekday,.calendar-empty:not(.calendar-today) { display:none; }
+    .calendar-day { min-height:0; }
+}
+
+.media-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:1rem; align-items:start; }
+.media-tile { color:var(--text-primary); overflow:hidden; }
+.media-tile:hover,.media-tile:focus-visible { border-color:var(--bs-primary); }
+.media-tile-preview { width:100%; height:12rem; object-fit:contain; background:var(--bg-hover); }
+.media-placeholder { display:flex; flex-direction:column; gap:.3rem; align-items:center; justify-content:center; font-size:1.6rem; }
+.media-linked { display:flex; gap:.75rem; align-items:center; flex-wrap:wrap; }
+.media-linked > div { flex:1; min-width:10rem; }
+.media-small-preview { width:7rem; height:5rem; border-radius:.3rem; object-fit:contain; background:var(--bg-hover); }
+
+.marketing-legacy-tools { position:relative; }
+.marketing-legacy-tools summary { list-style:none; cursor:pointer; }
+.marketing-legacy-tools summary::-webkit-details-marker { display:none; }
+.marketing-legacy-tools summary::after { content:" ▾"; }
+.marketing-legacy-panel { position:absolute; top:calc(100% + .3rem); inset-inline-end:0; z-index:20; min-width:12rem; max-width:85vw; padding:.35rem; background:var(--bg-card); border:1px solid var(--border-color); border-radius:var(--surface-radius); box-shadow:var(--surface-shadow); }
+.marketing-legacy-panel a { display:block; padding:.5rem .65rem; border-radius:var(--control-radius); color:var(--text-primary); text-decoration:none; }
+.marketing-legacy-panel a:hover, .marketing-legacy-panel a:focus-visible { background:var(--bg-hover); color:var(--link-color); }
+@media (max-width:767px) { .marketing-legacy-panel { position:static; margin-top:.3rem; } }
+
+/* Catalog filters must hide cards even when Bootstrap applies display:flex. */
+[data-platform-card][hidden], [data-platform-info][hidden], #platform-secret[hidden] { display: none !important; }

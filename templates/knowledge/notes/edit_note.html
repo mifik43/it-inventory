@@ -49,12 +49,14 @@
                     <button type="submit" class="btn btn-primary">Сохранить изменения</button>
                     <a href="{{ url_for('notes.notes_list') }}" class="btn btn-secondary">Отмена</a>
                 </div>
-                <a href="{{ url_for('notes.delete_note', note_id=note.id) }}" 
-                   class="btn btn-danger"
-                   onclick="return confirm('Вы уверены, что хотите удалить заметку \"{{ note.title }}\"?')">
+                <button type="submit" form="delete-note-form" class="btn btn-danger">
                     <i class="bi bi-trash"></i> Удалить заметку
-                </a>
+                </button>
             </div>
+        </form>
+        <form id="delete-note-form" method="POST" action="{{ url_for('notes.delete_note', note_id=note.id) }}"
+              data-confirm="Удалить заметку «{{ note.title }}»?" onsubmit="return confirm(this.dataset.confirm)">
+            {% include 'base/browser_csrf_input.html' %}
         </form>
     </div>
 </div>
