@@ -238,6 +238,23 @@ def test_equipment_is_readable_without_manage_permission(vault):
     assert 'Добавить оборудование' not in response.text
 
 
+def _parse_direct_guac_url(location):
+    from urllib.parse import parse_qs, urlsplit
+
+    link = urlsplit(location)
+    assert not link.query
+    route, params = link.fragment.split('?', 1)
+    assert route.startswith('/client/')
+    identifier = route.rsplit('/', 1)[-1]
+    decoded = base64.urlsafe_b64decode(identifier + '=' * (-len(identifier) % 4)).decode('ascii')
+    name, kind, source = decoded.split('\0')
+    assert kind == 'c' and source == 'json'
+    values = parse_qs(params, keep_blank_values=True)
+    assert values['token'] == ['']
+    assert len(values['data']) == 1
+    return name, values['data'][0]
+
+
 def _decode_guac_payload(ciphertext, key_hex):
     key = bytes.fromhex(key_hex)
     decryptor = Cipher(algorithms.AES(key), modes.CBC(bytes(16))).decryptor()
@@ -285,11 +302,11 @@ def test_equipment_connect_issues_encrypted_single_connection(vault, monkeypatch
     location = result.headers['Location']
     assert 'vault-secret' not in location and 'tech' not in location
     from urllib.parse import urlsplit, parse_qs
-    encrypted = parse_qs(urlsplit(location).query)['data'][0]
+    name, encrypted = _parse_direct_guac_url(location)
     payload = _decode_guac_payload(encrypted, key_hex)
     assert payload['expires'] == 1_800_000_060_000
-    assert len(payload['connections']) == 1
-    connection = next(iter(payload['connections'].values()))
+    assert list(payload['connections']) == [name]
+    connection = payload['connections'][name]
     assert connection['protocol'] == 'ssh'
     assert connection['parameters'] == {
         'hostname': 'server.example', 'port': '22', 'username': 'tech', 'password': 'vault-secret',
@@ -465,9 +482,10 @@ def test_browser_connect_from_card(vault, protocol, port, host, login, identity)
     assert response.status_code == 303
     link = urlsplit(response.location)
     assert link.netloc == 'gateway.example' and link.path == '/guacamole/'
-    payload = _decode_guac_payload(parse_qs(link.query)['data'][0], key)
+    route_name, encrypted = _parse_direct_guac_url(response.location)
+    payload = _decode_guac_payload(encrypted, key)
     (name, spec), = payload['connections'].items()
-    assert name.isascii() and 'IT-000001' in name and spec['protocol'] == protocol.lower()
+    assert name == route_name and name.isascii() and 'IT-000001' in name and spec['protocol'] == protocol.lower()
     params = spec['parameters']
     assert params['hostname'] == host and params['port'] == port and params['username'] == 'operator'
     assert params['password'] == 'vault-secret' and 'ignore-cert' not in params

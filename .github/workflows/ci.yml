@@ -260,6 +260,32 @@ jobs:
           ')"
           if printf '%s\n' "$patterns" | grep -Eq 'pattern="[^"]*(%r|%q|%\{[^}]+\}[ic])'; then exit 1; fi
           echo 'PASS: Guacamole accepted synthetic JSON authentication through TLS; no remote connection was made.'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify direct browser launch with a disposable SSH shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements-dev.txt
+          python -m playwright install --with-deps chromium
+          C=(docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml)
+          network="$(docker inspect -f '{{range $name,$value := .NetworkSettings.Networks}}{{$name}}{{end}}' "$("${C[@]}" ps -q guacd)")"
+          test -n "$network"
+          fixture=it-inventory-ci-ssh
+          trap 'docker rm -f "$fixture" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$fixture" --network "$network" --network-alias it-fixture-ssh \
+            --entrypoint python -v "$PWD/tests/guacamole_fixture_ssh.py:/tmp/guacamole_fixture_ssh.py:ro" \
+            it-inventory:local /tmp/guacamole_fixture_ssh.py
+          for i in $(seq 1 30); do
+            if docker logs "$fixture" 2>&1 | grep -q FIXTURE_READY; then break; fi
+            sleep 1
+          done
+          docker logs "$fixture" 2>&1 | grep -q FIXTURE_READY
+          GUAC_TEST_URL=https://127.0.0.1:8443/guacamole/ GUAC_TEST_EXPECT_SHELL=1 \
+            python tests/guacamole_direct_browser.py
+          docker logs "$fixture" 2>&1 | grep -q FIXTURE_SHELL_OPEN
+          echo 'PASS: actual SSH shell opened using a fresh JSON session and direct browser route.'
       - name: Confirm instance and uploads survive app recreation
         shell: bash
         run: |

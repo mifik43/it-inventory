@@ -59,7 +59,7 @@ def test_tcp_check_records_metadata_and_renders_status_without_credentials(diagn
     assert 'TCP-порт доступен' in client.get('/devices/connections').text
     history = client.get('/devices/connections/history?kind=diagnostic').text
     assert 'Synthetic shell' in history and 'TCP-порт доступен' in history
-    assert 'vault-secret' not in history and 'Guacamole/?data=' not in history
+    assert 'vault-secret' not in history and '?data=' not in history and '#/client/' not in history
     with app.app_context():
         row = RemoteAccessEvent.query.one()
         assert (row.actor_id, row.organization_id, row.profile_id, row.outcome, row.port) == (1, 1, 10, 'tcp_open', 22)

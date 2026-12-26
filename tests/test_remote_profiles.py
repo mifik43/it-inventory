@@ -10,7 +10,7 @@ import pytest
 from models import Device, DeviceEquipment, PasswordEntry, PasswordHistory, VaultReadEvent, db
 from templates.devices.remote import target, normalized_options, profile_parameters, identity_options
 from templates.password_manager.crypto import decrypt_password, encrypt_password
-from tests.test_password_equipment import vault, _decode_guac_payload, _launch_version, _post_equipment_connect
+from tests.test_password_equipment import vault, _decode_guac_payload, _launch_version, _parse_direct_guac_url, _post_equipment_connect
 
 SECRET = '0123456789abcdef0123456789abcdef'
 GATEWAY = 'https://gateway.example/guacamole/'
@@ -40,7 +40,10 @@ def add(client, **options):
 
 def decoded(response):
     assert response.status_code == 303, response.text
-    return next(iter(_decode_guac_payload(parse_qs(urlsplit(response.location).query)['data'][0], SECRET)['connections'].values()))
+    name, encrypted = _parse_direct_guac_url(response.location)
+    payload = _decode_guac_payload(encrypted, SECRET)
+    assert list(payload['connections']) == [name]
+    return payload['connections'][name]
 
 
 @pytest.mark.parametrize('kind,options,expected', [
