@@ -476,6 +476,21 @@ def encrypt_guacamole_payload(payload, secret_hex):
     return base64.b64encode(ciphertext).decode('ascii')
 
 
+def guacamole_client_url(public_url, connection_name, encrypted):
+    """Guacamole 1.6 client identifier: connection name, type c, source json.
+
+    Its AngularJS route consumes fragment query parameters. Explicitly override
+    the browser's cached token: JSON auth does not update the old connection
+    directory on token refresh, and that directory disappears after expiration.
+    Keep the signed ciphertext in the fragment so it is not in the HTTP GET.
+    """
+    identifier = base64.urlsafe_b64encode(
+        f'{connection_name}\0c\0json'.encode('ascii'),
+    ).decode('ascii').rstrip('=')
+    params = urlencode({'data': encrypted, 'token': ''})
+    return f'{public_url}#/client/{identifier}?{params}'
+
+
 @bluprint_devices_routes.post('/devices/<int:device_id>/equipment/<int:item_id>/connect')
 @permissions_required([Permissions.devices_read])
 def connect_equipment(device_id, item_id):
@@ -516,11 +531,13 @@ def connect_equipment(device_id, item_id):
     except ValueError as exc:
         launch_error('credential_invalid', 400, str(exc))
     try:
+        # ASCII identifier is both the JSON connection's name and route key.
+        connection_name = f'IT-{device.id:06d} {protocol.upper()} #{item.id}'
         payload = {
             'username': f'it-inventory-{user.id}',
             'expires': int((time.time() + 60) * 1000),
             # Guacamole 1.6 uses browser btoa() on this identifier, including the connection name.
-            'connections': {f'IT-{device.id:06d} {protocol.upper()} #{item.id}': {
+            'connections': {connection_name: {
                 'protocol': protocol, 'parameters': parameters,
             }},
         }
@@ -529,7 +546,7 @@ def connect_equipment(device_id, item_id):
         current_app.logger.warning('Failed to prepare Guacamole credentials for equipment %s', item.id)
         launch_error('launch_failed', 503, 'Не удалось подготовить безопасную конфигурацию подключения.')
 
-    location = f'{public_url}?{urlencode({"data": encrypted})}'
+    location = guacamole_client_url(public_url, connection_name, encrypted)
     if len(location.encode('utf-8')) > MAX_LAUNCH_URL:
         launch_error('launch_failed', 400, 'Конфигурация слишком велика для безопасного запуска по ссылке Guacamole. '
                      'Проверьте размер SSH-ключа или настройте сеанс непосредственно на шлюзе.')

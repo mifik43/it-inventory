@@ -24,7 +24,7 @@ os.environ.setdefault('SECRET_KEY','remote-browser-synthetic-only')
 os.environ.setdefault('INITIAL_ADMIN_PASSWORD','synthetic-test-password')
 from models import Device, DeviceEquipment, PasswordEntry, RemoteAccessEvent, VaultReadEvent, db
 from templates.auth.session_security import enforce_browser_security
-from tests.test_password_equipment import vault, _decode_guac_payload
+from tests.test_password_equipment import vault, _decode_guac_payload, _parse_direct_guac_url
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -58,7 +58,9 @@ def main():
         mock_gateway = Flask('mock-guacamole')
         @mock_gateway.get('/guacamole/')
         def receive():
-            received.append(request.args.get('data', ''))
+            # The signed data is exclusively in the fragment, never the GET.
+            assert not request.args
+            received.append('get')
             return '<html><h1>Mock Guacamole</h1></html>'
         mock_server=make_server('127.0.0.1',0,mock_gateway,threaded=True,ssl_context=(str(cert),str(private)),
                                 request_handler=QuietHandler)
@@ -133,10 +135,12 @@ def main():
                         print('Launch stopped at', safe_url(popup.url), 'body:', popup.locator('body').inner_text()[:250], 'events:', events[-12:], 'mock requests:', len(received))
                         raise
                     url=popup.url
-                    data=parse_qs(urlsplit(url).query)['data'][0]
-                    assert received[-1]==data
+                    name, data = _parse_direct_guac_url(url)
+                    assert received[-1] == 'get'
                     assert 'vault-secret' not in url and 'PRIVATE KEY' not in url
-                    entry=next(iter(_decode_guac_payload(data,key)['connections'].values()))
+                    config = _decode_guac_payload(data,key)
+                    assert list(config['connections']) == [name]
+                    entry = config['connections'][name]
                     assert entry['protocol']==protocol
                     popup.close()
                     return entry['parameters']
