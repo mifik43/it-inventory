@@ -16,10 +16,8 @@ class SocialMediaManager:
     def _init_platforms(self):
         """Инициализация менеджеров для всех платформ"""
         platform_configs = {
-            'twitter': ('twitter_api', 'TwitterManager'),
             'vk': ('vk_api', 'VKManager'),
             'telegram': ('telegram_api', 'TelegramManager'),
-            'instagram': ('instagram_api', 'InstagramManager'),
             'odnoklassniki': ('ok_api', 'OdnoklassnikiManager'),
             'rutube': ('rutube_api', 'RutubeManager'),
         }

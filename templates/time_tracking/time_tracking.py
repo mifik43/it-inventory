@@ -15,6 +15,7 @@ from models import TimeTrackingEmployee, TimeTrackingDepartment, TimeRecord, Org
 from io import BytesIO
 from calendar import monthrange
 from openpyxl import Workbook
+from templates.base.spreadsheet import force_text_formulas
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
 from models import TimeAbsence, ABSENCE_CODES, ABSENCE_LABELS
@@ -50,7 +51,10 @@ def visible_time_tracking_user_ids(organizations, all_access):
         TimeTrackingEmployee.organization_id.in_(org_ids),
         TimeTrackingEmployee.user_id.isnot(None),
     )
-    return [row[0] for row in profile_user_ids.all()]
+    return [row[0] for row in db.session.query(User.id).filter(
+        User.is_active.is_(True),
+        or_(User.organization_id.in_(org_ids), User.id.in_(profile_user_ids)),
+    ).all()]
 
 
 def employee_form_values(current=None):
@@ -931,6 +935,7 @@ def export_monthly():
 
     # Отправка
     output = BytesIO()
+    force_text_formulas(wb)
     wb.save(output)
     output.seek(0)
 

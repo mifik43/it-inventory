@@ -687,3 +687,19 @@ def test_local_admin_cannot_claim_another_users_unassigned_folder(vault):
     }).status_code == 403
     with app.app_context():
         assert db.session.get(PasswordFolder, 2).organization_id is None
+
+
+def test_disabled_inventory_module_blocks_generic_excel(vault):
+    from models import ModuleSettings
+    app, _ = vault
+    with app.test_request_context('/'):
+        session.update(user_id=1, current_org_id=1,
+                       credential_stamp=credential_stamp(db.session.get(User, 1)))
+        from templates.auth.login_sessions import issue_session
+        issue_session(session['user_id'], session)
+        db.session.add(ModuleSettings(module_key='devices', display_name='Devices', is_enabled=False))
+        db.session.commit()
+        with pytest.raises(NotFound):
+            export_any_type_to_exel('devices.devices')
+        with pytest.raises(NotFound):
+            import_from_excel(BytesIO(), 'devices.devices')

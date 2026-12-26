@@ -1,0 +1,42 @@
+# Security operations
+
+This repository is application source, not a certified information system. Use a
+separate test environment and test database for security checks.
+
+## Deployment
+
+- Use HTTPS and a correct PUBLIC_ORIGIN, secure cookies, a distinct long SECRET_KEY,
+  and dedicated credentials for PostgreSQL, the password vault and integrations.
+- Never store operational .env files, database exports, TLS keys, or logs in Git.
+  The runtime environment and the database must be backed up outside the checkout.
+- Review SQL migrations, make a verified backup, then deploy the tested release.
+  The server-side session registry introduced in December 2026 invalidates existing
+  browser sessions; users must sign in again and renew optional chat push subscriptions.
+- Keep the remote-access gateway restricted to intended networks and enforce known
+  SSH server keys. The legacy inventory collector does not accept unknown host keys
+  or retry with an insecure password transport.
+- The publication center is supported; the unused legacy Twitter/Instagram scheduler
+  is not part of the production runtime.
+
+## Dependencies
+
+Run `python -m pip check` and independently audit the installed versions with a
+current dependency auditor (for example, pip-audit with OSV). Investigate advisories
+rather than assuming the absence of findings proves security.
+
+On 2026-12-26, the upgraded test environment reported one unpatched advisory:
+[CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), affecting
+Pillow ImageMath integer arithmetic. The application does not invoke ImageMath,
+and image preview decoding is restricted to their allowed formats. Recheck
+upstream for a patched release; the advisory remains open until then.
+
+## Verification
+
+Run the SQLite and isolated PostgreSQL test suite, the browser checks, and Docker
+smoke tests in CI. Review administrator delegation, organization/document isolation,
+session revocation, chat authorization, export and uploads after changes to these
+areas. Never run destructive test migrations against a live database.
+
+Regulatory compliance depends on the deployed environment, data, threat model,
+operator obligations and organizational measures. Source-code tests alone do not
+establish compliance or substitute for independent assessment.

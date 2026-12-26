@@ -1,5 +1,6 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
 from templates.base.database_helper import db
+from templates.auth.admin_scope import admin_csrf
 from templates.base.requirements import permissions_required
 from templates.roles.permissions import Permissions
 from models import Note, User
@@ -113,9 +114,10 @@ def edit_note(note_id):
     return render_template('knowledge/notes/edit_note.html', note=note)
 
 
-@bluprint_notes_routes.route('/toggle_pin_note/<int:note_id>')
+@bluprint_notes_routes.post('/toggle_pin_note/<int:note_id>')
 @permissions_required(Permissions.notes_manage)
 def toggle_pin_note(note_id):
+    admin_csrf()
     note = Note.query.filter_by(id=note_id, author_id=session['user_id']).first()
     if not note:
         flash('Заметка не найдена', 'error')

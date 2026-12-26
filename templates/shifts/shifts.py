@@ -9,6 +9,7 @@ from templates.roles.permissions import Permissions
 from models import Shift, User, WorkPattern, EmployeeStatus, TimeTrackingEmployee, Organization
 from io import BytesIO
 from openpyxl import Workbook
+from templates.base.spreadsheet import force_text_formulas
 from openpyxl.styles import Font, PatternFill, Alignment
 
 bluprint_shifts_routes = Blueprint("shifts", __name__)
@@ -513,6 +514,7 @@ def export_shifts_excel():
         from openpyxl.utils import get_column_letter
         sheet.column_dimensions[get_column_letter(column)].width = width
     output = BytesIO()
+    force_text_formulas(workbook)
     workbook.save(output)
     output.seek(0)
     return send_file(output, as_attachment=True, download_name='grafik_smen.xlsx',

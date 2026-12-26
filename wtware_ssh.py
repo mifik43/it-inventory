@@ -16,7 +16,8 @@ class WTwareSSHClient:
         """Подключение к устройству WTware по SSH"""
         try:
             self.ssh_client = paramiko.SSHClient()
-            self.ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            self.ssh_client.load_system_host_keys()
+            self.ssh_client.set_missing_host_key_policy(paramiko.RejectPolicy())
             
             logger.info(f"Подключение к {hostname}:{port}...")
             self.ssh_client.connect(

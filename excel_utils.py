@@ -44,6 +44,9 @@ def excel_scope(data_type, *, write=False):
     if data_type not in EXCEL_TYPES:
         abort(404)
     model, read, manage = EXCEL_TYPES[data_type]
+    from templates.base.module_registry import is_module_enabled
+    if not is_module_enabled(data_type.split('.', 1)[0]):
+        abort(404)
     user = get_current_user()
     if not user:
         abort(401)
@@ -56,9 +59,6 @@ def excel_scope(data_type, *, write=False):
         return model, {org.id for org in organizations}, selected, selected == ALL_ORGANIZATIONS
     if model is Todo:
         from templates.base.organization_utils import selected_organization_scope
-        from templates.base.module_registry import is_module_enabled
-        if not is_module_enabled('todo'):
-            abort(404)
         organizations, selected = selected_organization_scope()
         return model, {org.id for org in organizations}, selected, selected == ALL_ORGANIZATIONS
     ids = {o.id for o in get_user_visible_organizations(user) if isinstance(o, Organization)}
@@ -359,9 +359,16 @@ def import_from_excel(file, data_type, column_mapping=None):
         if column_mapping:
             df = df.rename(columns=column_mapping)
 
+        import_fields = set(EXPORT_COLUMNS.get(model, ()))
+        if model is ChecklistTask:
+            import_fields.update({'task_number', 'stage', 'category', 'task_description', 'comment',
+                                  'status', 'planned_date', 'actual_date', 'responsible'})
+        if model is WtwareConfig:
+            import_fields.update({'platform', 'connection_protocol', 'custom_config'})
+        import_fields.add('parent_id' if model is Organization else 'organization_id')
         valid_columns = [
             c for c in df.columns
-            if c in columns_by_name and c not in skip_fields
+            if c in columns_by_name and c in import_fields and c not in skip_fields
         ]
         if not valid_columns:
             return False, 'В файле нет ни одного подходящего столбца'
@@ -466,8 +473,17 @@ def import_from_excel(file, data_type, column_mapping=None):
             # ✅ Вставка в savepoint — при ошибке откатывается только эта строка
             try:
                 with db.session.begin_nested():
+                    if model is ChecklistTask and row_data.get('status') not in (None, 'Не начато', 'В работе', 'Выполнено'):
+                        raise ValueError('Недопустимый статус задачи')
+                    if model is WtwareConfig:
+                        if row_data.get('server_port') is not None and not 1 <= row_data['server_port'] <= 65535:
+                            raise ValueError('Недопустимый порт')
                     obj = model(**row_data)
                     db.session.add(obj)
+                    if model is WtwareConfig:
+                        from templates.wtware.profile_service import save_revision
+                        db.session.flush()
+                        save_revision(obj, get_current_user().id)
                 created += 1
             except Exception as e:
                 errors.append(f'Стр. {row_num}: запись не сохранена')

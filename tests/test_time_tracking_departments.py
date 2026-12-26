@@ -251,3 +251,22 @@ def test_absence_history_and_month_are_scoped(hr_app):
     assert client.post(month + '/add', data={**data, 'employee_id': 2}).status_code == 404
     assert client.post(month + '/1/delete').status_code == 404
     assert client.get(month + '?month=13').status_code == 400
+
+
+def test_hr_can_link_new_account_only_within_selected_organization(hr_app):
+    app, client, _ = hr_app
+    with app.app_context():
+        db.session.add_all([
+            User(id=2, username='newlocal', password_hash='unused', is_active=True, organization_id=1),
+            User(id=3, username='newforeign', password_hash='unused', is_active=True, organization_id=2),
+        ])
+        db.session.commit()
+    assert client.post('/time-tracking/employees/add', data={
+        'full_name': 'New local', 'organization_id': '1', 'user_id': '2'
+    }).status_code == 302
+    assert client.post('/time-tracking/employees/add', data={
+        'full_name': 'New foreign', 'organization_id': '1', 'user_id': '3'
+    }).status_code == 404
+    with app.app_context():
+        assert TimeTrackingEmployee.query.filter_by(user_id=2, organization_id=1).one()
+        assert not TimeTrackingEmployee.query.filter_by(user_id=3).first()

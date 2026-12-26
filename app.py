@@ -65,7 +65,6 @@ from excel_utils import (
 
 from templates.base.navigation import create_main_menu
 
-from templates.social.scheduler import SocialScheduler
 
 from templates.help.help_routes import bluprint_help_routes
 from templates.help.help_data import get_help_for_endpoint, HELP_CONTENT

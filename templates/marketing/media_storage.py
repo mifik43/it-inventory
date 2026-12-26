@@ -49,12 +49,12 @@ def valid_key(key):
 
 def image_preview(source, destination, extension, paths):
     try:
-        with Image.open(source) as image:
+        with Image.open(source, formats=[IMAGE_FORMATS[extension]]) as image:
             if (image.format != IMAGE_FORMATS[extension] or image.width * image.height > MAX_PIXELS
                     or getattr(image, 'is_animated', False)):
                 raise ValueError('Изображение должно быть статическим и не более 20 мегапикселей.')
             image.verify()
-        with Image.open(source) as image:
+        with Image.open(source, formats=[IMAGE_FORMATS[extension]]) as image:
             image = ImageOps.exif_transpose(image)
             image.thumbnail((360, 240))
             if image.mode in ('RGBA', 'LA') or 'transparency' in image.info:

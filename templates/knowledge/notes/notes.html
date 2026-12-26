@@ -104,14 +104,16 @@
                                    class="btn btn-outline-success btn-sm" title="Опубликовать в соцсетях">
                                     <i class="bi bi-share"></i>
                                 </a>
-                                <a href="{{ url_for('notes.toggle_pin_note', note_id=note.id) }}" 
-                                   class="btn btn-outline-warning btn-sm">
+                                <form method="post" action="{{ url_for('notes.toggle_pin_note', note_id=note.id) }}" class="d-inline">
+                                    {% include 'base/browser_csrf_input.html' %}
+                                    <button type="submit" class="btn btn-outline-warning btn-sm" aria-label="Закрепить или открепить заметку">
                                     {% if note.is_pinned %}
                                         <i class="bi bi-pin-angle"></i>
                                     {% else %}
                                         <i class="bi bi-pin-angle-fill"></i>
                                     {% endif %}
-                                </a>
+                                    </button>
+                                </form>
                                 <form method="POST" action="{{ url_for('notes.delete_note', note_id=note.id) }}" class="d-inline"
                                       data-confirm="Удалить заметку «{{ note.title }}»?" onsubmit="return confirm(this.dataset.confirm)">
                                     {% include 'base/browser_csrf_input.html' %}

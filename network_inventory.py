@@ -26,7 +26,7 @@ MAX_THREADS = 100                 # для быстрого сканирован
 MAX_PORT_CONCURRENCY = 500        # максимум одновременных проверок портов при полном сканировании
 #FULL_PORT_SCAN=1
 #PORT_RANGE=1-1000
-#PORTS_TO_SCAN = [22, 135, 445, 62078]   # основные порты для определения типа
+PORTS_TO_SCAN = [22, 135, 445, 62078]   # основные порты для определения типа
 # ------------------------------
 
 def get_local_subnet():
@@ -131,15 +131,12 @@ async def scan_all_ports_async(ip):
     return sorted(open_ports)
 
 def collect_via_system_ssh(ip, user, password):
-    """Использует системный ssh с поддержкой старых алгоритмов."""
+    """Use system SSH with known host keys and the system cryptographic policy."""
     ssh_cmd = [
         "ssh",
-        "-o", "StrictHostKeyChecking=no",
+        "-o", "StrictHostKeyChecking=yes",
         "-o", "ConnectTimeout=5",
-        "-o", "BatchMode=yes",
-        "-o", "KexAlgorithms=+diffie-hellman-group1-sha1,diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1",
-        "-o", "HostKeyAlgorithms=+ssh-rsa",
-        "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa"
+        "-o", "BatchMode=yes"
     ]
     target = f"{user}@{ip}" if user else ip
     ssh_cmd.append(target)
@@ -178,24 +175,17 @@ def collect_linux_ssh(ip, user, password):
         # Без пароля – используем ключи
         return collect_via_system_ssh(ip, user, password)
 
-    # Если пароль задан, пробуем paramiko с расширенными алгоритмами
+    # Verify host identity before password authentication. Never use sshpass
+    # or fall back to an unverified SSH server on a failed connection.
+    client = None
     try:
         import paramiko
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(SSH_TIMEOUT)
-        sock.connect((ip, 22))
-        transport = paramiko.Transport(sock)
-        transport.disabled_algorithms = {
-            'kex': [],
-            'ciphers': [],
-            'MACs': [],
-            'keys': [],
-        }
-        transport.connect(username=user, password=password)
-
         client = paramiko.SSHClient()
-        client._transport = transport
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        client.load_system_host_keys()
+        client.set_missing_host_key_policy(paramiko.RejectPolicy())
+        client.connect(hostname=str(ip), username=user, password=password,
+                       timeout=SSH_TIMEOUT, auth_timeout=SSH_TIMEOUT,
+                       banner_timeout=SSH_TIMEOUT, allow_agent=False, look_for_keys=False)
 
         commands = {
             "hostname": "hostname",
@@ -218,46 +208,13 @@ def collect_linux_ssh(ip, user, password):
         for key, cmd in commands.items():
             stdin, stdout, stderr = client.exec_command(cmd)
             info[key] = stdout.read().decode().strip()
-        client.close()
         return info
-    except Exception as e:
-        # Пробуем через sshpass
-        try:
-            if subprocess.call(['which', 'sshpass'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
-                sshpass_cmd = ['sshpass', '-p', password, 'ssh', '-o', 'StrictHostKeyChecking=no',
-                               '-o', 'ConnectTimeout=5',
-                               '-o', 'KexAlgorithms=+diffie-hellman-group1-sha1,diffie-hellman-group14-sha1,diffie-hellman-group-exchange-sha1',
-                               '-o', 'HostKeyAlgorithms=+ssh-rsa',
-                               '-o', 'PubkeyAcceptedAlgorithms=+ssh-rsa']
-                target = f"{user}@{ip}" if user else ip
-                sshpass_cmd.append(target)
-                commands = {
-                    "hostname": "hostname",
-                    "os": "cat /etc/os-release | grep PRETTY_NAME | cut -d'\"' -f2",
-                    "kernel": "uname -r",
-                    "machine": "uname -m",
-                    "cpu_model": "lscpu | grep 'Model name' | cut -d':' -f2 | xargs",
-                    "cpu_cores_physical": "lscpu | grep 'Core(s) per socket' | awk '{print $4}'",
-                    "cpu_cores_logical": "nproc",
-                    "cpu_max_freq": "lscpu | grep 'CPU max MHz' | awk '{print $4}'",
-                    "memory_total_kb": "grep MemTotal /proc/meminfo | awk '{print $2}'",
-                    "memory_available_kb": "grep MemAvailable /proc/meminfo | awk '{print $2}'",
-                    "disks": "lsblk -d -o NAME,MODEL,SIZE,TYPE | grep disk",
-                    "disk_usage": "df -h --total | grep total",
-                    "gpu": "lspci | grep -i vga",
-                    "net_ifaces": "ip -4 addr show | grep -E '^[0-9]+:|inet '",
-                    "mac_addresses": "cat /sys/class/net/*/address"
-                }
-                info = {}
-                for key, cmd in commands.items():
-                    full_cmd = sshpass_cmd + [cmd]
-                    out = subprocess.check_output(full_cmd, stderr=subprocess.DEVNULL, timeout=SSH_TIMEOUT)
-                    info[key] = out.decode().strip()
-                return info
-            else:
-                return {"error": f"sshpass not installed and paramiko failed: {e}"}
-        except Exception as e2:
-            return {"error": f"All SSH methods failed: {e2}"}
+    except Exception:
+        return {"error": "SSH connection failed; verify the host key and credentials."}
+    finally:
+        if client is not None:
+            client.close()
+
 
 def collect_windows_wmi(ip, user, password):
     """Расширенный сбор информации о Windows-машине через WMI."""
