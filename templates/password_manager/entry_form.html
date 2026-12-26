@@ -24,9 +24,15 @@
                                    value="{{ entry.username if entry else '' }}">
                         </div>
                         <div class="mb-3">
-                            <label for="url" class="form-label">URL</label>
-                            <input type="url" class="form-control" id="url" name="url" 
-                                   value="{{ entry.url if entry else '' }}">
+                            <label for="url" class="form-label">Адрес / URL (необязательно)</label>
+                            <input type="text" class="form-control" id="url" name="url"
+                                   maxlength="500" spellcheck="false" autocapitalize="off"
+                                   aria-describedby="addressHelp" placeholder="192.0.2.10, server.local, https://example.com"
+                                   value="{{ entry.url or '' if entry else '' }}">
+                            <div class="form-text" id="addressHelp">
+                                Можно указать IP, имя узла, веб-ссылку или строку SSH (например, <code>ssh user@192.0.2.10</code>).
+                                Пароль и ключ храните отдельно. Это справочный адрес; для запуска используется сохранённый профиль подключения устройства.
+                            </div>
                         </div>
                         <div class="mb-3">
                             <label for="password" class="form-label">Пароль</label>

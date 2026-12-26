@@ -317,3 +317,110 @@ def test_search_by_linked_vault_url_only_when_authorized_same_org(ready):
     assert 'private/path' not in prefill
     missing=client.get('/devices/connections?q=192.0.2.42&scope=all').text
     assert 'Forbidden host' not in missing and 'Нужно настроить' not in missing
+
+
+@pytest.mark.parametrize('address,expected', [
+    ('192.0.2.179', '192.0.2.179'),
+    ('server.local', 'server.local'),
+    ('ssh operator@192.0.2.179', '192.0.2.179'),
+    ('ssh -p 2222 operator@server.local', 'server.local'),
+    ('ssh://operator@192.0.2.179:2222', '192.0.2.179'),
+    ('https://server.local/admin', 'server.local'),
+    ('rdp://server.local:3390', 'server.local'),
+    ('vnc://[2001:db8::1]:5900', '2001:db8::1'),
+    ('ssh operator@server.local;whoami', None),
+    ('ssh operator@server.local uptime', None),
+    ('ssh -o ProxyCommand=anything operator@server.local', None),
+    ('ssh -p 99999 operator@server.local', None),
+    ('ssh://operator:password@server.local', None),
+    ('ssh://operator@server.local:bad', None),
+    ('ssh://operator@server.local?command=id', None),
+    ('https://operator:password@server.local', None),
+    ('javascript:alert(1)', None),
+])
+def test_reference_address_extracts_only_valid_host(address, expected):
+    from templates.devices.devices import safe_source_hostname
+    assert safe_source_hostname(address) == expected
+
+
+def test_vault_accepts_ssh_reference_and_preserves_saved_target(ready):
+    app, client = ready
+    edit_url = '/passwords/entry/1/edit'
+    page = client.get(edit_url)
+    assert page.status_code == 200 and 'Адрес / URL' in page.text
+    assert 'input type="text" class="form-control" id="url" name="url"' in page.text
+    with app.app_context():
+        saved_secret = db.session.get(PasswordEntry, 1).password_encrypted
+    fields = {'name': 'Synthetic credential', 'username': 'tech',
+              'url': 'ssh tech@192.0.2.179', 'password': '',
+              'csrf_token': csrf(client, 'browser_csrf_token')}
+    assert client.post(edit_url, data=fields).status_code == 302
+    assert client.post(edit_url, data={**fields, 'url': 'x' * 501}).status_code == 400
+    assert client.post(edit_url, data={**fields, 'url': 'host\x00bad'}).status_code == 400
+    with app.app_context():
+        entry = db.session.get(PasswordEntry, 1)
+        assert entry.url == fields['url'] and entry.password_encrypted == saved_secret
+        db.session.get(Device, 1).ip_address = None
+        db.session.add(DeviceEquipment(id=1, device_id=1, kind='Router', name='Existing binding', entry_id=1))
+        db.session.commit()
+    assert 'Existing binding' in client.get('/devices/connections?q=192.0.2.179').text
+    page = client.get('/devices/1/equipment?start_protocol=ssh&source_equipment=1').text
+    assert 'name="address" maxlength="255" value="192.0.2.179"' in page
+    assert re.search(r'<option value="1"\s+selected>Synthetic credential', page)
+    assert add(client, name='Saved SSH', address='192.0.2.200').status_code == 302
+    # The reference cannot replace a saved target at launch.
+    params = decoded(_post_equipment_connect(client, 1, 2))['parameters']
+    assert params['hostname'] == '192.0.2.200' and params['username'] == 'tech'
+    assert 'ssh tech@' not in str(params)
+
+
+@pytest.mark.parametrize('address', ['192.0.2.179', 'ssh tech@192.0.2.179', 'https://server.local', ''])
+def test_new_vault_entry_reference_field_is_optional(ready, address):
+    app, client = ready
+    assert client.get('/passwords/entry/add/1').status_code == 200
+    response = client.post('/passwords/entry/add/1', data={
+        'name': 'New synthetic entry', 'username': 'tech', 'url': address, 'password': 'synthetic-only',
+        'csrf_token': csrf(client, 'browser_csrf_token'),
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        assert PasswordEntry.query.filter_by(name='New synthetic entry').one().url == address
+
+
+def test_connection_control_reports_each_blocking_condition(ready):
+    from models import PasswordFolder
+
+    app, client = ready
+    with app.app_context():
+        db.session.add(DeviceEquipment(id=1, device_id=1, kind='SSH', name='Pending profile',
+                                       address='192.0.2.179'))
+        db.session.commit()
+    def blocked(reason):
+        html = client.get('/devices/connections').text
+        assert 'Подключиться · SSH' in html and reason in html
+        assert 'aria-describedby="reason-1"' in html
+        assert 'action="/devices/1/equipment/1/connect"' not in html
+        assert 'vault-secret' not in html
+    blocked('Не выбрана запись из хранилища')
+    with app.app_context():
+        db.session.get(DeviceEquipment, 1).entry_id = 2
+        db.session.commit()
+    blocked('Нет доступа к привязанной учётной записи')
+    with app.app_context():
+        db.session.get(DeviceEquipment, 1).entry_id = 1
+        db.session.get(PasswordFolder, 1).organization_id = None
+        db.session.commit()
+    blocked('Папке с учётной записью не назначена организация')
+    with app.app_context():
+        db.session.get(PasswordFolder, 1).organization_id = 2
+        db.session.commit()
+    blocked('Организации устройства и папки паролей не совпадают')
+    with app.app_context():
+        db.session.get(PasswordFolder, 1).organization_id = 1
+        db.session.commit()
+    app.config['GUACAMOLE_JSON_SECRET_KEY'] = ''
+    blocked('Администратор должен настроить ключ JSON-аутентификации Guacamole')
+    app.config['GUACAMOLE_JSON_SECRET_KEY'] = SECRET
+    html = client.get('/devices/connections').text
+    assert 'Готов к запуску' in html and 'action="/devices/1/equipment/1/connect"' in html
+    assert 'aria-describedby="reason-1"' not in html

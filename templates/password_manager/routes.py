@@ -213,6 +213,14 @@ def submitted_secret():
         abort(400, description=str(exc))
 
 
+def submitted_address():
+    """The legacy url column also stores a non-executable reference address."""
+    value = (request.form.get('url') or '').strip()
+    if len(value) > 500 or any(char in value for char in ('\x00', '\r', '\n')):
+        abort(400, description='Адрес должен быть одной строкой до 500 символов.')
+    return value
+
+
 @password_bp.route('/entry/add/<int:folder_id>', methods=['GET', 'POST'])
 @login_required
 @permissions_required([Permissions.password_manager_manage])
@@ -227,7 +235,7 @@ def add_entry(folder_id):
     if request.method == 'POST':
         name = (request.form.get('name') or '').strip()
         username = (request.form.get('username') or '').strip()
-        url = (request.form.get('url') or '').strip()
+        url = submitted_address()
         plain_password = submitted_secret()
         notes = (request.form.get('notes') or '').strip()
         comment = (request.form.get('comment') or '').strip()
@@ -303,12 +311,13 @@ def edit_entry(entry_id):
 
     browser_csrf_token()
     if request.method == 'POST':
+        address = submitted_address()
         new_plain = submitted_secret()
         old_encrypted = entry.password_encrypted
 
         entry.name = (request.form.get('name') or '').strip()
         entry.username = (request.form.get('username') or '').strip()
-        entry.url = (request.form.get('url') or '').strip()
+        entry.url = address
         entry.notes = (request.form.get('notes') or '').strip()
         entry.comment = (request.form.get('comment') or '').strip()
         entry.tags = (request.form.get('tags') or '').strip()

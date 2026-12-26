@@ -91,6 +91,12 @@ def main():
                         route.abort()
                 context.route('**/*',route_request)
                 page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
+                page.goto(base+'/passwords/entry/1/edit')
+                page.locator('#url').fill('ssh tech@192.0.2.179')
+                assert page.locator('#url').evaluate('(input) => input.checkValidity()')
+                page.get_by_role('button',name='Сохранить',exact=True).click()
+                with app.app_context():
+                    assert db.session.get(PasswordEntry,1).url == 'ssh tech@192.0.2.179'
                 page.goto(base+'/devices/connections?q=192.0.2.179')
                 expect(page.locator('#unconfigured-devices')).to_contain_text('192.0.2.179')
                 expect(page.locator('#unconfigured-devices')).to_contain_text('Fixture link')
