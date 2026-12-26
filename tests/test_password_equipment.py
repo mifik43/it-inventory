@@ -45,7 +45,7 @@ def vault(monkeypatch):
     app.register_blueprint(bluprint_devices_routes)
     with app.app_context():
         db.create_all()
-        role = Role(None, 'technician', permissions={Permissions.articles_read, Permissions.devices_manage, Permissions.devices_read, Permissions.password_manager_manage, Permissions.password_manager_read})
+        role = Role(None, 'technician', permissions={Permissions.articles_read, Permissions.devices_manage, Permissions.devices_read, Permissions.password_manager_manage, Permissions.password_manager_read, Permissions.remote_connect, Permissions.remote_diagnose, Permissions.remote_networks_manage})
         save_role(role, db=db.session)
         for i in (1, 2):
             db.session.add(Organization(id=i, name=f'org{i}'))

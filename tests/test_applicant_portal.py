@@ -6,6 +6,7 @@ from flask.testing import FlaskClient
 
 from models import (
     Organization,
+    Permission,
     Role,
     SystemSettings,
     Ticket,
@@ -46,6 +47,12 @@ def test_applicant_portal_isolated(app_and_db):
         session.flush()
         session.add(UserRole(user_id=person.id, role_id=role.id))
         users.append(person)
+    # Historical non-functional grants must not expand the applicant's actual scope.
+    legacy = Role(name='Legacy compatibility fixture', permissions=Permission.query.filter(
+        Permission.name.in_(['chat', 'view_dashboard', 'settings_manage'])).all())
+    session.add(legacy)
+    session.flush()
+    session.add(UserRole(user_id=users[0].id, role_id=legacy.id))
     session.commit()
     one_id, two_id, owner_id = one.id, two.id, users[0].id
     class FreshClient(FlaskClient):

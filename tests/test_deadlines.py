@@ -59,7 +59,7 @@ def test_renew_history_and_reminders(app, admin):
     due = (today() + timedelta(days=30)).isoformat()
     assert post(admin, path, action='complete', due_on=due).status_code == 302
     assert post(admin, path, action='archive').status_code == 409
-    access = dict(devices=True, providers=False, cubes=False, guest_wifi=False, todo=False)
+    access = dict(devices=True, deadlines=True, providers=False, cubes=False, guest_wifi=False, todo=False)
     with app.test_request_context():
         assert dashboard_reminders(access, [1], today())['items'][0]['record_id'] == 1
         assert not dashboard_reminders(access, [2], today())['items']
@@ -174,6 +174,23 @@ def test_asset_planning_scope_filters_and_nearest_service(app, admin):
         assert ServiceDeadline.query.filter_by(kind='maintenance', device_id=1).count() == 2
         db.session.get(Device, 1).status = 'Списано'
         db.session.commit()
-        access = dict(devices=True, providers=False, cubes=False, guest_wifi=False, todo=False)
+        access = dict(devices=True, deadlines=True, providers=False, cubes=False, guest_wifi=False, todo=False)
         assert not any(item['kind'] == 'Гарантия' for item in dashboard_reminders(access, [1], now)['items'])
     assert 'Router1' not in admin.get('/deadlines/assets').text
+
+
+def test_deadline_granular_permissions_hide_data_and_writes(app, admin):
+    from models import Permission, Role
+    assert post(admin, device_id=1, title='restricted.example.test').status_code == 302
+    with app.app_context():
+        role = Role.query.filter_by(name='SuperAdmin').one()
+        role.permissions.remove(Permission.query.filter_by(name='deadlines_manage').one())
+        db.session.commit()
+    assert admin.get('/deadlines/').status_code == 200
+    assert post(admin).status_code == 403
+    with app.app_context():
+        role = Role.query.filter_by(name='SuperAdmin').one()
+        role.permissions.remove(Permission.query.filter_by(name='deadlines_read').one())
+        db.session.commit()
+    assert admin.get('/deadlines/').status_code == 403
+    assert 'restricted.example.test' not in admin.get('/inventory/d/1').text

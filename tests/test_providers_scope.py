@@ -426,11 +426,13 @@ def test_organization_dashboard_modules_require_read_permission_and_enabled_modu
         assert access == {
             'devices': False, 'providers': False, 'guest_wifi': True, 'cubes': False,
             'users': False, 'articles': False, 'notes': False, 'shifts': False,
-            'kkm': False, 'expenses': False, 'todo': False,
+            'kkm': False, 'expenses': False, 'todo': False, 'deadlines': False,
         }
         db.session.query(ModuleSettings).filter_by(module_key='guest_wifi').one().is_enabled = False
         db.session.commit()
         assert not dashboard_module_access({P.guest_wifi_read})['guest_wifi']
+        assert not dashboard_module_access({P.devices_read})['deadlines']
+        assert dashboard_module_access({P.devices_read, P.deadlines_read})['deadlines']
 
 
 def test_global_dashboard_access_requires_read_permissions_and_enabled_modules(provider_scope_app):

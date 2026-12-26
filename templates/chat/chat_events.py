@@ -191,3 +191,31 @@ def notify_member_added(org_id, room_id, user_id):
 
 def notify_member_removed(org_id, room_id, user_id):
     notify_users([user_id])
+
+
+def notify_message(message_id):
+    """Live alerts share the per-recipient ACL/read rules of Web Push.
+
+    The local room sound toggle is independent of the Web Push preference.
+
+    Emit only a room/message/account identifier, never ciphertext or a key.
+    Called after committing a new message or completing its attachment.
+    """
+    from models import User, db
+    from templates.base.module_registry import is_module_enabled
+    from .chat_models import ChatMessage, ChatRoom
+    from .push import eligible
+    if not _socketio_ref or not is_module_enabled('chat'):
+        return
+    message = db.session.get(ChatMessage, message_id)
+    if not message:
+        return
+    room = db.session.get(ChatRoom, message.room_id)
+    if not room:
+        return
+    with _lock:
+        connected = {uid for uid, _, _, app, _ in _connections.values()
+                     if app is current_app._get_current_object() and uid != message.sender_id}
+    for uid in connected:
+        if eligible(db.session.get(User, uid), message, respect_push_mute=False):
+            _emit_users('chat_notice', {'message_id': message.id, 'room_id': room.id, 'account_id': uid}, {uid}, room)

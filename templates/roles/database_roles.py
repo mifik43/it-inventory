@@ -35,11 +35,29 @@ def _role_model_to_domain(role_model):
 
 
 def _ensure_permissions(db):
+    catalog = permissions.Permissions
+    # These are additional restrictions on formerly combined capabilities.
+    # Seed only when the permission is first created, never after revocation.
+    previous = {
+        catalog.ipam_read: catalog.devices_read,
+        catalog.ipam_manage: catalog.devices_manage,
+        catalog.deadlines_read: catalog.devices_read,
+        catalog.deadlines_manage: catalog.devices_manage,
+        catalog.remote_connect: catalog.devices_read,
+        catalog.remote_diagnose: catalog.devices_manage,
+        catalog.remote_networks_manage: catalog.devices_manage,
+        catalog.chat_cross_org_members: catalog.organizations_manage_all,
+    }
     existing_permissions = {name for (name,) in db.execute(select(ORMPermission.name)).all()}
     for p in permissions.Permissions:
         if p.value not in existing_permissions:
             permission = ORMPermission(name=p.value, description=permissions.Permissions.to_name(p))
             db.add(permission)
+            if p in previous:
+                holders = db.scalars(select(ORMRole).join(ORMRole.permissions)
+                                     .where(ORMPermission.name == previous[p].value)).all()
+                for role in holders:
+                    role.permissions.append(permission)
             # Seed built-in roles once on upgrade. Later revocations must survive restarts.
             if p in (permissions.Permissions.audit_view, permissions.Permissions.sites_read, permissions.Permissions.sites_manage,
                      permissions.Permissions.helpdesk_submit, permissions.Permissions.helpdesk_manage, permissions.Permissions.social_approve,
@@ -220,16 +238,5 @@ def create_roles_tables(db):
 
     flask_db.metadata.create_all(bind=bind)
     _ensure_permissions(db)
-    cross_org_permission = _permission_model_for(permissions.Permissions.chat_cross_org_members, db)
-    previous_permission = db.scalars(
-        select(ORMPermission).filter_by(name=permissions.Permissions.organizations_manage_all.value)
-    ).first()
-    if previous_permission is not None:
-        admin_roles = db.scalars(
-            select(ORMRole).join(ORMRole.permissions).where(ORMPermission.name == previous_permission.name)
-        ).all()
-        for admin_role in admin_roles:
-            if cross_org_permission not in admin_role.permissions:
-                admin_role.permissions.append(cross_org_permission)
     init_default_admin_role(db)
     seed_applicant_role(db)

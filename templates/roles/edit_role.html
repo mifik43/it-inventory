@@ -2,7 +2,7 @@
 
 {% block content %}
 <div class="row justify-content-center">
-    <div class="col-md-8">
+    <div class="col-xl-11">
         <div class="card">
             <div class="card-header">
                 <h4 class="card-title mb-0">Редактирование роли</h4>
@@ -11,24 +11,18 @@
                 <form method="POST">
                     {% include 'base/browser_csrf_input.html' %}
                     <div class="mb-3">
-                        <label for="name" class="form-label">Имя роли *</label>
+                        <label for="name" class="form-label">Имя роли</label>
                         <input type="text" class="form-control" id="name"
-                            name="name" value="{{ role.name }}" required />
+                            name="name" maxlength="100" value="{{ role.name }}" required />
                     </div>
 
                     <div class="mb-3">
                         <label for="description" class="form-label">Описание
-                            роли *</label>
+                            роли</label>
                         <input type="text" class="form-control" id="description"
-                            name="description" value="{{ role.description }}" />
+                            name="description" maxlength="2000" value="{{ role.description }}" />
                     </div>
-                    {% for perm in permissions %}
-                    <div>
-                        <input type="checkbox" id="{{perm.name}}" name="{{perm.name}}"
-                            value="{{perm.value}}" {{permissions[perm]['checked']}}/>
-                        <label for="{{perm.name}}">{{permissions[perm]['name']}}</label>
-                    </div>
-                    {% endfor %}
+                    {% include 'roles/permission_fields.html' %}
 
                     <button type="submit"
                         class="btn btn-primary">Сохранить</button>

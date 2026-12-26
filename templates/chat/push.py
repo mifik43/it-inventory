@@ -127,7 +127,7 @@ def no_store(response):
     return response
 
 
-def eligible(user, message):
+def eligible(user, message, *, respect_push_mute=True):
     if not user or not user.is_active or not message or user.id == message.sender_id:
         return False
     room = db.session.get(ChatRoom, message.room_id)
@@ -142,7 +142,7 @@ def eligible(user, message):
         return False
     pref = db.session.get(ChatRoomPreference, (user.id, room.id))
     cursor = db.session.get(ChatReadCursor, (user.id, room.id))
-    if (pref and pref.push_muted) or (cursor and cursor.message_id >= message.id):
+    if (respect_push_mute and pref and pref.push_muted) or (cursor and cursor.message_id >= message.id):
         return False
     if message.key_version not in (-1, -2):
         return False

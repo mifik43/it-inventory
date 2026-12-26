@@ -347,7 +347,10 @@ def equipment_context(device, *, card=False):
         "ports": PORTS,
         "vault_access": allowed,
         "manage_equipment": Permissions.devices_manage in perms,
-        "can_connect": allowed and Permissions.devices_read in perms,
+        "can_view_connections": allowed and Permissions.devices_read in perms,
+        "can_connect": allowed and {Permissions.devices_read, Permissions.remote_connect}.issubset(perms),
+        "can_diagnose": allowed and {Permissions.devices_read, Permissions.devices_manage,
+                                     Permissions.remote_diagnose}.issubset(perms),
     }
 
 
@@ -516,6 +519,7 @@ def guacamole_client_url(public_url, connection_name, encrypted):
 
 @bluprint_devices_routes.post('/devices/<int:device_id>/equipment/<int:item_id>/connect')
 @permissions_required([Permissions.devices_read])
+@permissions_required([Permissions.remote_connect])
 def connect_equipment(device_id, item_id):
     user = get_current_user()
     require_equipment_csrf()
@@ -592,6 +596,7 @@ def connect_equipment(device_id, item_id):
 @bluprint_devices_routes.post('/devices/<int:device_id>/equipment/<int:item_id>/diagnose')
 @permissions_required([Permissions.devices_manage])
 @permissions_required([Permissions.devices_read])
+@permissions_required([Permissions.remote_diagnose])
 def diagnose_equipment(device_id, item_id):
     require_equipment_csrf()
     if not vault_access():
@@ -794,6 +799,9 @@ def connections():
     available = {}
     error, gateway_url = None, None
     vault_ready = vault_access()
+    perms = get_current_user_permissions()
+    can_connect = Permissions.remote_connect in perms
+    can_diagnose = {Permissions.devices_manage, Permissions.remote_diagnose}.issubset(perms)
     if vault_ready:
         ids = [item.entry_id for item in page.items if item.entry_id]
         available = {entry_id: org_id for entry_id, org_id in visible_entries(get_current_user())
@@ -831,7 +839,8 @@ def connections():
         else:
             reason = None
         ready = reason is None
-        blocked[item.id] = summary.get('error') or reason or error or summary.get('launch_error')
+        blocked[item.id] = (summary.get('error') or reason or error or summary.get('launch_error')
+                            or (None if can_connect else 'Нет разрешения на запуск удалённого сеанса.'))
         rows.append((item, summary, ready))
     checks = latest_checks([item.id for item, _, ready in rows if ready],
                            [org.id for org in organizations_for_user()]) if vault_ready else {}
@@ -842,4 +851,4 @@ def connections():
                            diagnostic_labels=LABELS, blocked=blocked,
                            protocol=protocol, protocols=PORTS, error=error, gateway_url=gateway_url,
                            candidates=candidates, sources=sources, scope=scope, show_unconfigured=show_unconfigured,
-                           vault_ready=vault_ready, manage=Permissions.devices_manage in get_current_user_permissions())
+                           vault_ready=vault_ready, manage=Permissions.devices_manage in perms, can_diagnose=can_diagnose)

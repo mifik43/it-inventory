@@ -156,7 +156,9 @@ def complete_chat_attachment(attachment_id):
     row.complete = True
     db.session.commit()
     if not already_complete:
+        from .chat_events import notify_message
         from .push import enqueue_push
+        notify_message(row.message_id)
         enqueue_push(row.message_id)
     return jsonify(ok=True)
 

@@ -115,8 +115,9 @@ def test_card_filters_ticket_scope_and_optional_sections(app, card):
         db.session.add(UserRole(user_id=3, role_id=role.id))
         db.session.add(ModuleSettings(module_key='inventory', display_name='Inventory', is_enabled=False))
         db.session.commit()
-    # Deadlines intentionally share devices_read; the feature's module switch must still hide them.
-    assert 'Local maintenance' in login(app, 3).get('/devices/1/card').text
+    # Dedicated permission is required even if device inventory is readable.
+    assert 'Local maintenance' not in login(app, 3).get('/devices/1/card').text
+    assert login(app, 3).get('/deadlines/').status_code == 403
     with app.app_context():
         db.session.add(ModuleSettings(module_key='deadlines', display_name='Maintenance', is_enabled=False))
         db.session.commit()

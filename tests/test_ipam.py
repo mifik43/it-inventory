@@ -122,3 +122,18 @@ def test_postgres_ipam_with_agent(logged_in_admin):
     assert 'Terminal' in client.get(path).text
     assert '?ip=192.0.2.3' in client.get('/ipam/?q=192.0.2.3').text
     assert post(client, path, action='reserve', address='192.0.2.3', purpose='Test').status_code == 409
+
+
+def test_ipam_granular_permissions_require_device_scope(app, admin):
+    from models import Permission, Role
+    with app.app_context():
+        role = Role.query.filter_by(name='SuperAdmin').one()
+        role.permissions.remove(Permission.query.filter_by(name='ipam_manage').one())
+        db.session.commit()
+    assert admin.get('/ipam/').status_code == 200
+    assert add(admin).status_code == 403
+    with app.app_context():
+        role = Role.query.filter_by(name='SuperAdmin').one()
+        role.permissions.remove(Permission.query.filter_by(name='ipam_read').one())
+        db.session.commit()
+    assert admin.get('/ipam/').status_code == 403

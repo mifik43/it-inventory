@@ -1,0 +1,93 @@
+"""Complete role editor catalogue; authorization remains in each module."""
+from templates.roles.permissions import Permissions as P
+
+GROUPS = (
+    ('Пользователи, роли и организации', (
+        P.users_read, P.users_manage, P.roles_read, P.roles_manage,
+        P.organizations_read, P.organizations_manage, P.organizations_manage_children,
+        P.organizations_manage_all, P.audit_view,
+    )),
+    ('Поддержка и корпоративная связь', (
+        P.helpdesk_submit, P.helpdesk_manage, P.news_manage, P.news_publish_global,
+        P.chat_cross_org_members, P.help_manage,
+    )),
+    ('Оборудование, склад и сроки', (
+        P.devices_read, P.devices_manage, P.sites_read, P.sites_manage,
+        P.inventory_read, P.inventory_manage, P.warehouse_read, P.warehouse_manage,
+        P.deadlines_read, P.deadlines_manage, P.cubes_read, P.cubes_manage,
+    )),
+    ('Сеть, удалённый доступ и пароли', (
+        P.ipam_read, P.ipam_manage, P.remote_connect, P.remote_diagnose, P.remote_networks_manage,
+        P.network_scan_read, P.network_scan_manage, P.network_graph_read, P.network_graph_manage,
+        P.security_scan_read, P.security_scan_manage, P.security_scan_whitelist,
+        P.password_manager_read, P.password_manager_manage, P.providers_read, P.providers_manage,
+        P.guest_wifi_read, P.guest_wifi_manage, P.scripts_read, P.scripts_manage,
+        P.wtware_read, P.wtware_manage,
+    )),
+    ('Мониторинг, финансы и закупки', (
+        P.monitoring_read, P.monitoring_manage, P.kkm_read, P.kkm_manage,
+        P.expenses_view, P.expenses_manage,
+    )),
+    ('Задачи, знания и документы', (
+        P.todo_read, P.todo_manage, P.articles_read, P.articles_manage, P.notes_read, P.notes_manage,
+        P.checklist_read, P.checklist_manage, P.checklist_export, P.documents_read,
+        P.documents_manage, P.documents_approve,
+    )),
+    ('Сотрудники и графики', (P.shifts_read, P.shifts_manage, P.time_tracking_read, P.time_tracking_manage)),
+    ('Маркетинг и публикации', (
+        P.social_read, P.social_manage, P.social_approve, P.social_publish, P.social_accounts_manage,
+        P.social_analytics, P.social_analytics_manage,
+    )),
+    ('Устаревшие ключи совместимости', (
+        P.VIEW_DASHBOARD, P.EDIT_USERS, P.organizations_read_all, P.organizations_read_children,
+        P.settings_manage, P.chat,
+    )),
+)
+
+LEGACY = frozenset(GROUPS[-1][1])
+DETAILS = {
+    P.users_manage: 'Создание, редактирование и деактивация в пределах выбранной организации и собственных разрешений.',
+    P.roles_read: 'Глобальный каталог ролей доступен только вместе с управлением ролями и доступом ко всем организациям.',
+    P.roles_manage: 'Глобальное управление ролями требует также просмотра ролей и доступа ко всем организациям. Право нельзя использовать для выдачи недоступных разрешений.',
+    P.organizations_manage: 'Редактирование требует также разрешённой области управления организациями.',
+    P.organizations_manage_children: 'Расширяет область доступа на дочерние организации; не даёт прав на модули без соответствующих разрешений.',
+    P.organizations_manage_all: 'Глобальная область доступа. Не заменяет права на отдельные модули. Вместе с управлением ролями открывает системные настройки, модули и системный мониторинг/резервное копирование. Также даёт право массовой рассылки в чате.',
+    P.news_publish_global: 'Публикации для всех организаций; отдельное право от новостей своей организации.',
+    P.inventory_read: 'Для проверок инвентаризации также нужны просмотр устройств и паспортов объектов. QR-карточки доступны отдельно по праву просмотра устройств.',
+    P.inventory_manage: 'Требует просмотра инвентаризации, устройств и паспортов объектов.',
+    P.deadlines_read: 'Требует просмотра устройств; включает сроки на дашборде и в связанных карточках.',
+    P.deadlines_manage: 'Требует просмотра сроков и устройств, а также управления устройствами.',
+    P.ipam_read: 'Требует просмотра устройств; включает переходы из карточек устройств.',
+    P.ipam_manage: 'Требует просмотра IPAM и устройств, а также управления устройствами.',
+    P.remote_connect: 'Требует просмотра устройств, доступа к менеджеру паролей и разрешённой учётной записи в организации. Не заменяет проверку разрешённых подсетей.',
+    P.remote_diagnose: 'Требует просмотра и управления устройствами и доступа к привязанной записи в менеджере паролей. Не даёт права запускать сеанс.',
+    P.remote_networks_manage: 'Требует управления устройствами и ролями, а также глобальной области организаций. Не даёт права запускать сеанс.',
+    P.devices_manage: 'Управление карточками устройств и профилями подключения; IPAM, сроки и запуск удалённых сеансов имеют дополнительные права.',
+    P.security_scan_whitelist: 'Отдельное право разрешать или повторно активировать сети. Запуск сканирования требует соответствующего права.',
+    P.password_manager_read: 'Просмотр доступных записей и использование защищённых операций с паролями в пределах их ACL. Само по себе не даёт права на запуск SSH/RDP/VNC.',
+    P.monitoring_read: 'Мониторинг доступности требует также просмотра устройств.',
+    P.monitoring_manage: 'Настройка мониторинга доступности требует также просмотра мониторинга и устройств.',
+    P.kkm_read: 'Глобальный мониторинг ККМ требует также доступа ко всем организациям.',
+    P.kkm_manage: 'Глобальная настройка ККМ требует также доступа ко всем организациям.',
+    P.helpdesk_submit: 'Отдельная роль «Заявитель HelpDesk» без других ролей ограничивает интерфейс личными заявками.',
+    P.chat_cross_org_members: 'Разрешает добавление сотрудников из других организаций; не расширяет доступ к чужим личным перепискам.',
+    P.VIEW_DASHBOARD: 'Устаревший ключ: главная страница доступна после входа, виджеты проверяют отдельные права.',
+    P.EDIT_USERS: 'Устаревший ключ: редактирование пользователей проверяет users_manage и область доступа.',
+    P.organizations_read_all: 'Устаревший ключ: не расширяет действующую область доступа.',
+    P.organizations_read_children: 'Устаревший ключ: не расширяет действующую область доступа.',
+    P.settings_manage: 'Устаревший отдельный ключ: настройки и модули защищены комбинацией roles_manage и organizations_manage_all.',
+    P.chat: 'Устаревший ключ: чат доступен активным сотрудникам с учётом отключения модуля; ключ не снимает ограничений роли заявителя HelpDesk.',
+}
+
+
+def permission_groups(rights, checked=()):
+    checked = set(checked)
+    return [
+        (title, [
+            {'key': p.name, 'value': p.value, 'name': P.to_name(p),
+             'description': DETAILS.get(p, ''), 'checked': p in checked,
+             'allowed': p.value in rights, 'legacy': p in LEGACY}
+            for p in members
+        ])
+        for title, members in GROUPS
+    ]

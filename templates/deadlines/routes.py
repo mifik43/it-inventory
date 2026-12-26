@@ -37,12 +37,12 @@ deadlines_bp = Blueprint('deadlines', __name__, url_prefix='/deadlines')
 
 
 def readable():
-    return (P.devices_read in get_current_user_permissions() and is_module_enabled('devices')
+    return ({P.devices_read, P.deadlines_read}.issubset(get_current_user_permissions()) and is_module_enabled('devices')
             and is_module_enabled('deadlines'))
 
 
 def manage():
-    return P.devices_manage in get_current_user_permissions()
+    return {P.devices_manage, P.deadlines_manage}.issubset(get_current_user_permissions())
 
 
 def sites_enabled():

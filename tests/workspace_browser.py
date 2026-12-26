@@ -106,6 +106,25 @@ def main():
                     page.get_by_role('button', name='Войти', exact=True).click()
 
                 login('admin', os.environ['INITIAL_ADMIN_PASSWORD'])
+                # Actual create/edit form exposes the complete catalogue and persists granular grants.
+                from templates.roles.permissions import Permissions
+                page.goto(url + '/create_role')
+                expect(page.locator('fieldset')).to_have_count(9)
+                expect(page.locator('fieldset input[type=checkbox]')).to_have_count(len(Permissions))
+                expect(page.locator('#chat')).to_be_disabled()  # compatibility, not a live permission switch
+                page.locator('#name').fill('Browser granular profile')
+                for name in ('devices_read', 'ipam_read', 'remote_connect'):
+                    page.locator('#' + name).check()
+                page.get_by_role('button', name='Создать роль', exact=True).click()
+                page.get_by_role('link', name='Browser granular profile', exact=True).click()
+                expect(page.locator('#remote_connect')).to_be_checked()
+                expect(page.locator('#ipam_read')).to_be_checked()
+                page.locator('#remote_connect').uncheck()
+                page.get_by_role('button', name='Сохранить', exact=True).click()
+                page.get_by_role('link', name='Browser granular profile', exact=True).click()
+                expect(page.locator('#remote_connect')).not_to_be_checked()
+                expect(page.locator('#ipam_read')).to_be_checked()
+                page.goto(url + '/')
                 expect(page.locator('#menu-tree')).to_be_visible()
                 expect(page.locator('#menu-tree > li > details[open]')).to_have_count(0)
                 canonical = page.locator('#menu-tree a[href="/devices/connections"]')
@@ -161,6 +180,7 @@ def main():
                 page.goto(url + '/kkm/')
                 expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
                 expect(page.get_by_role('link', name='← IT Inventory')).to_be_visible()
+                expect(page.locator('#global-chat-alerts')).to_have_count(1)
                 page.get_by_role('button', name='Включить светлую тему').click()
                 page.goto(url + '/devices/connections')
                 expect(page.locator('html')).to_have_attribute('data-theme', 'light')
@@ -196,6 +216,7 @@ def main():
                 login('browser_applicant', 'synthetic-browser-pass')
                 expect(page.locator('#menu-tree')).to_have_count(0)
                 expect(page.locator('.applicant-header')).to_be_visible()
+                expect(page.locator('#global-chat-alerts')).to_have_count(0)
                 page.get_by_role('button', name='Включить тёмную тему').click()
                 expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
                 browser.close()

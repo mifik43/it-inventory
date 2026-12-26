@@ -1533,3 +1533,49 @@ def test_login_form_issues_session_and_legacy_cookie_fails_closed(chat):
     assert conn.is_connected()
     browser.post('/users/logout')
     assert not conn.is_connected()
+
+
+def test_live_global_notices_only_new_authorized_messages(chat):
+    from templates.chat.chat_events import notify_message
+    from templates.auth.login_sessions import revoke_user_sessions
+    from models import ModuleSettings
+    app, socket = chat
+    a, b, outsider = [signed_in(app, i) for i in (1, 2, 3)]
+    sockets = [socket.test_client(app, flask_test_client=c) for c in (a,b,outsider)]
+    keys = [PrivateKey.generate(), PrivateKey.generate()]
+    b64 = lambda value: base64.b64encode(bytes(value)).decode()
+    pubs = {str(i):b64(key.public_key) for i,key in enumerate(keys,1)}
+    for i,c in enumerate((a,b),1):
+        assert c.post('/chat/api/me/key', json={'public_key':pubs[str(i)],'private_key':b64(keys[i-1])}).status_code == 200
+    rid = a.post('/chat/api/dm/2').json['id']
+    def notices(s):
+        return [e['args'][0] for e in s.get_received() if e['name']=='chat_notice']
+    def packet():
+        key = random(32)
+        return dict(keys=pubs, envelopes={str(i):b64(Box(keys[0], k.public_key).encrypt(key)) for i,k in enumerate(keys,1)}, ciphertext=b64(SecretBox(key).encrypt(b'private message')), message_type='text')
+    def send():
+        res=a.post(f'/chat/api/rooms/{rid}/messages',json=packet())
+        assert res.status_code==201
+        return res.json['id']
+    mid=send()
+    assert notices(sockets[0])==notices(sockets[2])==[]
+    assert notices(sockets[1])==[{'message_id':mid,'room_id':rid,'account_id':2}]
+    assert b.put(f'/chat/api/rooms/{rid}/push-muted',json={'muted':True}).status_code==200
+    muted_mid=send(); assert notices(sockets[1])==[{'message_id':muted_mid,'room_id':rid,'account_id':2}]
+    assert b.put(f'/chat/api/rooms/{rid}/push-muted',json={'muted':False}).status_code==200
+    # Attachments do not alert before completion, or twice on retry.
+    attach=packet(); attach.update(size=1,chunk_count=1,file_envelopes=attach['envelopes'],ciphertext=b64(bytes(41)))
+    aid=a.post(f'/chat/api/rooms/{rid}/attachments',json=attach).json['id']
+    assert notices(sockets[1])==[]
+    assert a.put(f'/chat/api/attachments/{aid}/chunks/0',data=random(41),headers={'Content-Type':'application/octet-stream'}).status_code==204
+    assert a.post(f'/chat/api/attachments/{aid}/complete',json={}).status_code==200
+    assert len(notices(sockets[1]))==1
+    assert a.post(f'/chat/api/attachments/{aid}/complete',json={}).status_code==200
+    assert notices(sockets[1])==[]
+    with app.app_context():
+        db.session.add(ModuleSettings(module_key='chat',display_name='Chat',is_enabled=False));db.session.commit()
+        notify_message(mid)
+    assert notices(sockets[1])==[]
+    with app.app_context():
+        revoke_user_sessions(2);db.session.commit()
+    assert not sockets[1].is_connected()

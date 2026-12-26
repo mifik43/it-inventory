@@ -97,7 +97,7 @@
                     {% if not endpoint.error %}<div class="small font-monospace">{{ endpoint.hostname }} · порт {{ endpoint.port }}</div>{% endif %}
                     {% if account %}<div class="small text-muted">Учётная запись: {% if card_vault_link %}<a href="{{ url_for('password_manager.view_entry', entry_id=account.id) }}">{{ account.name }}</a>{% else %}{{ account.name }}{% endif %}</div>{% endif %}
                 </div>
-                {% if account and not endpoint.error %}{{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, manage_equipment, true) }}{% endif %}
+                {% if account and not endpoint.error %}{{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, can_diagnose, true) }}{% endif %}
                 <div>
                     {% if reason %}<button class="btn btn-outline-secondary btn-sm" disabled>Подключиться · {{ item.kind|upper }}</button><div class="small text-muted mt-1">{{ reason }}</div>
                     {% elif can_connect %}{{ connect(device, endpoint) }}{% endif %}

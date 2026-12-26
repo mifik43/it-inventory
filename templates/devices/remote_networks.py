@@ -22,7 +22,7 @@ from templates.base.requirements import (
 from templates.roles.permissions import Permissions as P
 
 MAX_RULES = 64
-NETWORK_ADMIN_RIGHTS = (P.devices_manage, P.roles_manage, P.organizations_manage_all)
+NETWORK_ADMIN_RIGHTS = (P.devices_manage, P.roles_manage, P.organizations_manage_all, P.remote_networks_manage)
 NETWORK_ERRORS = {
     'network_unconfigured': 'Настройте разрешённые подсети организации.',
     'network_invalid': 'Некорректная конфигурация разрешённых подсетей.',

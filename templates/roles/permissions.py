@@ -33,6 +33,13 @@ class Permissions(enum.Enum):
     # Устройства
     devices_read = 'devices_read'
     devices_manage = 'devices_manage'
+    ipam_read = 'ipam_read'
+    ipam_manage = 'ipam_manage'
+    deadlines_read = 'deadlines_read'
+    deadlines_manage = 'deadlines_manage'
+    remote_connect = 'remote_connect'
+    remote_diagnose = 'remote_diagnose'
+    remote_networks_manage = 'remote_networks_manage'
 
     # Провайдеры
     providers_read = 'providers_read'
@@ -174,6 +181,13 @@ class Permissions(enum.Enum):
             Permissions.sites_manage: "Управление паспортами объектов и привязками",
             Permissions.devices_read: "Чтение списка устройств",
             Permissions.devices_manage: "Управление списком устройств",
+            Permissions.ipam_read: "Просмотр подсетей и адресов IPAM",
+            Permissions.ipam_manage: "Управление подсетями, VLAN и резервированием адресов",
+            Permissions.deadlines_read: "Просмотр сроков, гарантии и технического обслуживания",
+            Permissions.deadlines_manage: "Создание, изменение и завершение сроков и ТО",
+            Permissions.remote_connect: "Запуск сеансов SSH, RDP и VNC",
+            Permissions.remote_diagnose: "Проверка TCP-порта удалённого подключения",
+            Permissions.remote_networks_manage: "Управление разрешёнными подсетями удалённого доступа",
             Permissions.providers_read: "Чтение списка провайдеров",
             Permissions.providers_manage: "Управление списком провайдеров",
             Permissions.guest_wifi_read: "Чтение списка гостевых WiFi",

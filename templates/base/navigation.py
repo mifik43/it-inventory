@@ -555,14 +555,16 @@ def create_main_menu():
         equipment.add_item(link("bi-qr-code-scan", "Инвентаризация", "inventory.index",
                                 ["inventory.index", "inventory.detail", "inventory.device", "inventory.labels"],
                                 [Permissions.devices_read], "inventory"))
-        equipment.add_item(link("bi-calendar-check", "Сроки и ТО", "deadlines.index",
-                                ["deadlines.index", "deadlines.assets", "deadlines.detail", "deadlines.create", "deadlines.edit"],
-                                [Permissions.devices_read], "deadlines"))
+        if Permissions.deadlines_read in get_current_user_permissions():
+            equipment.add_item(link("bi-calendar-check", "Сроки и ТО", "deadlines.index",
+                                    ["deadlines.index", "deadlines.assets", "deadlines.detail", "deadlines.create", "deadlines.edit"],
+                                    [Permissions.devices_read], "deadlines"))
         network.add_item(link("bi-display", "Подключения · RDP, SSH, VNC", "devices.connections",
                               ["devices.connections", "devices.connection_history", "devices.edit_equipment"],
                               [Permissions.devices_read], "devices"))
-        network.add_item(link("bi-diagram-3", "IPAM · Подсети", "ipam.index",
-                              ["ipam.index", "ipam.detail"], [Permissions.devices_read], "ipam"))
+        if Permissions.ipam_read in get_current_user_permissions():
+            network.add_item(link("bi-diagram-3", "IPAM · Подсети", "ipam.index",
+                                  ["ipam.index", "ipam.detail"], [Permissions.devices_read], "ipam"))
         if Permissions.monitoring_read in get_current_user_permissions():
             monitoring.add_item(link("bi-activity", "Доступность устройств", "availability.index",
                                      ["availability.index", "availability.incidents", "availability.detail", "availability.configure"],

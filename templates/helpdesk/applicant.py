@@ -4,6 +4,7 @@ from flask import abort, has_request_context, request, session
 from templates.base.database_helper import db
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.roles.database_roles import APPLICANT_ROLE_NAME, read_roles_for_user
+from templates.roles.catalog import LEGACY
 from templates.roles.permissions import Permissions as P
 from templates.roles.permissions import Role
 
@@ -30,11 +31,11 @@ def applicant_only(user=None):
     if not user:
         return False
     if current and current.id == user.id:
-        rights = set(get_current_user_permissions())
+        rights = set(get_current_user_permissions()) - LEGACY
         if rights:
             return rights == APPLICANT_RIGHTS
     roles = read_roles_for_user(user.id, db=db.session)
-    rights = Role.get_effective_permissions(roles)
+    rights = Role.get_effective_permissions(roles) - LEGACY
     # Revoking the sole ticket permission must not expose legacy login-only URLs.
     return rights == APPLICANT_RIGHTS or (
         not rights and any(role.name == APPLICANT_ROLE_NAME for role in roles)

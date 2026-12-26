@@ -187,3 +187,11 @@ def test_delete_assigned_role_is_blocked(logged_in_admin):
     assert response.status_code == 200
     assert 'сначала переназначьте' in response.get_data(as_text=True)
     assert ORMRole.query.get(role.id) is not None
+
+
+def test_new_legacy_permission_cannot_be_granted(logged_in_admin):
+    response = logged_in_admin.post('/create_role', data=csrf_data(logged_in_admin,
+        name='Attempted compatibility grant', chat='chat'))
+    assert response.status_code == 400
+    from models import Role as ORMRole
+    assert ORMRole.query.filter_by(name='Attempted compatibility grant').first() is None

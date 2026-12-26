@@ -108,3 +108,56 @@ def test_update_and_remove_role(app_and_db):
 
     remove_role(role.id, db=db_session, commit=True)
     assert find_role_by_name('UpdatedRole', db=db_session) is None
+
+
+def test_permission_catalog_covers_every_enum_exactly_once():
+    from templates.roles.catalog import GROUPS, permission_groups
+    listed = [permission for _, members in GROUPS for permission in members]
+    assert len(listed) == len(set(listed)) == len(Permissions)
+    assert set(listed) == set(Permissions)
+    assert all(Permissions.to_name(p) != str(p) for p in Permissions)
+    groups = permission_groups({Permissions.ipam_read.value}, {Permissions.ipam_read})
+    choices = {choice['value']: choice for _, rows in groups for choice in rows}
+    assert choices['ipam_read']['allowed'] and choices['ipam_read']['checked']
+    assert not choices['remote_connect']['allowed']
+    assert choices['settings_manage']['legacy']
+
+
+def test_upgrade_grants_only_legacy_holders_and_revocation_survives_restart():
+    from models import Permission, Role as ORMRole
+    from templates.roles.catalog import LEGACY
+
+    app = Flask('roles-granular-upgrade')
+    app.config.update(TESTING=True, SQLALCHEMY_DATABASE_URI='sqlite://')
+    db.init_app(app)
+    with app.app_context():
+        db.create_all()
+        old = {name: Permission(name=name) for name in ('devices_read', 'devices_manage', 'organizations_manage_all')}
+        db.session.add_all(old.values())
+        db.session.add_all([
+            ORMRole(name='ReadersOld', permissions=[old['devices_read']]),
+            ORMRole(name='ManagersOld', permissions=[old['devices_manage']]),
+            ORMRole(name='GlobalOld', permissions=[old['organizations_manage_all']]),
+            ORMRole(name='NoDeviceAccess', permissions=[]),
+        ])
+        db.session.commit()
+        create_roles_tables(db.session)
+        db.session.commit()
+        rights = lambda name: {p.name for p in ORMRole.query.filter_by(name=name).one().permissions}
+        assert rights('ReadersOld') == {'devices_read', 'remote_connect', 'ipam_read', 'deadlines_read'}
+        assert rights('ManagersOld') == {'devices_manage', 'remote_diagnose', 'remote_networks_manage', 'ipam_manage', 'deadlines_manage'}
+        assert rights('GlobalOld') == {'organizations_manage_all', 'chat_cross_org_members'}
+        assert rights('NoDeviceAccess') == set()
+        for role_name, permission in [('ReadersOld', 'remote_connect'), ('ManagersOld', 'ipam_manage'),
+                                      ('GlobalOld', 'chat_cross_org_members')]:
+            row = ORMRole.query.filter_by(name=role_name).one()
+            row.permissions.remove(Permission.query.filter_by(name=permission).one())
+        db.session.commit()
+        create_roles_tables(db.session)
+        db.session.commit()
+        assert 'remote_connect' not in rights('ReadersOld')
+        assert 'ipam_manage' not in rights('ManagersOld')
+        assert 'chat_cross_org_members' not in rights('GlobalOld')
+        assert Permissions.chat in LEGACY
+        db.session.remove()
+        db.drop_all()

@@ -11,7 +11,6 @@
   <link rel="manifest" href="/static/chat/manifest.json">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=44) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
-  <audio id="chat-notification-sound" preload="auto" src="{{ url_for('static', filename='chat/message-notification.wav') }}"></audio>
 </head>
 <body>
   <div id="sidebar">
@@ -198,11 +197,11 @@
   <script>window.CURRENT_USER_ID = {{ current_user.id|tojson }};</script>
   <script>window.CHAT_ICE_SERVERS = {{ config.get('CHAT_ICE_SERVERS', [])|tojson }};</script>
   <script src="/static/js/sodium.js"></script>
-  <script src="/static/js/socket.io.js"></script>
+  {% include 'chat/_global_alerts.html' %}
   <script src="/static/chat/pairing.js?v=2"></script>
   <script src="/static/chat/broadcast.js?v=3"></script>
   <script src="/static/chat/push.js?v=1"></script>
   <script src="/static/chat/drafts.js?v=1"></script>
-  <script src="/static/chat/chat.js?v=49"></script>
+  <script src="/static/chat/chat.js?v=50"></script>
 </body>
 </html>

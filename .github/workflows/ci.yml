@@ -85,6 +85,7 @@ jobs:
             /static/js/*.js
             /static/kkm/js/*.js
             /static/chat/*.js
+            /static/chat/*.css
             /static/chat/icon.svg
             /static/chat/manifest.json
             /static/chat/message-notification.wav
@@ -109,6 +110,7 @@ jobs:
         run: |
           python -m playwright install --with-deps chromium
           python tests/remote_browser_smoke.py
+          python tests/browser_global_chat_alerts.py
           python tests/news_browser_smoke.py
           python tests/network_map_browser.py
           python tests/helpdesk_sla_browser_smoke.py
@@ -191,6 +193,7 @@ jobs:
             /static/js/*.js
             /static/kkm/js/*.js
             /static/chat/*.js
+            /static/chat/*.css
             /static/chat/icon.svg
             /static/chat/manifest.json
             /static/chat/message-notification.wav

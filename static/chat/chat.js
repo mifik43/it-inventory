@@ -21,7 +21,7 @@
               S.SODIUM_LIBRARY_VERSION_MINOR);
 
   const ME = window.CURRENT_USER_ID;
-  const socket = window.io ? window.io({transports: ['websocket', 'polling']}) : null;
+  const socket = window.chatAlertSocket || (window.io ? window.io({transports: ['websocket', 'polling']}) : null);
 
 
   // ---------- base64 ----------
@@ -51,15 +51,13 @@
 
   let currentRoom = null, rooms = [], currentMessages = [], favorites = new Set();
   let communitiesCache = [];
-  const knownRoomMessageIds = new Map();
-  const pendingRoomNotifications = new Map();
   const roomPreviews = new Map();
   let roomFilter = 'all';
   let lastRoomMarkup = null;
   let identity, myPriv, legacy = [], sequence = 0;
   const slot = 'chat.identity.' + ME;
   const soundSettingsKey = 'chat.sound.' + ME;
-  const soundSettings = (() => { try { return JSON.parse(localStorage.getItem(soundSettingsKey) || '{}'); } catch (_) { return {}; } })();
+  const getSoundSettings = () => { try { return JSON.parse(localStorage.getItem(soundSettingsKey) || '{}') || {}; } catch (_) { return {}; } };
   const roomColorsKey = 'chat.colors.' + ME;
   const roomColors = (() => { try { return JSON.parse(localStorage.getItem(roomColorsKey) || '{}'); } catch (_) { return {}; } })();
   for (const [roomId, storedColors] of Object.entries(roomColors)) {
@@ -80,37 +78,7 @@
     {name:'Розовый', text:'#9d174d', background:'#fce7f3'},
     {name:'Солнечный', text:'#713f12', background:'#fef3c7'},
   ];
-  let audioUnlocked = false;
-  let audioUnlockPromise = null;
-  const soundEnabled = roomId => soundSettings[roomId] !== false;
-  function playNotice(roomId) {
-    if (!soundEnabled(roomId)) return;
-    const audio = document.getElementById('chat-notification-sound');
-    if (!audio) return;
-    audio.muted = false;
-    audio.pause();
-    audio.muted = false;
-    audio.currentTime = 0;
-    audio.muted = false;
-    try {
-      const playback = audio.play();
-      if (playback && typeof playback.then === 'function') playback.then(() => { audioUnlocked = true; })
-        .catch(error => console.warn('[chat] notification sound playback failed:', error));
-    } catch (error) { console.warn('[chat] notification sound playback failed:', error); }
-  }
-  function unlockNotificationSound() {
-    const audio = document.getElementById('chat-notification-sound');
-    if (!audio || audioUnlocked || audioUnlockPromise) return;
-    audio.muted = true;
-    audioUnlockPromise = audio.play();
-    if (audioUnlockPromise && typeof audioUnlockPromise.then === 'function') {
-      audioUnlockPromise.then(() => { audio.pause(); audio.currentTime = 0; audio.muted = false; audioUnlocked = true; })
-        .catch(() => { audio.muted = false; })
-        .finally(() => { audioUnlockPromise = null; });
-    } else { audio.muted = false; audioUnlocked = true; audioUnlockPromise = null; }
-  }
-  document.addEventListener('pointerdown', unlockNotificationSound);
-  document.addEventListener('keydown', unlockNotificationSound);
+  const soundEnabled = roomId => getSoundSettings()[roomId] !== false;
   const status = text => document.getElementById('sync-label').textContent = text;
   const createKeyButton = document.getElementById('create-device-key');
   // ---------- API ----------
@@ -1975,14 +1943,6 @@
         await loadFolders();
         const el = document.getElementById('rooms-list');
         if (!el) return;
-        for (const room of rooms) {
-          const lastMessageId = Number(room.last_message_id || 0);
-          const previousId = knownRoomMessageIds.get(room.id);
-          const notificationSender = pendingRoomNotifications.get(room.id);
-          if (previousId !== undefined && lastMessageId > previousId && notificationSender !== ME) playNotice(room.id);
-          pendingRoomNotifications.delete(room.id);
-          knownRoomMessageIds.set(room.id, lastMessageId);
-        }
         rooms.sort((a,b) => Number(b.preference_state==='pinned')-Number(a.preference_state==='pinned') ||
           ((a.preference_state==='pinned' && b.preference_state==='pinned') ?
             String(b.preference_updated_at||'').localeCompare(String(a.preference_updated_at||'')) : 0) ||
@@ -2078,6 +2038,7 @@
     }
   }
   window.toggleRoomSound = function (roomId) {
+    const soundSettings = getSoundSettings();
     soundSettings[roomId] = !soundEnabled(roomId);
     localStorage.setItem(soundSettingsKey, JSON.stringify(soundSettings));
     loadRooms();
@@ -2961,8 +2922,7 @@
   window.setupChatPush?.(api,showActionToast);
   if(socket){
     socket.on('chat_refresh',async(data={})=>{
-      if (data.room_id) pendingRoomNotifications.set(Number(data.room_id), data.sender_id == null ? null : Number(data.sender_id));
-      else await draftSync.pull();
+      if (!data.room_id) await draftSync.pull();
       await loadRooms();
       if(Number(data.room_id)===currentRoom&&(data.sender_id!==ME||rooms.some(room=>room.id===currentRoom&&room.is_saved)))await refresh();
       const newUnread=rooms.some(r=>r.id!==currentRoom&&Number(r.unread_count||0)>0);
@@ -2972,7 +2932,7 @@
       if(!document.hidden && Number(data?.room_id)===currentRoom)refresh();
       else loadRooms();
     });
-    socket.on('connect',()=>{audioUnlocked=false;refresh();draftSync.pull().then(loadRooms);});
+    socket.on('connect',()=>{refresh();draftSync.pull().then(loadRooms);});
   }
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden){document.title='Чаты · IT Inventory';refresh();draftSync.pull().then(loadRooms);}

@@ -45,7 +45,7 @@ def render_device_card(device):
     sites = (sites_for_records('devices', [device]).get(device.id, [])
              if owned and 'sites' in registered else [])
     qr = owned and 'inventory' in registered and is_module_enabled('inventory')
-    ipam = owned and 'ipam' in registered and is_module_enabled('ipam')
+    ipam = owned and P.ipam_read in permissions and 'ipam' in registered and is_module_enabled('ipam')
     equipment = equipment_context(device, card=True)
     monitor, outages, tickets, movements = None, [], [], []
     active_count = 0

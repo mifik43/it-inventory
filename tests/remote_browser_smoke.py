@@ -201,7 +201,7 @@ def main():
                 from templates.roles.permissions import Permissions, Role
                 with app.app_context():
                     role = Role(None, 'Fixture network control', permissions={
-                        Permissions.roles_manage, Permissions.organizations_manage_all,
+                        Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.remote_networks_manage,
                     })
                     save_role(role, db=db.session)
                     db.session.add(UserRole(user_id=1, role_id=role.id))

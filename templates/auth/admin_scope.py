@@ -162,7 +162,14 @@ def editable_role(role_id, rights):
 
 
 def new_role_rights(form, rights):
-    permissions = {p for p in P if p.name in form}
+    known = {p.name: p for p in P}
+    if set(form) - {'name', 'description', 'csrf_token'} - set(known):
+        abort(400, description='Неизвестное поле разрешения.')
+    permissions = {known[key] for key in form if key in known}
+    # Legacy clients used "on"; reject mismatched or duplicate checkboxes.
+    for p in permissions:
+        if len(form.getlist(p.name)) != 1 or form[p.name] not in ('on', p.value):
+            abort(400, description='Некорректное значение разрешения.')
     if not {p.value for p in permissions}.issubset(rights):
         abort(403, description='Нельзя выдать разрешение, которого у вас нет.')
     return permissions

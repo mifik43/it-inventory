@@ -307,7 +307,9 @@ def register_delivery(bp):
             db.session.rollback()
             return jsonify(error="Конфликт отправки. Повторите попытку."), 409
         notify_users((int(i) for i in keys), room_id=rid, sender_id=user.id)
+        from .chat_events import notify_message
         from .push import enqueue_push
+        notify_message(msg.id)
         enqueue_push(msg.id)
         return jsonify(id=msg.id), 201
 

@@ -245,6 +245,9 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
     </script>
+    {% if current_user and not applicant_only and is_module_enabled('chat') %}
+    {% include 'chat/_global_alerts.html' %}
+    {% endif %}
     {% block scripts %}{% endblock %}
     <!-- Плавающая кнопка справки -->
 {% if current_user and not applicant_only and is_module_enabled('help') %}

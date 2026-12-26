@@ -17,7 +17,7 @@ ipam_bp = Blueprint('ipam', __name__, url_prefix='/ipam')
 
 
 def manage():
-    return P.devices_manage in get_current_user_permissions()
+    return {P.devices_manage, P.ipam_manage}.issubset(get_current_user_permissions())
 
 
 def agents():
@@ -27,7 +27,7 @@ def agents():
 @ipam_bp.app_context_processor
 def ipam_links():
     if request.endpoint in ('inventory.device', 'availability.detail', 'devices.devices'):
-        return {'ipam_access': P.devices_read in get_current_user_permissions() and is_module_enabled('ipam')}
+        return {'ipam_access': {P.devices_read, P.ipam_read}.issubset(get_current_user_permissions()) and is_module_enabled('ipam')}
     return {}
 
 
@@ -35,7 +35,7 @@ def ipam_links():
 def authorize():
     if not is_module_enabled('devices') or not is_module_enabled('ipam'):
         abort(404)
-    if P.devices_read not in get_current_user_permissions():
+    if not {P.devices_read, P.ipam_read}.issubset(get_current_user_permissions()):
         abort(403)
     if request.method == 'POST':
         if not manage():

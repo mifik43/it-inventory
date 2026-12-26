@@ -9,6 +9,7 @@ from templates.base.database_helper import db
 from templates.base.requirements import get_current_user, permissions_required_all
 from templates.roles.database_roles import read_all_roles, save_role, update_role, find_role_by_id, remove_role
 from templates.roles.permissions import Role, Permissions as P
+from templates.roles.catalog import LEGACY, permission_groups
 
 bluprint_roles_routes = Blueprint("roles", __name__)
 GLOBAL_ROLE_RIGHTS = [P.roles_read, P.roles_manage, P.organizations_manage_all]
@@ -26,13 +27,11 @@ def _role_values(rights, role_id=None):
         existing = existing.filter(ORMRole.id != role_id)
     if existing.first():
         abort(409, description='Роль с таким названием уже существует.')
-    return Role(id=role_id, name=name, description=description, permissions=access.new_role_rights(request.form, rights))
-
-
-def _permission_choices(rights, checked=()):
-    choices = P.get_names()
-    return {p: {**info, 'checked': 'checked' if p in checked else ''}
-            for p, info in choices.items() if p.value in rights}
+    selected = access.new_role_rights(request.form, rights)
+    previous = find_role_by_id(role_id, db=db.session).permissions if role_id is not None else set()
+    if (selected & LEGACY) - previous:
+        abort(400, description='Устаревшие ключи можно только сохранить или снять с существующей роли.')
+    return Role(id=role_id, name=name, description=description, permissions=selected)
 
 
 @bluprint_roles_routes.get('/roles')
@@ -57,7 +56,7 @@ def create_role():
         access.admin_event('roles', role.id, 'create')
         db.session.commit()
         return redirect(url_for('roles.roles'))
-    return render_template('roles/create_role.html', permissions=_permission_choices(access.current_right_names()),
+    return render_template('roles/create_role.html', permission_groups=permission_groups(access.current_right_names()),
                            current_user=get_current_user())
 
 
@@ -76,7 +75,7 @@ def edit_role(role_id):
         db.session.commit()
         return redirect(url_for('roles.roles'))
     role = find_role_by_id(role_id, db=db.session)
-    return render_template('roles/edit_role.html', role=role, permissions=_permission_choices(rights, role.permissions),
+    return render_template('roles/edit_role.html', role=role, permission_groups=permission_groups(rights, role.permissions),
                            current_user=get_current_user())
 
 

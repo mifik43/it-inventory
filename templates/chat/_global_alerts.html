@@ -1,0 +1,8 @@
+{# Shared by the authenticated application layout and standalone chat. #}
+<link rel="stylesheet" href="{{ url_for('static', filename='chat/global-alerts.css', v=1) }}">
+<div id="global-chat-alerts" data-account-id="{{ current_user.id }}" data-alert-sound="{{ url_for('static', filename='chat/message-notification.wav') }}" aria-live="polite" aria-atomic="true" hidden>
+  <a id="global-chat-alert-link" href="/chat/">💬 Новое сообщение · Открыть чат</a>
+  <button type="button" id="global-chat-alert-close" aria-label="Закрыть уведомление">×</button>
+</div>
+<script src="{{ url_for('static', filename='js/socket.io.js') }}"></script>
+<script src="{{ url_for('static', filename='chat/global-alerts.js', v=1) }}"></script>

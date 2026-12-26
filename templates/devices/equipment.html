@@ -13,7 +13,7 @@
 <section class="card p-3 mb-4" id="remote">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h2 class="h5">Удалённый доступ через браузер</h2>
-        {% if can_connect %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('devices.connection_history') }}">Журнал подключений</a>{% endif %}
+        {% if can_view_connections %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('devices.connection_history') }}">Журнал подключений</a>{% endif %}
     </div>
     <p class="small text-muted">TCP-проверка с сервера IT Inventory без учётных данных; не проверяет авторизацию или доступность из guacd.</p>
     {% if not device.organization_id %}
@@ -39,8 +39,8 @@
             {% elif vault_access %}<small class="text-muted">{{ 'Нет доступа к учётной записи' if item.entry_id else 'Не выбрана учётная запись' }}</small>{% endif %}
         </div>
         <div class="d-flex flex-wrap gap-2">
-            {% if can_connect and not endpoint.error and item.entry_id in by_id %}
-            {{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, manage_equipment) }}
+            {% if can_view_connections and not endpoint.error and item.entry_id in by_id %}
+            {{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_error, diagnostic_labels, can_diagnose) }}
             {% endif %}
             {% if endpoint.launch_error %}<p class="small text-warning mb-1">{{ endpoint.launch_error }}</p>{% endif %}
             {% if can_connect and not gateway_error and not endpoint.error and not endpoint.launch_error and item.entry_id in by_id %}

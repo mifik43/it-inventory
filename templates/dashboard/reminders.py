@@ -23,7 +23,7 @@ def _wifi_date(value):
 
 
 def dashboard_reminders(access, organization_ids, today, view=''):
-    deadlines = access.get('devices') and is_module_enabled('deadlines')
+    deadlines = access.get('devices') and access.get('deadlines') and is_module_enabled('deadlines')
     if not organization_ids or not (deadlines or any(access[key] for key in ('providers', 'cubes', 'guest_wifi', 'todo'))):
         return None
 

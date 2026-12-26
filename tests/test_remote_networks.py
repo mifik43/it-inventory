@@ -160,3 +160,17 @@ def test_site_rules_enable_launch_and_tcp_without_environment(vault, monkeypatch
     assert client.post('/devices/1/equipment/50/diagnose', data=body).status_code == 303
     with app.app_context():
         assert RemoteAccessEvent.query.filter_by(kind='diagnostic').one().outcome == 'network_unconfigured'
+
+
+def test_network_control_requires_separate_permission(vault):
+    from models import Permission, Role as ORMRole
+    app, client = vault
+    admin(app, client)
+    assert client.get('/devices/connections/networks').status_code == 200
+    with app.app_context():
+        role = ORMRole.query.filter_by(name='technician').one()
+        role.permissions.remove(Permission.query.filter_by(name='remote_networks_manage').one())
+        db.session.commit()
+    assert client.get('/devices/connections/networks').status_code == 403
+    assert add(client, 1, '192.0.2.0/24').status_code == 403
+    assert 'Разрешённые подсети</a>' not in client.get('/devices/connections').text

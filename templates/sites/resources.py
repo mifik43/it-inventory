@@ -124,7 +124,8 @@ def linked_rows(site, kind):
 
 def site_connections(site, sections):
     """Load launchable connections for all visible devices in one query."""
-    if site.archived or 'password_manager' not in sections or 'devices' not in sections:
+    if (P.remote_connect not in get_current_user_permissions() or site.archived
+            or 'password_manager' not in sections or 'devices' not in sections):
         return {}
     devices = {row.id: row for row in sections['devices']['rows']}
     if not devices:

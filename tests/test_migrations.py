@@ -450,7 +450,7 @@ def test_asset_deadline_indexes_and_planning_on_postgresql(migration_database):
     db.session.execute(text('DROP INDEX uq_active_asset_deadline, ix_service_asset_due'))
     db.session.add(Organization(id=1, name='Synthetic assets'))
     db.session.flush()
-    role = Role(None, 'asset-plan-pg', permissions={P.devices_read, P.devices_manage})
+    role = Role(None, 'asset-plan-pg', permissions={P.devices_read, P.devices_manage, P.deadlines_read, P.deadlines_manage})
     save_role(role, db=db.session)
     user = User(id=1, username='asset-test', password_hash='unused', organization_id=1)
     device = Device(id=1, name='Synthetic router', type='router', location='Desk', organization_id=1)

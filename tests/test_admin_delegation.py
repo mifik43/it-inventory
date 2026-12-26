@@ -102,3 +102,32 @@ def test_role_management_requires_global_scope_and_delegable_rights(admin_app):
     assert client.post('/create_role', data={'name': 'SuperAdmin', 'csrf_token': 'test-csrf'}).status_code == 403
     assert client.post(f"/edit_role/{role(admin_app, 'Elevated')}", data={'name': 'Elevated', 'csrf_token': 'test-csrf'}).status_code == 403
     assert client.post('/create_role', data={'name': 'Delegated', 'csrf_token': 'test-csrf', 'roles_read': 'on'}).status_code == 302
+
+
+def test_grouped_role_form_and_strict_permission_fields(admin_app):
+    from jinja2 import ChoiceLoader, DictLoader
+    from werkzeug.datastructures import MultiDict
+
+    admin_app.jinja_loader = ChoiceLoader([
+        DictLoader({'base/base.html': '{% block content %}{% endblock %}'}), admin_app.jinja_loader,
+    ])
+    client = login(admin_app, 7, 'all')
+    html = client.get('/create_role').text
+    assert 'Разрешения по разделам' in html and 'Устаревшие ключи совместимости' in html
+    assert 'name="remote_connect"' in html and 'Нельзя назначить' in html
+    assert client.post('/create_role', data={'name': 'Invalid', 'csrf_token': 'test-csrf',
+                                           'nonexistent_permission': 'on'}).status_code == 400
+    assert client.post('/create_role', data={'name': 'Invalid', 'csrf_token': 'test-csrf',
+                                           'roles_read': 'remote_connect'}).status_code == 400
+    assert client.post('/create_role', data=MultiDict([
+        ('name', 'Duplicate'), ('csrf_token', 'test-csrf'),
+        ('roles_read', 'on'), ('roles_read', 'on'),
+    ])).status_code == 400
+    assert client.post('/create_role', data={'name': 'Forbidden', 'csrf_token': 'test-csrf',
+                                           'remote_connect': 'remote_connect'}).status_code == 403
+    assert client.post('/create_role', data={'name': 'Permitted', 'csrf_token': 'test-csrf',
+                                           'roles_read': 'roles_read'}).status_code == 302
+    assert 'name="roles_read"' in client.get(f"/edit_role/{role(admin_app, 'Permitted')}").text
+    with admin_app.app_context():
+        assert Role.query.filter_by(name='Invalid').count() == 0
+        assert {p.name for p in Role.query.filter_by(name='Permitted').one().permissions} == {'roles_read'}

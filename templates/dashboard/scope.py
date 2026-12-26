@@ -56,6 +56,7 @@ def dashboard_module_access(user_permissions):
         for key, (permission, module_key) in requirements.items()
     }
     access['kkm'] = access['kkm'] and Permissions.organizations_manage_all in permissions
+    access['deadlines'] = access['devices'] and Permissions.deadlines_read in permissions and is_module_enabled('deadlines')
     return access
 
 

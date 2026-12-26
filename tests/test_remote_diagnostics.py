@@ -220,3 +220,27 @@ def test_postgres_diagnostic_route_and_historical_event(logged_in_admin, monkeyp
         db.session.delete(db.session.get(DeviceEquipment, item_id))
         db.session.commit()
         assert RemoteAccessEvent.query.filter_by(profile_id=item_id).count() == 1
+
+
+def test_launch_and_diagnostic_rights_are_independent(diagnostic_client, monkeypatch):
+    from models import Permission, Role as ORMRole
+    app, client = diagnostic_client
+    with app.app_context():
+        role = ORMRole.query.filter_by(name='technician').one()
+        launch = Permission.query.filter_by(name='remote_connect').one()
+        role.permissions.remove(launch)
+        db.session.commit()
+    body = form(app, client)
+    monkeypatch.setattr('templates.devices.devices.decrypt_password',
+                        lambda *_: pytest.fail('Denied launch may not decrypt'))
+    assert client.post('/devices/1/equipment/10/connect', data=body).status_code == 403
+    assert 'Нет разрешения на запуск удалённого сеанса' in client.get('/devices/connections').text
+    fake_socket = MagicMock()
+    monkeypatch.setattr(diagnostics.socket, 'socket', fake_socket)
+    assert client.post('/devices/1/equipment/10/diagnose', data=body).status_code == 303
+    with app.app_context():
+        role = ORMRole.query.filter_by(name='technician').one()
+        role.permissions.remove(Permission.query.filter_by(name='remote_diagnose').one())
+        db.session.commit()
+    assert client.post('/devices/1/equipment/10/diagnose', data=body).status_code == 403
+    assert fake_socket.call_count == 1

@@ -52,7 +52,7 @@
             <span>{{ endpoint.hostname }} · порт {{ endpoint.port }}</span>
             <div class="d-flex flex-wrap gap-1 mt-1">{{ profile_badges(endpoint) }}</div>
         </div>
-        {% if ready %}{{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_errors[item.id], diagnostic_labels, manage) }}{% endif %}
+        {% if ready %}{{ diagnostics(device, endpoint, diagnostic_checks, diagnostic_config_errors[item.id], diagnostic_labels, can_diagnose) }}{% endif %}
         {% endif %}
         <div class="d-flex flex-wrap gap-2">
         {% if not blocked[item.id] %}
