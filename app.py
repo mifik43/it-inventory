@@ -1,3 +1,4 @@
+import os
 from flask import Flask, render_template, request, redirect, url_for, flash, session
 from database import init_db, get_db
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -11,7 +12,9 @@ from functools import wraps
 from requirements import admin_required, login_required
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'REDACTED_FROM_HISTORY'
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY')
+if not app.config['SECRET_KEY']:
+    raise RuntimeError('SECRET_KEY must be configured outside Git.')
 
 app.register_blueprint(bluprint_user_routes)
 
