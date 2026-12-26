@@ -22,6 +22,7 @@
             {% else %}
             <div>{{ balance(source) }}</div>
             {% endif %}
+            {% include 'expenses/receipt_links.html' %}
         </section>
         {% if device and sites|length > 1 %}
         <p class="alert alert-warning mt-3">Оставьте одну привязку в паспортах объектов, чтобы начать складской учёт.</p>

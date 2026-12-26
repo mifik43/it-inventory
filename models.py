@@ -1538,6 +1538,29 @@ class StockMovement(db.Model):
     item = relationship('StockItem')
 
 
+class PurchaseReceipt(db.Model):
+    """Immutable link between procurement and one physical warehouse entry."""
+    __tablename__ = 'it_purchase_receipts'
+    __table_args__ = (
+        db.Index('ix_purchase_receipt_org_purchase', 'organization_id', 'purchase_id', 'id'),
+        db.CheckConstraint('quantity IS NULL OR quantity > 0', name='ck_purchase_receipt_quantity'),
+        db.CheckConstraint("kind IN ('device', 'new_item', 'item', 'link')", name='ck_purchase_receipt_kind'),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    purchase_id = Column(Integer, ForeignKey('it_purchases.id'), nullable=False)
+    movement_id = Column(Integer, ForeignKey('warehouse_movements.id'), nullable=False, unique=True)
+    kind = Column(String(16), nullable=False)
+    quantity = Column(Integer)
+    unit = Column(String(20))
+    request_key = Column(String(36), nullable=False, unique=True)
+    fingerprint = Column(String(64), nullable=False)
+    actor_id = Column(Integer, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    purchase = relationship('ITPurchase')
+    movement = relationship('StockMovement')
+
+
 class InventoryCheck(db.Model):
     __tablename__ = 'inventory_checks'
 

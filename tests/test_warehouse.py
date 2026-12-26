@@ -9,6 +9,7 @@ from models import (Device, ModuleSettings, Organization, Permission, Role, SITE
 from templates.auth.session_security import credential_stamp, enforce_browser_security
 from templates.base.module_registry import is_blueprint_enabled
 from templates.devices.devices import bluprint_devices_routes
+from templates.expenses.routes import expenses_bp
 from templates.helpdesk.routes import helpdesk_bp
 from templates.roles.database_roles import create_roles_tables
 from templates.search.routes import search_bp
@@ -23,7 +24,7 @@ def app():
     app.jinja_loader = ChoiceLoader([
         DictLoader({'base/base.html': '{% block content %}{% endblock %}'}), app.jinja_loader,
     ])
-    for bp in (warehouse_bp, bluprint_devices_routes, sites_bp, helpdesk_bp, search_bp):
+    for bp in (warehouse_bp, bluprint_devices_routes, sites_bp, helpdesk_bp, search_bp, expenses_bp):
         app.register_blueprint(bp)
     app.before_request(enforce_browser_security)
 

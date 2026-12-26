@@ -10,6 +10,7 @@ from templates.availability.service import REASONS, STATES, history, utcnow
 from templates.base.module_registry import is_module_enabled
 from templates.base.requirements import get_current_user_permissions
 from templates.devices.devices import equipment_context
+from templates.expenses.receipts import for_source
 from templates.helpdesk.scope import (
     OPEN,
     PRIORITIES,
@@ -73,6 +74,7 @@ def render_device_card(device):
         card_check_access=qr and P.inventory_read in permissions and P.sites_read in permissions,
         monitor=monitor, outages=outages, outage_ticket_ids=outage_ticket_ids, tickets=tickets,
         active_count=active_count, movements=movements, open_statuses=OPEN,
+        purchase_origins=for_source(device) if warehouse else [],
         monitor_states=STATES, outage_reasons=REASONS, ticket_statuses=STATUSES, ticket_priorities=PRIORITIES,
         stock_actions=ACTIONS, moscow=moscow, ipam_access=ipam, **hardware, **equipment,
     )

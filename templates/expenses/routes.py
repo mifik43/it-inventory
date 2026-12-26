@@ -24,6 +24,7 @@ from models import (
     ITPurchase,
     ITPurchaseEvent,
     Organization,
+    PurchaseReceipt,
     db,
 )
 from templates.auth.session_security import browser_csrf_token
@@ -33,6 +34,13 @@ from templates.base.requirements import (
     login_required,
     module_enabled,
     permissions_required,
+)
+from templates.expenses.receipts import (
+    OPEN_RECEIPT,
+    make_receipt,
+    purchase_receipt_context,
+    receipt_form_context,
+    receipt_kinds,
 )
 from templates.roles.permissions import Permissions as P
 
@@ -326,7 +334,9 @@ def purchase_detail(org_id, purchase_id):
     return render_private('expenses/purchase_detail.html', org=org, row=row, events=events, statuses=STATUSES,
                           transitions=TRANSITIONS.get(row.status, ()), expense=expense, reversed_=reversed_,
                           categories=CATEGORIES, money=money, can_manage=P.expenses_manage in get_current_user_permissions(),
-                          csrf=browser_csrf_token(), budget=budget, projected=projected, over_limit=over_limit)
+                          csrf=browser_csrf_token(), budget=budget, projected=projected, over_limit=over_limit,
+                          has_receipts=PurchaseReceipt.query.filter_by(purchase_id=row.id, organization_id=org_id).first() is not None,
+                          **purchase_receipt_context(row))
 
 
 @expenses_bp.post('/<int:org_id>/purchases/<int:purchase_id>/transition')
@@ -342,6 +352,8 @@ def purchase_transition(org_id, purchase_id):
     status = request.form.get('status')
     if status not in TRANSITIONS.get(row.status, ()):
         abort(400, 'Недопустимый переход')
+    if status == 'cancelled' and PurchaseReceipt.query.filter_by(purchase_id=row.id, organization_id=org_id).first():
+        abort(409, 'Закупка имеет приёмку на склад. Отмена не удаляет физические операции; сохраните историю.')
     reason = field('reason', 250)
     if status == 'posted':
         month = period(request.form.get('actual_month', ''))
@@ -369,3 +381,21 @@ def purchase_transition(org_id, purchase_id):
         abort(409, 'Закупка уже изменилась. Обновите страницу.')
     flash('Статус закупки обновлён.', 'success')
     return redirect(url_for('expenses.purchase_detail', org_id=org_id, purchase_id=purchase_id), 303)
+
+
+@expenses_bp.route('/<int:org_id>/purchases/<int:purchase_id>/receipt/<kind>', methods=['GET', 'POST'])
+@login_required
+@permissions_required([P.expenses_view, P.expenses_manage])
+@module_enabled('expenses')
+def purchase_receipt(org_id, purchase_id, kind):
+    org_scope().filter_by(id=org_id).first_or_404()
+    if kind not in receipt_kinds(org_id):
+        abort(403)
+    query = ITPurchase.query.filter_by(organization_id=org_id, id=purchase_id)
+    row = (query.with_for_update() if request.method == 'POST' else query).first_or_404()
+    if row.category != 'hardware' or row.status not in OPEN_RECEIPT:
+        abort(409, 'Приёмка доступна для закупки оборудования после заказа.')
+    if request.method == 'POST':
+        make_receipt(row, kind, check_form)
+        return redirect(url_for('expenses.purchase_detail', org_id=org_id, purchase_id=purchase_id), 303)
+    return render_private('expenses/receipt.html', csrf=browser_csrf_token(), **receipt_form_context(row, kind))

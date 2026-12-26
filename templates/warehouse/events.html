@@ -27,6 +27,7 @@
         {% if show_sites and event.new_site %}
         <div>Объект · {% if event.old_site and event.old_site != event.new_site %}{{ event.old_site }} → {% endif %}{{ event.new_site }}</div>
         {% endif %}
+        {% if receipt_links is defined and event.id in receipt_links %}{% set receipt = receipt_links[event.id] %}<div class="small mt-1"><a href="{{ url_for('expenses.purchase_detail', org_id=receipt.organization_id, purchase_id=receipt.purchase_id) }}">Закупка №{{ receipt.purchase_id }} · {{ receipt.purchase.title }}</a></div>{% endif %}
         {% if event.note %}<p class="stock-note mt-2 mb-0">{{ event.note }}</p>{% endif %}
     </article>
     {% else %}

@@ -296,7 +296,7 @@ def test_finance_migrations_and_concurrent_posting(migration_database):
     app.before_request(enforce_browser_security)
     apply_sql_migrations(app)
     # Older installs may have no expense ledger; migration creates it before its FK.
-    db.session.execute(text('DROP TABLE it_purchase_events, it_purchases, it_budget_revisions, internal_expenses'))
+    db.session.execute(text('DROP TABLE it_purchase_receipts, it_purchase_events, it_purchases, it_budget_revisions, internal_expenses'))
     db.session.commit()
     apply_sql_migrations(app)
     db.session.add(Organization(id=1, name='Finance test'))
@@ -350,3 +350,65 @@ def test_finance_migrations_and_concurrent_posting(migration_database):
     assert ITBudgetRevision.query.one().limit_kopecks == 100001
     apply_sql_migrations(app)
     assert InternalExpense.query.count() == 2 and ITPurchaseEvent.query.count() == 5
+
+
+def test_purchase_receipt_migration_and_concurrent_retry(migration_database):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import date
+    from threading import Barrier
+    from uuid import uuid4
+
+    from models import ITPurchase, PurchaseReceipt, StockItem, StockMovement, UserRole
+    from templates.auth.session_security import (
+        credential_stamp,
+        enforce_browser_security,
+    )
+    from templates.expenses.routes import expenses_bp
+    from templates.roles.database_roles import save_role
+    from templates.roles.permissions import Permissions as P
+    from templates.roles.permissions import Role
+    from templates.warehouse.routes import warehouse_bp
+
+    app = migration_database
+    app.config['SECRET_KEY'] = 'isolated-receipt-test'
+    app.register_blueprint(expenses_bp)
+    app.register_blueprint(warehouse_bp)
+    app.before_request(enforce_browser_security)
+    apply_sql_migrations(app)
+    db.session.execute(text('DROP TABLE it_purchase_receipts'))
+    db.session.add(Organization(id=1, name='Warehouse test'))
+    db.session.flush()
+    role = Role(None, 'receipts-pg', permissions={P.expenses_view, P.warehouse_read, P.warehouse_manage})
+    save_role(role, db=db.session)
+    user = User(id=1, username='receipt-test', password_hash='unused', organization_id=1)
+    db.session.add_all([user, UserRole(user_id=1, role_id=role.id)])
+    purchase = ITPurchase(organization_id=1, month=date(2026, 12, 1), status='ordered', category='hardware',
+                          title='Synthetic supply', supplier='', planned_kopecks=100000, request_key=str(uuid4()), created_by=1)
+    item = StockItem(organization_id=1, name='Synthetic cable', category='supply', unit='pcs', quantity=5, minimum=1)
+    db.session.add_all([purchase, item])
+    db.session.commit()
+    purchase_id, item_id = purchase.id, item.id
+    apply_sql_migrations(app)
+    csrf = 'synthetic-receipt-token'
+    stamp = credential_stamp(db.session.get(User, 1))
+    data = {'csrf_token': csrf, 'key': str(uuid4()), 'item_id': str(item_id), 'quantity': '4', 'note': 'PG synthetic receipt'}
+    db.session.remove()
+    barrier = Barrier(2)
+
+    def post():
+        with app.app_context():
+            c = app.test_client()
+            c.environ_base['HTTP_ORIGIN'] = 'http://localhost'
+            with c.session_transaction() as state:
+                state.update(user_id=1, credential_stamp=stamp, current_org_id=1, browser_csrf_token=csrf)
+            barrier.wait(timeout=10)
+            return c.post(f'/expenses/1/purchases/{purchase_id}/receipt/item', data=data).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(lambda _: post(), range(2))) == [303, 303]
+    db.session.remove()
+    assert StockItem.query.one().quantity == 9
+    assert PurchaseReceipt.query.one().quantity == 4
+    assert StockMovement.query.count() == 1 and ITPurchase.query.one().status == 'ordered'
+    apply_sql_migrations(app)
+    assert PurchaseReceipt.query.count() == 1 and StockItem.query.one().quantity == 9
