@@ -49,3 +49,11 @@ backup-status/
 /templates/kkm/devices_cache.json
 *.log
 *.log.[0-9]*
+
+# Deployment secrets and local databases must never enter source control.
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite*
+*.db3
