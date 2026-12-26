@@ -36,6 +36,7 @@ from templates.network_scan.network_scanner import bluprint_network_scan_routes
 from templates.wtware.wtware import bluprint_wtware_routes
 from templates.scripts.script import bluprint_script_routes
 from templates.social.social_routes import bluprint_social_routes
+from templates.marketing.routes import marketing_bp
 from templates.base.requirements import login_required, get_current_user
 from templates.checklist.checklist import bluprint_checklist_routes
 from templates.password_manager.routes import password_bp
@@ -119,6 +120,7 @@ app.register_blueprint(bluprint_network_scan_routes)
 app.register_blueprint(bluprint_wtware_routes)
 app.register_blueprint(bluprint_script_routes)
 app.register_blueprint(bluprint_social_routes)
+app.register_blueprint(marketing_bp)
 app.register_blueprint(bluprint_checklist_routes)
 app.register_blueprint(password_bp)
 

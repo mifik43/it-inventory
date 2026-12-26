@@ -48,6 +48,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE printer_events'))
         db.session.execute(text('DROP TABLE audit_events'))
         db.session.execute(text('DROP TABLE news_posts'))
+        db.session.execute(text('DROP TABLE marketing_content_events, marketing_content, marketing_campaigns'))
         db.session.execute(text('DROP TABLE remote_access_events'))
         db.session.execute(text('DROP TABLE chat_folder_room, chat_folder'))
         db.session.execute(text('DROP TABLE chat_room_preference'))
@@ -103,6 +104,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         assert {'ip_subnets', 'ip_reservations'} <= tables
         assert {'service_deadlines', 'deadline_events', 'remote_access_events'} <= tables
         assert {'audit_events', 'news_posts'} <= tables
+        assert {'marketing_campaigns', 'marketing_content', 'marketing_content_events'} <= tables
         assert {'warehouse_items', 'warehouse_movements', 'printer_events'} <= tables
         assert {'helpdesk_tickets', 'helpdesk_events', 'helpdesk_attachments', 'helpdesk_notifications'} <= tables
 
@@ -565,3 +567,81 @@ def test_concurrent_support_claim_and_message_retry(migration_database):
     db.session.remove()
     apply_sql_migrations(app)
     assert TicketEvent.query.count() == 3
+
+
+def test_marketing_migration_and_concurrent_approval(migration_database):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from uuid import uuid4
+
+    from sqlalchemy.exc import IntegrityError
+
+    import templates.chat.chat_models  # noqa: F401
+    from models import (
+        MarketingCampaign,
+        MarketingContent,
+        MarketingContentEvent,
+        Permission,
+        Role,
+        UserRole,
+    )
+    from templates.auth.session_security import (
+        credential_stamp,
+        enforce_browser_security,
+    )
+    from templates.marketing.routes import marketing_bp
+    from templates.roles.database_roles import create_roles_tables
+
+    app = migration_database
+    app.config.update(SECRET_KEY='marketing-concurrency-test', PUBLIC_ORIGIN='http://localhost')
+    app.before_request(enforce_browser_security)
+    app.register_blueprint(marketing_bp)
+    apply_sql_migrations(app)
+    create_roles_tables(db.session)
+    db.session.add_all([Organization(id=1, name='Org A'), Organization(id=2, name='Org B')])
+    db.session.flush()
+    role = Role(name='marketing approval', permissions=Permission.query.filter_by(name='social_approve').all())
+    db.session.add(role)
+    db.session.flush()
+    for uid in (1, 2):
+        user = User(id=uid, username=f'reviewer{uid}', password_hash='unused', organization_id=1, is_active=True)
+        db.session.add(user)
+        db.session.add(UserRole(user_id=uid, role_id=role.id))
+    from datetime import UTC, datetime
+    timestamp = datetime.now(UTC).replace(tzinfo=None)
+    campaign = MarketingCampaign(id=1, organization_id=1, name='Test', goal='', request_key=str(uuid4()),
+                                  created_at=timestamp, updated_at=timestamp)
+    db.session.add(campaign)
+    db.session.flush()
+    row = MarketingContent(id=1, organization_id=1, campaign_id=1, title='Test', body='Synthetic',
+                           channel='vk', format='post', status='review', version=1, request_key=str(uuid4()),
+                           created_at=timestamp, updated_at=timestamp)
+    db.session.add(row)
+    db.session.commit()
+    # Database constraints protect even non-HTTP writes.
+    db.session.add(MarketingContent(organization_id=2, campaign_id=1, title='Cross scope',
+        channel='vk', format='post', request_key=str(uuid4()), created_at=timestamp, updated_at=timestamp))
+    with pytest.raises(IntegrityError):
+        db.session.commit()
+    db.session.rollback()
+    clients = []
+    for uid in (1, 2):
+        client = app.test_client()
+        client.environ_base['HTTP_ORIGIN'] = 'http://localhost'
+        with client.session_transaction() as state:
+            state.update(user_id=uid, current_org_id=1, credential_stamp=credential_stamp(db.session.get(User, uid)),
+                         browser_csrf_token='test-csrf')
+        clients.append(client)
+    db.session.remove()
+    barrier = Barrier(2)
+
+    def approve(client):
+        barrier.wait()
+        return client.post('/social/marketing/1/action', data={'csrf_token': 'test-csrf', 'version': 1,
+                           'action': 'approve'}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(approve, clients)) == [302, 409]
+    assert db.session.get(MarketingContent, 1).status == 'approved'
+    assert db.session.get(MarketingContent, 1).version == 2
+    assert MarketingContentEvent.query.filter_by(content_id=1, action='approve').count() == 1

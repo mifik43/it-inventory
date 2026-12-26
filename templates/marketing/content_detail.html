@@ -1,0 +1,40 @@
+{% extends 'marketing/base.html' %}
+{% block title %}{{ row.title }} · Реклама{% endblock %}
+{% block marketing_content %}
+<div class="marketing-line mb-3"><a href="{{ url_for('marketing.index') }}">← Контент-план</a>{% if manager and row.status in ('draft','revision') %}<a class="btn btn-primary" href="{{ url_for('marketing.content_edit',content_id=row.id) }}">Редактировать</a>{% endif %}</div>
+<header class="marketing-line mb-3"><div><h1 class="h3">{{ row.title }}</h1><span class="text-muted">№{{ row.id }} · {{ row.organization.name }} · {{ channels[row.channel] }} · {{ formats[row.format] }}</span></div><span class="badge bg-primary fs-6">{{ states[row.status] }}</span></header>
+<div class="marketing-detail">
+    <div>
+        <article class="card p-4 mb-3"><h2 class="h5">Бриф / ТЗ</h2><p class="marketing-text">{{ row.brief or 'Не заполнено' }}</p>
+            <h2 class="h5 mt-3">Текст публикации</h2><div class="marketing-text marketing-copy">{{ row.body or 'Не заполнено' }}</div>
+            {% if row.asset_url %}<a class="mt-3" href="{{ row.asset_url }}" target="_blank" rel="noopener noreferrer">Открыть макет ↗</a>{% endif %}
+            {% if row.publication_url %}<a class="mt-3" href="{{ row.publication_url }}" target="_blank" rel="noopener noreferrer">Открыть размещённый материал ↗</a>{% endif %}
+        </article>
+        <section class="card p-4"><h2 class="h5">История и согласование</h2>
+        {% for log in history.items %}<article class="border-top py-3"><div class="marketing-line"><strong>{{ {'created':'Черновик создан','edited':'Материал отредактирован'}.get(log.action,actions.get(log.action,log.action)) }}</strong><small class="text-muted">{{ moscow(log.created_at) }}</small></div><small>{{ log.actor_name }}</small>{% if log.note %}<p class="marketing-text mb-0 mt-2">{{ log.note }}</p>{% endif %}</article>{% endfor %}
+        <nav class="marketing-line mt-2">{% if history.has_prev %}<a href="{{ url_for('marketing.content_detail',content_id=row.id,page=history.prev_num) }}">← Новее</a>{% endif %}{% if history.has_next %}<a href="{{ url_for('marketing.content_detail',content_id=row.id,page=history.next_num) }}">Ранее →</a>{% endif %}</nav></section>
+    </div>
+    <aside>
+        <section class="card p-3 mb-3"><h2 class="h5">План</h2>
+        <dl class="marketing-facts">
+            <dt>Кампания</dt><dd>{% if row.campaign %}<a href="{{ url_for('marketing.index',campaign_id=row.campaign.id) }}">{{ row.campaign.name }}</a>{% else %}Без кампании{% endif %}</dd>
+            <dt>Ответственный</dt><dd>{{ row.assignee.display_name if row.assignee else 'Не назначен' }}</dd>
+            <dt>Срок подготовки</dt><dd class="{{ 'text-danger' if row.due_on and row.due_on < today and row.status in active_states else '' }}">{{ row.due_on.strftime('%d.%m.%Y') if row.due_on else 'Нет срока' }}</dd>
+            <dt>План (МСК)</dt><dd>{{ row.planned_at.strftime('%d.%m.%Y %H:%M') if row.planned_at else 'Не задан' }}</dd>
+            {% if row.published_at %}<dt>Отмечено размещение</dt><dd>{{ moscow(row.published_at) }} МСК</dd>{% endif %}
+        </dl></section>
+        {% if transitions %}<section class="card p-3"><h2 class="h5">Действия</h2>
+        {% for action in transitions %}
+        <details class="border-top py-2" {% if action in ('submit','approve','plan','publish') %}open{% endif %}><summary class="fw-semibold">{{ actions[action] }}</summary>
+            <form method="post" action="{{ url_for('marketing.content_action',content_id=row.id) }}" class="mt-3">
+                <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}"><input type="hidden" name="action" value="{{ action }}">
+                {% if action in ('plan','reschedule') %}<label class="form-label w-100">Дата и время (МСК)<input class="form-control" type="datetime-local" name="planned_at" required value="{{ row.planned_at.isoformat(timespec='minutes') if row.planned_at else '' }}"></label>{% endif %}
+                {% if action=='publish' %}<p class="small text-muted">Отмечайте только фактически размещённый материал. Автоматической отправки не будет.</p><label class="form-label w-100">Ссылка на публикацию (если есть)<input class="form-control" name="publication_url" type="url" maxlength="2048"></label>{% endif %}
+                <label class="form-label w-100">{{ 'Что исправить' if action=='revise' else 'Подтверждение размещения' if action=='publish' else 'Причина отмены' if action=='cancel' else 'Комментарий (необязательно)' }}<textarea class="form-control" name="note" rows="2" maxlength="2000" {% if action in ('revise','publish','cancel') %}required{% endif %}></textarea></label>
+                <button class="btn btn-sm {{ 'btn-outline-danger' if action=='cancel' else 'btn-primary' }}">{{ actions[action] }}</button>
+            </form>
+        </details>{% endfor %}
+        </section>{% endif %}
+    </aside>
+</div>
+{% endblock %}

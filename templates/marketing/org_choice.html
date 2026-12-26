@@ -1,0 +1,7 @@
+<form method="get" class="card p-4">
+    {% if organizations %}
+        <label class="form-label" for="organization_id">Организация</label>
+        <select class="form-select mb-3" name="organization_id" id="organization_id" required>{% for o in organizations %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select>
+        <button class="btn btn-primary align-self-start">Продолжить</button>
+    {% else %}<p class="mb-0">Для работы с рекламой выберите доступную организацию или обратитесь к администратору.</p>{% endif %}
+</form>

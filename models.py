@@ -1722,3 +1722,75 @@ class AuditEvent(db.Model):
     resource = Column(String(64), nullable=False)
     record_id = Column(Integer, nullable=False)
     action = Column(String(32), nullable=False)
+
+
+# Marketing workspace: editorial planning is deliberately separate from integrations.
+class MarketingCampaign(db.Model):
+    __tablename__ = 'marketing_campaigns'
+    __table_args__ = (
+        db.UniqueConstraint('organization_id', 'name', name='uq_marketing_campaign_org_name'),
+        db.UniqueConstraint('id', 'organization_id', name='uq_marketing_campaign_id_org'),
+        db.CheckConstraint('version >= 1', name='ck_marketing_campaign_version'),
+        db.CheckConstraint('starts_on IS NULL OR ends_on IS NULL OR starts_on <= ends_on', name='ck_marketing_campaign_dates'),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id', ondelete='RESTRICT'), nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    goal = Column(Text, nullable=False, default='')
+    starts_on = Column(Date)
+    ends_on = Column(Date)
+    archived = Column(Boolean, nullable=False, default=False)
+    version = Column(Integer, nullable=False, default=1)
+    request_key = Column(String(36), nullable=False, unique=True)
+    created_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    created_at = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+    organization = relationship('Organization')
+
+
+class MarketingContent(db.Model):
+    __tablename__ = 'marketing_content'
+    __table_args__ = (
+        db.ForeignKeyConstraint(['campaign_id', 'organization_id'], ['marketing_campaigns.id', 'marketing_campaigns.organization_id'],
+                                ondelete='RESTRICT', name='fk_marketing_content_campaign_org'),
+        db.CheckConstraint("status IN ('draft','review','revision','approved','planned','published','cancelled')", name='ck_marketing_content_status'),
+        db.CheckConstraint('version >= 1', name='ck_marketing_content_version'),
+        db.CheckConstraint("status != 'planned' OR planned_at IS NOT NULL", name='ck_marketing_content_plan'),
+        db.CheckConstraint("status != 'published' OR published_at IS NOT NULL", name='ck_marketing_content_published'),
+        db.Index('ix_marketing_content_queue', 'organization_id', 'status', 'due_on'),
+        db.Index('ix_marketing_content_calendar', 'organization_id', 'planned_at'),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id', ondelete='RESTRICT'), nullable=False)
+    campaign_id = Column(Integer, index=True)
+    title = Column(String(200), nullable=False)
+    brief = Column(Text, nullable=False, default='')
+    body = Column(Text, nullable=False, default='')
+    channel = Column(String(30), nullable=False)
+    format = Column(String(30), nullable=False)
+    assignee_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), index=True)
+    due_on = Column(Date)
+    planned_at = Column(DateTime)  # Calendar date and time in Europe/Moscow (wall clock).
+    asset_url = Column(String(2048), nullable=False, default='')
+    publication_url = Column(String(2048), nullable=False, default='')
+    published_at = Column(DateTime)
+    status = Column(String(20), nullable=False, default='draft')
+    version = Column(Integer, nullable=False, default=1)
+    request_key = Column(String(36), nullable=False, unique=True)
+    created_by = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    created_at = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+    organization = relationship('Organization')
+    campaign = relationship('MarketingCampaign', viewonly=True)
+    assignee = relationship('User', foreign_keys=[assignee_id])
+
+
+class MarketingContentEvent(db.Model):
+    __tablename__ = 'marketing_content_events'
+    id = Column(Integer, primary_key=True)
+    content_id = Column(Integer, ForeignKey('marketing_content.id', ondelete='RESTRICT'), nullable=False, index=True)
+    actor_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
+    actor_name = Column(String(200), nullable=False)
+    action = Column(String(50), nullable=False)
+    note = Column(Text, nullable=False, default='')
+    created_at = Column(DateTime, nullable=False)

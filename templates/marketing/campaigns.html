@@ -1,0 +1,19 @@
+{% extends 'marketing/base.html' %}
+{% block title %}Рекламные кампании{% endblock %}
+{% block marketing_content %}
+<header class="marketing-line mb-4"><div><h1 class="h3">Рекламные кампании</h1><p class="text-muted mb-0">Общий план, цели и материалы каждой акции.</p></div>{% if manager %}<a class="btn btn-primary" href="{{ url_for('marketing.campaign_create') }}">Новая кампания</a>{% endif %}</header>
+<div class="marketing-line mb-3"><div class="btn-group"><a class="btn {{ 'btn-primary' if not archived else 'btn-outline-secondary' }}" href="{{ url_for('marketing.campaigns') }}">Активные</a><a class="btn {{ 'btn-primary' if archived else 'btn-outline-secondary' }}" href="{{ url_for('marketing.campaigns',archived=1) }}">Архив</a></div>
+<form method="get" class="d-flex gap-2"><input type="hidden" name="archived" value="{{ '1' if archived else '0' }}"><input aria-label="Поиск кампаний" class="form-control" type="search" name="q" value="{{ q }}" maxlength="100" placeholder="Название"><button class="btn btn-outline-primary">Найти</button></form></div>
+<div class="marketing-campaign-grid">
+{% for c in page.items %}{% set total,done=numbers.get(c.id,(0,0)) %}
+<article class="card p-3"><div class="marketing-line"><h2 class="h5 mb-0">{{ c.name }}</h2><span class="badge bg-secondary">{{ 'Архив' if c.archived else 'Активна' }}</span></div>
+    <p class="small text-muted mt-2">{{ c.organization.name }} · {{ c.starts_on.strftime('%d.%m.%Y') if c.starts_on else 'Без даты начала' }} – {{ c.ends_on.strftime('%d.%m.%Y') if c.ends_on else 'Без даты окончания' }}</p>
+    {% if c.goal|length > 220 %}<details class="mb-3"><summary>Цель и условия</summary><p class="marketing-text mb-0">{{ c.goal }}</p></details>{% else %}<p class="marketing-text">{{ c.goal }}</p>{% endif %}
+    <div class="small text-muted">Опубликовано {{ done }} из {{ total }}</div><progress class="w-100 mb-3" value="{{ done }}" max="{{ total or 1 }}"></progress>
+    <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('marketing.index',campaign_id=c.id) }}">Материалы</a>
+    {% if manager and not c.archived %}<a class="btn btn-primary btn-sm" href="{{ url_for('marketing.content_create',organization_id=c.organization_id,campaign_id=c.id) }}">Добавить материал</a><a class="btn btn-outline-secondary btn-sm" href="{{ url_for('marketing.campaign_edit',campaign_id=c.id) }}">Изменить</a></div>
+    <form class="mt-2" method="post" action="{{ url_for('marketing.campaign_archive',campaign_id=c.id) }}" onsubmit="return confirm('Архивировать кампанию? Активных материалов не должно остаться.')"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ c.version }}"><button class="btn btn-sm btn-outline-secondary">В архив</button></form>{% else %}</div>{% endif %}
+</article>{% else %}<p class="text-muted">Кампаний пока нет.</p>{% endfor %}
+</div>
+<nav class="marketing-line mt-3">{% if page.has_prev %}<a href="{{ url_for('marketing.campaigns',archived='1' if archived else '0',q=q,page=page.prev_num) }}">← Назад</a>{% endif %}<span>Страница {{ page.page }} из {{ page.pages or 1 }}</span>{% if page.has_next %}<a href="{{ url_for('marketing.campaigns',archived='1' if archived else '0',q=q,page=page.next_num) }}">Вперёд →</a>{% endif %}</nav>
+{% endblock %}

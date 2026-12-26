@@ -12,6 +12,7 @@
                 </div>
                 <div class="card-body">
                     <form method="POST">
+                        {% include 'base/browser_csrf_input.html' %}
                         <div class="row mb-3">
                             <div class="col-md-6">
                                 <label for="platform_name" class="form-label">Название платформы *</label>
@@ -34,22 +35,22 @@
                         <div class="row mb-3">
                             <div class="col-md-6">
                                 <label for="api_key" class="form-label">API Key</label>
-                                <input type="text" class="form-control" id="api_key" name="api_key">
+                                <input type="password" autocomplete="new-password" class="form-control" id="api_key" name="api_key">
                             </div>
                             <div class="col-md-6">
                                 <label for="api_secret" class="form-label">API Secret</label>
-                                <input type="text" class="form-control" id="api_secret" name="api_secret">
+                                <input type="password" autocomplete="new-password" class="form-control" id="api_secret" name="api_secret">
                             </div>
                         </div>
 
                         <div class="row mb-3">
                             <div class="col-md-6">
                                 <label for="access_token" class="form-label">Access Token</label>
-                                <input type="text" class="form-control" id="access_token" name="access_token">
+                                <input type="password" autocomplete="new-password" class="form-control" id="access_token" name="access_token">
                             </div>
                             <div class="col-md-6">
                                 <label for="token_secret" class="form-label">Token Secret</label>
-                                <input type="text" class="form-control" id="token_secret" name="token_secret">
+                                <input type="password" autocomplete="new-password" class="form-control" id="token_secret" name="token_secret">
                             </div>
                         </div>
 
