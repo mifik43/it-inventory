@@ -1,5 +1,5 @@
 {% extends 'helpdesk/base.html' %}
-{% from 'helpdesk/fields.html' import badges, priority_select, response with context %}
+{% from 'helpdesk/fields.html' import badges, priority_select, response, resolution_sla with context %}
 {% block title %}Заявки HelpDesk{% endblock %}
 {% block desk_content %}
 <header class="desk-line mb-4">
@@ -13,6 +13,10 @@
     <a class="btn btn-primary" href="{{ url_for('helpdesk.create', organization_id=site.organization_id if site else device.organization_id if device else none, site_id=filters.site_id, device_id=filters.device_id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>
     {% endif %}
 </header>
+<div class="mb-3 d-flex gap-2 flex-wrap">
+    <span class="btn btn-sm btn-primary" aria-current="page"><i class="bi bi-list-ul"></i> Список</span>
+    <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.board', view='all' if view == 'open' and not request.args.get('view') and not filters.status else view, **filters) }}"><i class="bi bi-kanban"></i> Канбан-доска</a>
+</div>
 <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Очереди">
     {% for key, info in views.items() %}
     <a class="btn btn-sm {{ 'btn-primary' if key == view else 'btn-outline-secondary' }}"
@@ -36,6 +40,14 @@
     </div>
     <div class="col-sm-auto">{{ priority_select(filters.priority, true) }}</div>
     <div class="col-sm-auto">
+        <select name="sla" class="form-select" aria-label="SLA решения">
+            <option value="">Любой SLA решения</option>
+            {% for key, label in resolution_labels.items() %}
+            <option value="{{ key }}" {% if filters.sla == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-sm-auto">
         <button class="btn btn-outline-primary">Найти</button>
         <a class="btn btn-link" href="{{ url_for('helpdesk.index') }}">Сбросить</a>
     </div>
@@ -49,7 +61,10 @@
             <strong>№{{ t.id }} · {{ t.title }}</strong>
             <div class="small text-muted mt-1">{{ t.organization.name }}{% if show_sites and t.site and t.site.organization_id == t.organization_id %} · {{ t.site.name }}{% endif %}</div>
         </div>
-        <div>{{ badges(t) }}<div class="small mt-1">{{ response(t) }}</div></div>
+        <div>{{ badges(t) }}
+            <div class="small mt-1">{{ response(t) }}</div>
+            <div class="small mt-1">{{ resolution_sla(t) }}</div>
+        </div>
         <div>{{ t.assignee.display_name if t.assignee else 'Без исполнителя' }}
             <div class="small text-muted mt-1">{{ moscow(t.updated_at) }}</div>
         </div>

@@ -53,6 +53,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE chat_room_preference'))
         db.session.execute(text('DROP TABLE chat_push_subscription'))
         db.session.execute(text('ALTER TABLE helpdesk_events DROP COLUMN source'))
+        db.session.execute(text('ALTER TABLE helpdesk_tickets DROP COLUMN resolution_due_at'))
         db.session.add_all([
             Organization(id=1, name='Миграционный тест'),
             User(id=1, username='migration-test', password_hash='unused', organization_id=1),
@@ -61,9 +62,25 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.flush()
         db.session.execute(text("INSERT INTO device_equipment (device_id, kind, name, address) "
                                 "VALUES (1, 'SSH', 'Legacy SSH', 'legacy.example')"))
+        db.session.execute(text(
+            "INSERT INTO helpdesk_tickets (organization_id, title, description, priority, status, "
+            "created_at, updated_at, response_due_at, resolved_at, spent_minutes) VALUES "
+            "(1, 'Legacy ticket', 'Created before SLA', 'high', 'resolved', '2026-01-01', "
+            "'2026-01-02', '2026-01-01 01:00:00', '2026-01-02', 3)"
+        ))
         db.session.commit()
 
         apply_sql_migrations(app)
+        from models import Ticket
+        legacy = Ticket.query.one()
+        assert legacy.resolution_due_at is None and legacy.resolved_at is not None
+        assert '2026-01-02' == legacy.resolved_at.strftime('%Y-%m-%d')
+        # Repeated migration must leave both legacy and intentionally assigned deadlines intact.
+        deadline = legacy.created_at
+        legacy.resolution_due_at = deadline
+        db.session.commit()
+        apply_sql_migrations(app)
+        assert Ticket.query.one().resolution_due_at == deadline
         assert db.session.get(User, 1).username == 'migration-test'
         db.session.execute(text('SELECT port, server_identity, remote_options FROM device_equipment LIMIT 1'))
         equipment = DeviceEquipment.query.one()

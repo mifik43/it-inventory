@@ -7,6 +7,7 @@ from models import Ticket, TicketEvent, TicketNotification, User, db
 from templates.base.requirements import get_current_user
 from templates.helpdesk.files import save_files
 from templates.helpdesk.scope import OPEN, PRIORITIES, RESPONSE_MINUTES, STATUSES, is_staff, staff_for
+from templates.helpdesk.sla import resolution_deadline
 
 
 def field(name, limit=10000):
@@ -25,7 +26,8 @@ def new_ticket(org, site, device):
     ticket = Ticket(organization=org, requester_id=get_current_user().id, site=site, device=device,
                     contact=field('contact', 200), title=title, description=description,
                     created_at=now, updated_at=now, priority=priority,
-                    response_due_at=now + timedelta(minutes=RESPONSE_MINUTES[priority]))
+                    response_due_at=now + timedelta(minutes=RESPONSE_MINUTES[priority]),
+                    resolution_due_at=resolution_deadline(now, priority))
     db.session.add(ticket)
     return ticket, TicketEvent(changes='Заявка создана')
 
@@ -75,6 +77,16 @@ def change_ticket(ticket):
         if not ticket.first_response_at:
             ticket.response_due_at = ticket.created_at + timedelta(minutes=RESPONSE_MINUTES[priority])
         changes.append('Приоритет — ' + PRIORITIES[priority])
+        # Do not silently assign a retrospective SLA to legacy tickets. A
+        # reprioritization of a tracked ticket changes its budget, not its start.
+        if ticket.resolution_due_at is not None:
+            previous_due = ticket.resolution_due_at
+            ticket.resolution_due_at = resolution_deadline(ticket.created_at, priority)
+            if previous_due != ticket.resolution_due_at:
+                moscow = timedelta(hours=3)
+                changes.append('Срок решения (МСК) — '
+                               f'{previous_due + moscow:%d.%m.%Y %H:%M} → '
+                               f'{ticket.resolution_due_at + moscow:%d.%m.%Y %H:%M}')
 
     if solution and (status != 'resolved' or ticket.status == 'resolved'):
         raise ValueError('Для сохранения решения выберите статус «Решена».')
