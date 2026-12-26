@@ -2,12 +2,14 @@ import re
 from datetime import datetime, date
 
 from flask import (Blueprint, render_template, request, redirect,
-                   url_for, flash, jsonify, send_file)
+                   url_for, flash, jsonify, send_file, session)
 
 from templates.base.database_helper import db
 from templates.base.requirements import (login_required as req_login_required, permissions_required,
                                          get_current_user_permissions)
 from templates.roles.permissions import Permissions
+from templates.base.legacy_scope import organization_predicate, scoped_query, scoped_row, creation_organization
+from templates.base.organization_utils import selected_organization_scope, ALL_ORGANIZATIONS
 from .estimate import estimate_rows
 from models import ChecklistEstimate, ChecklistTask, ChecklistHistory, User, Shift, WorkPattern
 from sqlalchemy import func, desc
@@ -37,7 +39,7 @@ def get_all_employees():
     result = []
     seen = set()
 
-    for u in User.query.filter_by(is_active=True).order_by(User.username).all():
+    for u in scoped_query(User).filter_by(is_active=True).order_by(User.username).all():
         label = u.username
         if u.full_name:
             label = f"{u.username} ({u.full_name})"
@@ -45,7 +47,7 @@ def get_all_employees():
         seen.add(u.username.lower())
 
     for row in db.session.query(Shift.employee_name).filter(
-        Shift.employee_name.isnot(None)
+        organization_predicate(Shift), Shift.employee_name.isnot(None)
     ).distinct().all():
         name = (row.employee_name or '').strip()
         if name and name.lower() not in seen:
@@ -53,7 +55,7 @@ def get_all_employees():
             seen.add(name.lower())
 
     for row in db.session.query(WorkPattern.employee_name).filter(
-        WorkPattern.employee_name.isnot(None)
+        organization_predicate(WorkPattern), WorkPattern.employee_name.isnot(None)
     ).distinct().all():
         name = (row.employee_name or '').strip()
         if name and name.lower() not in seen:
@@ -84,7 +86,7 @@ def get_all_categories():
     ]
 
     rows = db.session.query(ChecklistTask.category).filter(
-        ChecklistTask.category.isnot(None),
+        organization_predicate(ChecklistTask), ChecklistTask.category.isnot(None),
         ChecklistTask.category != '',
     ).distinct().all()
 
@@ -215,9 +217,11 @@ DEFAULT_STAGES = ('Договора/подрядчик/закупки', 'Сер�
 
 @bluprint_checklist_routes.context_processor
 def checklist_stages():
-    existing = {row.stage for row in db.session.query(ChecklistTask.stage).distinct()}
-    existing.update(row.stage for row in db.session.query(ChecklistEstimate.stage))
-    return {'stages': [*DEFAULT_STAGES, *sorted(existing.difference(DEFAULT_STAGES))]}
+    existing = {row.stage for row in db.session.query(ChecklistTask.stage).filter(organization_predicate(ChecklistTask)).distinct()}
+    if selected_organization_scope()[1] == ALL_ORGANIZATIONS:
+        existing.update(row.stage for row in db.session.query(ChecklistEstimate.stage))
+    return {'stages': [*DEFAULT_STAGES, *sorted(existing.difference(DEFAULT_STAGES))],
+            'can_manage_checklist': Permissions.checklist_manage in get_current_user_permissions()}
 
 
 def task_order(task):
@@ -229,16 +233,16 @@ def task_order(task):
 
 
 @bluprint_checklist_routes.route('/checklist')
-@req_login_required
+@permissions_required([Permissions.checklist_read, Permissions.checklist_manage])
 def checklist():
     selected = request.args.get('stage', '').strip()
-    query = ChecklistTask.query
+    query = scoped_query(ChecklistTask)
     rows = []
     if selected:
         query = query.filter_by(stage=selected)
         permissions = get_current_user_permissions()
         # Общий этап не привязан к организации. Исходник содержит финансовые данные.
-        if (Permissions.organizations_manage_all in permissions and
+        if (selected_organization_scope()[1] == ALL_ORGANIZATIONS and Permissions.organizations_manage_all in permissions and
                 {Permissions.expenses_view, Permissions.expenses_manage}.intersection(permissions)):
             estimate = db.session.get(ChecklistEstimate, selected)
             if estimate:
@@ -250,8 +254,9 @@ def checklist():
 
 
 @bluprint_checklist_routes.route('/checklist/add', methods=['GET', 'POST'])
-@req_login_required
+@permissions_required(Permissions.checklist_manage)
 def add_checklist_task():
+    organization_id = creation_organization()
     # ✅ employees и categories — ДО if POST
     employees = get_all_employees()
     categories = get_all_categories()
@@ -268,6 +273,7 @@ def add_checklist_task():
 
         try:
             task = ChecklistTask(
+                organization_id=organization_id,
                 task_number=(request.form.get('task_number') or '').strip() or None,
                 stage=request.form.get('stage'),
                 task_description=task_description,
@@ -299,10 +305,10 @@ def add_checklist_task():
 
 
 @bluprint_checklist_routes.route('/checklist/<int:task_id>/edit', methods=['GET', 'POST'])
-@req_login_required
+@permissions_required(Permissions.checklist_manage)
 def edit_checklist_task(task_id):
     """Редактирование задачи — все поля обновляются."""
-    task = ChecklistTask.query.get_or_404(task_id)
+    task = scoped_row(ChecklistTask, task_id)
     employees = get_all_employees()
     categories = get_all_categories()
 
@@ -334,7 +340,7 @@ def edit_checklist_task(task_id):
                 changed_field='status',
                 old_value=old_status,
                 new_value=task.status,
-                changed_by=(request.form.get('changed_by') or ''),
+                changed_by=str(session.get('user_id', '')),
             )
             db.session.add(history)
 
@@ -357,15 +363,15 @@ def edit_checklist_task(task_id):
 
 
 @bluprint_checklist_routes.route('/checklist/<int:task_id>/update_status', methods=['POST'])
-@req_login_required
+@permissions_required(Permissions.checklist_manage)
 def update_task_status(task_id):
     """Обновление статуса задачи (AJAX)."""
     data = request.get_json() or {}
     new_status = data.get('status')
-    if not new_status:
+    if new_status not in ('Не начато', 'В работе', 'Выполнено'):
         return jsonify({'success': False, 'error': 'Статус не указан'}), 400
 
-    task = ChecklistTask.query.get_or_404(task_id)
+    task = scoped_row(ChecklistTask, task_id)
     old_status = task.status
     task.status = new_status
     task.updated_at = datetime.utcnow()
@@ -375,6 +381,7 @@ def update_task_status(task_id):
         changed_field='status',
         old_value=old_status,
         new_value=new_status,
+        changed_by=str(session.get('user_id', '')),
     )
     db.session.add(history)
     db.session.commit()
@@ -383,10 +390,10 @@ def update_task_status(task_id):
 
 
 @bluprint_checklist_routes.route('/checklist/<int:task_id>/delete', methods=['POST'])
-@req_login_required
+@permissions_required(Permissions.checklist_manage)
 def delete_checklist_task(task_id):
     """Удаление задачи с предварительной очисткой истории."""
-    task = ChecklistTask.query.get_or_404(task_id)
+    task = scoped_row(ChecklistTask, task_id)
     try:
         # Удаляем историю (иначе FK не даст удалить)
         ChecklistHistory.query.filter_by(task_id=task_id).delete()
@@ -400,13 +407,13 @@ def delete_checklist_task(task_id):
 
 
 @bluprint_checklist_routes.route('/checklist/stats')
-@req_login_required
+@permissions_required([Permissions.checklist_read, Permissions.checklist_manage])
 def checklist_stats():
     """Статистика по чек-листу."""
-    total_tasks = ChecklistTask.query.count()
-    completed_tasks = ChecklistTask.query.filter_by(status='Выполнено').count()
-    in_progress_tasks = ChecklistTask.query.filter_by(status='В работе').count()
-    not_started_tasks = ChecklistTask.query.filter_by(status='Не начато').count()
+    total_tasks = scoped_query(ChecklistTask).count()
+    completed_tasks = scoped_query(ChecklistTask).filter_by(status='Выполнено').count()
+    in_progress_tasks = scoped_query(ChecklistTask).filter_by(status='В работе').count()
+    not_started_tasks = scoped_query(ChecklistTask).filter_by(status='Не начато').count()
     completion_rate = (completed_tasks / total_tasks * 100) if total_tasks > 0 else 0
 
     stage_stats = db.session.query(
@@ -417,10 +424,10 @@ def checklist_stats():
         func.sum(db.case((ChecklistTask.status == 'Не начато', 1), else_=0)).label('not_started'),
         (func.sum(db.case((ChecklistTask.status == 'Выполнено', 1), else_=0)) * 100.0
          / func.count()).label('completion_rate'),
-    ).group_by(ChecklistTask.stage).order_by(desc('completion_rate')).all()
+    ).filter(organization_predicate(ChecklistTask)).group_by(ChecklistTask.stage).order_by(desc('completion_rate')).all()
 
     today = datetime.now().date()
-    overdue_tasks = ChecklistTask.query.filter(
+    overdue_tasks = scoped_query(ChecklistTask).filter(
         ChecklistTask.planned_date < today,
         ChecklistTask.status != 'Выполнено',
     ).order_by(ChecklistTask.planned_date.asc()).all()

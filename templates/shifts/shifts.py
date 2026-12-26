@@ -44,46 +44,21 @@ def visible_shift_organizations():
 
 def shifts_in_scope(organizations):
     org_ids = [org.id for org in organizations]
+    if all_organizations_mode() and not request.args.get('organization_id', type=int):
+        return Shift.query
     if not org_ids:
         return Shift.query.filter(Shift.id == -1)
-    # В существующих исторических записях organization_id не заполнен,
-    # поэтому не исключаем их из графика для пользователя с доступом к сменам.
+    # Legacy rows can be attributed only using an actual account reference,
+    # never by an arbitrary or non-unique free-text name.
+    legacy_user_ids = db.session.query(User.id).filter(User.organization_id.in_(org_ids))
     return Shift.query.filter(or_(
         Shift.organization_id.in_(org_ids),
-        Shift.organization_id.is_(None),
+        Shift.organization_id.is_(None) & Shift.user_id.in_(legacy_user_ids),
     ))
 
 
 def calendar_shifts_in_scope(organizations):
-    org_ids = [org.id for org in organizations]
-    if not org_ids:
-        return Shift.query.filter(Shift.id == -1)
-    # Старые смены хранят только employee_name: user_id и organization_id пусты.
-    # Включаем такие записи, иначе исторические графики остаются пустыми.
-    legacy_user_ids = db.session.query(User.id).filter(User.organization_id.in_(org_ids))
-    legacy_profile_user_ids = db.session.query(TimeTrackingEmployee.user_id).filter(
-        TimeTrackingEmployee.organization_id.in_(org_ids),
-        TimeTrackingEmployee.user_id.isnot(None),
-    )
-    legacy_employee_names = db.session.query(TimeTrackingEmployee.full_name).filter(
-        TimeTrackingEmployee.organization_id.in_(org_ids),
-        TimeTrackingEmployee.full_name.isnot(None),
-    )
-    legacy_user_names = db.session.query(User.full_name).filter(
-        User.organization_id.in_(org_ids), User.full_name.isnot(None),
-    )
-    legacy_usernames = db.session.query(User.username).filter(
-        User.organization_id.in_(org_ids), User.username.isnot(None),
-    )
-    return Shift.query.filter(or_(
-        Shift.organization_id.in_(org_ids),
-        (Shift.organization_id.is_(None) & Shift.employee_name.isnot(None)),
-        (Shift.organization_id.is_(None) & Shift.user_id.in_(legacy_user_ids)),
-        (Shift.organization_id.is_(None) & Shift.user_id.in_(legacy_profile_user_ids)),
-        (Shift.organization_id.is_(None) & Shift.employee_name.in_(legacy_employee_names)),
-        (Shift.organization_id.is_(None) & Shift.employee_name.in_(legacy_user_names)),
-        (Shift.organization_id.is_(None) & Shift.employee_name.in_(legacy_usernames)),
-    ))
+    return shifts_in_scope(organizations)
 
 
 def all_organizations_mode():
@@ -914,7 +889,10 @@ def delete_pattern(pattern_id):
     pattern_query = WorkPattern.query.filter(WorkPattern.organization_id.in_(org_ids)) if org_ids else WorkPattern.query.filter(WorkPattern.id == -1)
     pattern = pattern_query.filter_by(id=pattern_id).first_or_404()
     # Смены, созданные по этому шаблону, отвязываем (не удаляем)
-    Shift.query.filter_by(pattern_id=pattern_id).update({'pattern_id': None})
+    if Shift.query.filter_by(pattern_id=pattern_id).filter(
+            Shift.organization_id.is_distinct_from(pattern.organization_id)).first():
+        abort(409)  # Legacy mismatched link must be assigned by an administrator.
+    Shift.query.filter_by(pattern_id=pattern_id, organization_id=pattern.organization_id).update({'pattern_id': None})
     db.session.delete(pattern)
     db.session.commit()
     flash('Шаблон удалён (смены остались в графике)', 'success')
@@ -1020,8 +998,10 @@ def generate_pattern(pattern_id):
 @permissions_required([Permissions.shifts_manage])
 def clear_pattern_shifts(pattern_id):
     """Удалить все смены, созданные по этому шаблону."""
-    pattern = WorkPattern.query.get_or_404(pattern_id)
-    deleted = Shift.query.filter_by(pattern_id=pattern_id).delete()
+    organizations, _ = shift_scope_for_current_user()
+    org_ids = [org.id for org in organizations]
+    pattern = WorkPattern.query.filter(WorkPattern.organization_id.in_(org_ids)).filter_by(id=pattern_id).first_or_404()
+    deleted = Shift.query.filter_by(pattern_id=pattern.id, organization_id=pattern.organization_id).delete()
     db.session.commit()
     flash(f'Удалено смен, созданных по шаблону: {deleted}', 'success')
     return redirect(url_for('shifts.patterns_list'))

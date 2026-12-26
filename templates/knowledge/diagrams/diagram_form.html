@@ -193,7 +193,7 @@
         </div>
 
         <input type="hidden" name="data" id="dataInput"
-               value="{{ diagram.data if diagram else '{"nodes":[],"edges":[]}' }}">
+               value="{{ diagram_data|tojson }}">
 
         <div class="d-flex gap-2 mb-5">
             <button type="submit" class="btn btn-primary">
@@ -305,7 +305,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/knowledge/diagrams/diagram_form.css') }}">
 
 <script>
-let diagramData = {{ (diagram.data if diagram else '{"nodes":[],"edges":[]}')|safe }};
+let diagramData = {{ diagram_data|tojson }};
 if (typeof diagramData === 'string') {
     try { diagramData = JSON.parse(diagramData); } catch(e) { diagramData = {nodes:[],edges:[]}; }
 }
@@ -338,7 +338,7 @@ function renderNetwork() {
             id: n.id, label: n.label, shape: style.shape,
             color: {background: style.color, border: style.color},
             font: {color: '#ffffff', bold: true},
-            size: 25, title: tooltip,
+            size: 25, title: escapeHtml(tooltip),
         };
     });
     const edges = diagramData.edges.map((e, idx) => ({
@@ -381,31 +381,33 @@ function updateLists() {
             ? `<br><small class="text-primary"><i class="bi bi-key"></i> ${escapeHtml(n.login)}</small>`
             : '';
         const commentHtml = n.comment
-            ? `<br><small class="text-muted" title="${escapeHtml(n.comment)}">
+            ? `<br><small class="text-muted" >
                  <i class="bi bi-chat-left-text"></i> ${escapeHtml(n.comment.slice(0, 60))}${n.comment.length > 60 ? '…' : ''}
                </small>`
             : '';
         const el = document.createElement('div');
         el.className = 'node-item';
         el.innerHTML = `
-            <span data-ui="cursor-pointer-flex-grow-1-min-width-0" onclick="openEditNode('${n.id}')">
+            <span data-ui="cursor-pointer-flex-grow-1-min-width-0" data-node-edit>
                 <span class="icon-preview" data-bg-color="${style.color}">
                     <i class="fas ${style.icon}"></i>
                 </span>
                 ${escapeHtml(n.label)}
-                <small class="text-muted">(${n.type})</small>
+                <small class="text-muted">(${escapeHtml(n.type)})</small>
                 ${loginHtml}${commentHtml}
             </span>
             <div class="btn-group btn-group-sm flex-shrink-0">
                 <button type="button" class="btn btn-outline-primary"
-                        onclick="openEditNode('${n.id}')" title="Редактировать">
+                        data-node-edit title="Редактировать">
                     <i class="bi bi-pencil"></i>
                 </button>
                 <button type="button" class="btn btn-outline-danger"
-                        onclick="removeNode('${n.id}')" title="Удалить">
+                        data-node-delete title="Удалить">
                     <i class="bi bi-x"></i>
                 </button>
             </div>`;
+        el.querySelectorAll('[data-node-edit]').forEach(button => button.addEventListener('click', () => openEditNode(n.id)));
+        el.querySelectorAll('[data-node-delete]').forEach(button => button.addEventListener('click', () => removeNode(n.id)));
         nodesList.appendChild(el);
     });
 
@@ -449,8 +451,8 @@ function updateSelects() {
     fromSel.innerHTML = '<option value="">— от узла —</option>';
     toSel.innerHTML = '<option value="">— к узлу —</option>';
     diagramData.nodes.forEach(n => {
-        fromSel.innerHTML += `<option value="${n.id}">${escapeHtml(n.label)}</option>`;
-        toSel.innerHTML += `<option value="${n.id}">${escapeHtml(n.label)}</option>`;
+        fromSel.add(new Option(n.label, n.id));
+        toSel.add(new Option(n.label, n.id));
     });
     fromSel.value = fromVal;
     toSel.value = toVal;

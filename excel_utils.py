@@ -50,6 +50,10 @@ def excel_scope(data_type, *, write=False):
     perms = get_current_user_permissions()
     if (manage if write else read) not in perms:
         abort(403)
+    if model in (ChecklistTask, WtwareConfig):
+        from templates.base.organization_utils import selected_organization_scope
+        organizations, selected = selected_organization_scope()
+        return model, {org.id for org in organizations}, selected, selected == ALL_ORGANIZATIONS
     if model is Todo:
         from templates.base.organization_utils import selected_organization_scope
         from templates.base.module_registry import is_module_enabled

@@ -32,7 +32,7 @@ def scripts_app(monkeypatch):
         'success': True, 'output': 'test output', 'error': '',
         'return_code': 0, 'execution_time': 0.1,
     })
-    monkeypatch.setattr(scripts, 'execute_script', executor)
+    monkeypatch.setattr('script_utils.execute_script', executor)
     with app.app_context():
         db.create_all()
         db.session.add(Organization(id=1, name='Test'))
@@ -45,7 +45,7 @@ def scripts_app(monkeypatch):
             save_role(role, db=db.session)
             db.session.add(UserRole(user_id=user_id, role_id=role.id))
         db.session.add(Script(id=1, name='Test script', filename='test.bat',
-                              content='test placeholder'))
+                              content='test placeholder', organization_id=1))
         db.session.commit()
 
     yield app, executor
@@ -104,7 +104,7 @@ def test_manager_actions_require_post_and_browser_security(scripts_app):
     client = login(app, 3)
     response = client.get('/scripts')
     assert response.status_code == 200
-    assert 'action="/run_script/1"' in response.text
+    assert 'action="/run_script/1"' not in response.text
     assert 'action="/delete_script/1"' in response.text
     assert client.get('/run_script/1').status_code == 405
     assert client.get('/delete_script/1').status_code == 405
@@ -117,10 +117,10 @@ def test_manager_actions_require_post_and_browser_security(scripts_app):
     assert client.post('/run_script/1', data={'csrf_token': token},
                        headers={'Origin': 'http://other.example'}).status_code == 403
     executor.assert_not_called()
-    assert client.post('/run_script/1', data={'csrf_token': token}).status_code == 200
-    executor.assert_called_once_with('test placeholder', 'bat')
+    assert client.post('/run_script/1', data={'csrf_token': token}).status_code == 403
+    executor.assert_not_called()
     with app.app_context():
-        assert ScriptResult.query.count() == 1
+        assert ScriptResult.query.count() == 0
         assert db.session.get(Script, 1) is not None
 
     assert client.post('/delete_script/1', headers={'Origin': 'http://localhost'}).status_code == 302

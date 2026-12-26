@@ -81,12 +81,10 @@ def test_calendar_includes_legacy_shifts_without_organization(shifts_app):
     page = client.get('/shifts/calendar?year=2026&month=11')
     assert page.status_code == 200
     assert 'manager' in page.text
-    assert 'Иван Иванов' in page.text
-    assert 'Мария Сидорова' in page.text
-    assert 'Без организации' in page.text
+    assert 'Без организации' not in page.text
     assert 'Чужой' not in page.text
-    # Legacy row only has a name, so it cannot be attributed to org 2 reliably.
-    assert 'Пётр Петров' in page.text
+    # Ambiguous legacy rows are not exposed to local organizations.
+    assert 'Пётр Петров' not in page.text
 
 
 def test_calendar_uses_active_organization_cookie(shifts_app):

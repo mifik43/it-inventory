@@ -4,7 +4,7 @@ import pytest
 from flask import Flask
 from jinja2 import ChoiceLoader, DictLoader
 
-from models import WtwareConfig, WtwareConfigRevision
+from models import WtwareConfig, WtwareConfigRevision, Organization
 from templates.base.database_helper import db
 from templates.roles.database_roles import save_role
 from templates.roles.permissions import Permissions as P, Role
@@ -28,9 +28,11 @@ def profile_app():
     db.init_app(app)
     with app.app_context():
         db.create_all()
+        db.session.add(Organization(id=1, name='Synthetic office'))
+        db.session.flush()
         role = Role(None, 'WTwareManager', permissions={P.wtware_read, P.wtware_manage})
         save_role(role, db=db.session)
-        user = User(id=1, username='manager', password_hash='unused', is_active=True)
+        user = User(id=1, username='manager', password_hash='unused', is_active=True, organization_id=1)
         db.session.add(user)
         db.session.flush()
         db.session.add(UserRole(user_id=user.id, role_id=role.id))
@@ -67,7 +69,7 @@ def wtware_test_permissions(monkeypatch):
 def config(**kwargs):
     values = dict(name='Terminal 1', platform='linux', connection_protocol='rdp',
                   server_ip='rdp.example.test', server_port=3389,
-                  screen_width=1920, screen_height=1080)
+                  screen_width=1920, screen_height=1080, organization_id=1)
     values.update(kwargs)
     return WtwareConfig(**values)
 
@@ -116,7 +118,7 @@ def test_revisions_are_immutable_and_downloaded(profile_app):
 
 def test_routes_create_revision_download_and_protect_access(profile_app):
     with profile_app.app_context():
-        user = User(id=2, username='reader', password_hash='unused', is_active=True)
+        user = User(id=2, username='reader', password_hash='unused', is_active=True, organization_id=1)
         role = Role(None, 'WTwareReader', permissions={P.wtware_read})
         save_role(role, db=db.session)
         db.session.add(user)

@@ -6,8 +6,10 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
                    flash, jsonify, current_app, session, send_file, abort)
 from sqlalchemy import desc, func, or_
 from templates.base.database_helper import db
-from templates.base.requirements import login_required, permissions_required, get_current_user, get_current_user_permissions
+from templates.base.requirements import login_required, permissions_required, permissions_required_all, get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
+from templates.base.legacy_scope import organization_predicate
+from templates.base.private_images import jpeg_bytes, MAX_BYTES
 from templates.organizations.organization_utils import get_user_visible_organizations, ALL_ORGANIZATIONS
 from models import TimeTrackingEmployee, TimeTrackingDepartment, TimeRecord, Organization, User
 from io import BytesIO
@@ -21,28 +23,16 @@ bluprint_time_tracking = Blueprint('time_tracking', __name__, url_prefix='/time-
 
 
 def visible_time_tracking_organizations():
-    user = get_current_user()
-    visible = get_user_visible_organizations(user) if user else []
-    all_access = any(isinstance(org, dict) and org.get('id') == ALL_ORGANIZATIONS for org in visible)
-    organizations = [org for org in visible if isinstance(org, Organization)]
-    selected = session.get('current_org_id')
-    if selected not in (None, '', ALL_ORGANIZATIONS):
-        try:
-            selected_id = int(selected)
-        except (TypeError, ValueError):
-            abort(403)
-        if selected_id not in {org.id for org in organizations}:
-            abort(403)
-        organizations = [org for org in organizations if org.id == selected_id]
-        selected = selected_id
-    elif selected == ALL_ORGANIZATIONS and not all_access:
-        abort(403)
-    return organizations, all_access, selected
+    from templates.base.organization_utils import selected_organization_scope
+    organizations, selected = selected_organization_scope()
+    if selected == ALL_ORGANIZATIONS:
+        return organizations, True, None
+    return organizations, False, organizations[0].id if organizations else None
 
 
 def employee_scope_query(organizations, all_access):
     query = TimeTrackingEmployee.query
-    if all_access and session.get('current_org_id') == ALL_ORGANIZATIONS:
+    if all_access:
         return query
     org_ids = [org.id for org in organizations]
     if org_ids:
@@ -51,11 +41,9 @@ def employee_scope_query(organizations, all_access):
 
 
 def visible_time_tracking_user_ids(organizations, all_access):
-    if all_access and session.get('current_org_id') == ALL_ORGANIZATIONS:
+    if all_access:
         return None
     org_ids = [org.id for org in organizations]
-    if all_access and session.get('current_org_id') == ALL_ORGANIZATIONS:
-        return None
     if not org_ids:
         return []
     profile_user_ids = db.session.query(TimeTrackingEmployee.user_id).filter(
@@ -103,34 +91,51 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 def save_base64_photo(data_url, prefix='photo'):
     """Сохраняет фото из base64 data URL. Возвращает путь или None."""
-    if not data_url or ',' not in data_url:
+    if not data_url or ',' not in data_url or len(data_url) > MAX_BYTES * 2:
         return None
     try:
         header, b64 = data_url.split(',', 1)
-        ext = 'jpg'
-        if 'png' in header:
-            ext = 'png'
-        binary = base64.b64decode(b64)
-        filename = f"{prefix}_{uuid.uuid4().hex[:10]}.{ext}"
+        if header not in ('data:image/jpeg;base64', 'data:image/png;base64'):
+            return None
+        binary = base64.b64decode(b64, validate=True)
+        if len(binary) > MAX_BYTES:
+            return None
+        image = jpeg_bytes(BytesIO(binary))
+        filename = f"{prefix}_{uuid.uuid4().hex}.jpg"
         filepath = os.path.join(UPLOAD_FOLDER, filename)
-        with open(filepath, 'wb') as f:
-            f.write(binary)
-        # Возвращаем относительный путь от static
+        with open(filepath, 'xb') as f:
+            f.write(image.getbuffer())
         return f"uploads/time_tracking/{filename}"
-    except Exception as e:
-        print(f"[TimeTracking] Ошибка сохранения фото: {e}")
+    except (ValueError, OSError):
         return None
 
 
 def get_or_create_today_record(employee_id):
     """Возвращает запись за сегодня или None."""
     today = date.today()
-    return TimeRecord.query.filter_by(employee_id=employee_id, work_date=today).first()
+    return TimeRecord.query.filter(organization_predicate(TimeRecord)).filter_by(employee_id=employee_id, work_date=today).first()
 
 
 def scoped_employee_or_404(employee_id):
     organizations, all_access, _ = visible_time_tracking_organizations()
     return employee_scope_query(organizations, all_access).filter_by(id=employee_id).first_or_404()
+
+
+def may_mark_employee(emp):
+    actor = get_current_user()
+    return emp.is_active and (emp.user_id == actor.id or
+                              Permissions.time_tracking_manage in get_current_user_permissions())
+
+
+def marking_employee_or_404(employee_id, lock=False):
+    organizations, all_access, _ = visible_time_tracking_organizations()
+    query = employee_scope_query(organizations, all_access).filter_by(id=employee_id)
+    if lock:
+        query = query.with_for_update()
+    emp = query.first_or_404()
+    if not may_mark_employee(emp):
+        abort(403)
+    return emp
 
 
 def get_employee_site(emp):
@@ -145,12 +150,12 @@ def get_employee_site(emp):
 # ========== КИОСК (отметка) ==========
 
 @bluprint_time_tracking.route('/kiosk')
-@login_required
+@permissions_required([Permissions.time_tracking_read, Permissions.time_tracking_manage])
 def kiosk():
     """Экран киоска — сотрудники выбирают себя."""
     organizations, all_access, _ = visible_time_tracking_organizations()
     query = employee_scope_query(organizations, all_access)
-    if all_access and session.get('current_org_id') == ALL_ORGANIZATIONS and request.args.get('organization_id', type=int):
+    if all_access and request.args.get('organization_id', type=int):
         query = query.filter(TimeTrackingEmployee.organization_id == request.args.get('organization_id', type=int))
     user_ids = visible_time_tracking_user_ids(organizations, all_access)
     if user_ids is not None:
@@ -158,8 +163,10 @@ def kiosk():
                                  TimeTrackingEmployee.user_id.in_(user_ids)))
     else:
         query = query.filter_by(is_active=True)
-    employees = query\
-        .order_by(TimeTrackingEmployee.full_name).all()
+    query = query.filter(TimeTrackingEmployee.is_active.is_(True))
+    if Permissions.time_tracking_manage not in get_current_user_permissions():
+        query = query.filter(TimeTrackingEmployee.user_id == get_current_user().id)
+    employees = query.order_by(TimeTrackingEmployee.full_name).all()
 
     # Группируем по площадкам
     grouped = {}
@@ -171,11 +178,10 @@ def kiosk():
 
 
 @bluprint_time_tracking.route('/employee/<int:emp_id>')
-@login_required
+@permissions_required([Permissions.time_tracking_read, Permissions.time_tracking_manage])
 def employee_action(emp_id):
     """Страница отметки для сотрудника — приход или уход."""
-    organizations, all_access, _ = visible_time_tracking_organizations()
-    emp = employee_scope_query(organizations, all_access).filter_by(id=emp_id).first_or_404()
+    emp = marking_employee_or_404(emp_id)
     today_record = get_or_create_today_record(emp.id)
 
     # Определяем, что доступно: приход или уход
@@ -194,10 +200,10 @@ def employee_action(emp_id):
 
 
 @bluprint_time_tracking.route('/employee/<int:emp_id>/check-in', methods=['POST'])
-@login_required
+@permissions_required([Permissions.time_tracking_read, Permissions.time_tracking_manage])
 def do_check_in(emp_id):
     """Приход на работу."""
-    emp = scoped_employee_or_404(emp_id)
+    emp = marking_employee_or_404(emp_id, lock=True)
     photo_data = request.form.get('photo')
     comment = request.form.get('comment', '').strip()
 
@@ -205,11 +211,13 @@ def do_check_in(emp_id):
         return jsonify({'success': False, 'error': 'Фото обязательно'}), 400
 
     today = date.today()
-    existing = TimeRecord.query.filter_by(employee_id=emp.id, work_date=today).first()
+    existing = TimeRecord.query.filter(organization_predicate(TimeRecord)).filter_by(employee_id=emp.id, work_date=today).first()
     if existing and existing.check_in_at:
         return jsonify({'success': False, 'error': 'Вы уже отметились сегодня'}), 400
 
     photo_path = save_base64_photo(photo_data, prefix=f'in_{emp.id}')
+    if not photo_path:
+        return jsonify({'success': False, 'error': 'Некорректное фото'}), 400
 
     record = existing or TimeRecord(employee_id=emp.id, work_date=today)
     record.site_name = get_employee_site(emp)
@@ -232,10 +240,10 @@ def do_check_in(emp_id):
 
 
 @bluprint_time_tracking.route('/employee/<int:emp_id>/check-out', methods=['POST'])
-@login_required
+@permissions_required([Permissions.time_tracking_read, Permissions.time_tracking_manage])
 def do_check_out(emp_id):
     """Уход с работы."""
-    emp = scoped_employee_or_404(emp_id)
+    emp = marking_employee_or_404(emp_id, lock=True)
     photo_data = request.form.get('photo')
     comment = request.form.get('comment', '').strip()
 
@@ -243,13 +251,15 @@ def do_check_out(emp_id):
         return jsonify({'success': False, 'error': 'Фото обязательно'}), 400
 
     today = date.today()
-    record = TimeRecord.query.filter_by(employee_id=emp.id, work_date=today).first()
+    record = TimeRecord.query.filter(organization_predicate(TimeRecord)).filter_by(employee_id=emp.id, work_date=today).first()
     if not record or not record.check_in_at:
         return jsonify({'success': False, 'error': 'Сначала отметьте приход'}), 400
     if record.check_out_at:
         return jsonify({'success': False, 'error': 'Вы уже отметили уход'}), 400
 
     photo_path = save_base64_photo(photo_data, prefix=f'out_{emp.id}')
+    if not photo_path:
+        return jsonify({'success': False, 'error': 'Некорректное фото'}), 400
     record.check_out_at = datetime.now()
     record.check_out_photo = photo_path
     record.status = 'gone'
@@ -268,7 +278,7 @@ def do_check_out(emp_id):
 # ========== СПИСОК ЗАПИСЕЙ ==========
 
 @bluprint_time_tracking.route('/')
-@login_required
+@permissions_required([Permissions.time_tracking_read, Permissions.time_tracking_manage])
 def index():
     """Главная: записи за сегодня, сгруппированные по площадкам."""
     today_str = request.args.get('date', date.today().strftime('%Y-%m-%d'))
@@ -279,7 +289,7 @@ def index():
 
     organizations, all_access, _ = visible_time_tracking_organizations()
     scoped_employee_ids = employee_scope_query(organizations, all_access).with_entities(TimeTrackingEmployee.id)
-    records = TimeRecord.query.filter(
+    records = TimeRecord.query.filter(organization_predicate(TimeRecord),
         TimeRecord.work_date == target_date,
         TimeRecord.employee_id.in_(scoped_employee_ids),
     )\
@@ -300,7 +310,7 @@ def index():
     absent = max(0, total_employees - total)
 
     return render_template('time_tracking/index.html',
-                           can_view_absences=Permissions.roles_manage in get_current_user_permissions(),
+                           can_view_absences={Permissions.roles_manage, Permissions.time_tracking_manage}.issubset(get_current_user_permissions()),
                            grouped=grouped,
                            records=records,
                            target_date=target_date,
@@ -309,7 +319,7 @@ def index():
 
 
 @bluprint_time_tracking.route('/records')
-@login_required
+@permissions_required([Permissions.time_tracking_read, Permissions.time_tracking_manage])
 def records():
     """Все записи с фильтрами."""
     date_from = request.args.get('date_from')
@@ -319,7 +329,7 @@ def records():
 
     organizations, all_access, _ = visible_time_tracking_organizations()
     scoped_employee_ids = employee_scope_query(organizations, all_access).with_entities(TimeTrackingEmployee.id)
-    query = TimeRecord.query.filter(TimeRecord.employee_id.in_(scoped_employee_ids))
+    query = TimeRecord.query.filter(organization_predicate(TimeRecord), TimeRecord.employee_id.in_(scoped_employee_ids))
 
     if date_from:
         try:
@@ -341,7 +351,7 @@ def records():
     records_list = query.order_by(desc(TimeRecord.work_date), desc(TimeRecord.check_in_at)).limit(500).all()
 
     # Список площадок и сотрудников для фильтров
-    sites = [row[0] for row in db.session.query(TimeRecord.site_name).filter(
+    sites = [row[0] for row in db.session.query(TimeRecord.site_name).filter(organization_predicate(TimeRecord),
         TimeRecord.employee_id.in_(scoped_employee_ids)
     ).distinct().all() if row[0]]
     employees = employee_scope_query(organizations, all_access).filter_by(is_active=True)\
@@ -356,7 +366,7 @@ def records():
 
 
 @bluprint_time_tracking.route('/site/<path:site_name>')
-@login_required
+@permissions_required([Permissions.time_tracking_read, Permissions.time_tracking_manage])
 def site_view(site_name):
     """Просмотр записей по конкретной площадке."""
     date_str = request.args.get('date', date.today().strftime('%Y-%m-%d'))
@@ -368,7 +378,7 @@ def site_view(site_name):
     organizations, all_access, _ = visible_time_tracking_organizations()
     org_ids = [org.id for org in organizations]
     scoped_employee_ids = employee_scope_query(organizations, all_access).with_entities(TimeTrackingEmployee.id)
-    records_list = TimeRecord.query.filter(
+    records_list = TimeRecord.query.filter(organization_predicate(TimeRecord),
         TimeRecord.site_name == site_name, TimeRecord.work_date == target_date,
         TimeRecord.employee_id.in_(scoped_employee_ids),
     ).order_by(TimeRecord.check_in_at).all()
@@ -395,7 +405,7 @@ def site_view(site_name):
 @permissions_required([Permissions.time_tracking_manage])
 def employees_list():
     organizations, all_access, selected_org_id = visible_time_tracking_organizations()
-    if all_access and session.get('current_org_id') == ALL_ORGANIZATIONS:
+    if all_access:
         organizations = Organization.query.order_by(Organization.name).all()
     organization_ids = [org.id for org in organizations]
     can_manage_unassigned = (
@@ -444,7 +454,7 @@ def employees_list():
                                  TimeTrackingEmployee.position.ilike(pattern),
                                  TimeTrackingEmployee.phone.ilike(pattern)))
     employees = query.order_by(TimeTrackingEmployee.full_name).all()
-    if all_access and session.get('current_org_id') == ALL_ORGANIZATIONS:
+    if all_access:
         if can_manage_unassigned:
             users_query = User.query.filter_by(is_active=True)
         else:
@@ -469,7 +479,7 @@ def employees_list():
         users_query = User.query.filter(User.is_active.is_(True), User.id == -1)
     users = users_query.order_by(User.full_name, User.username).all()
     return render_template('time_tracking/employees.html',
-                           can_view_absences=Permissions.roles_manage in get_current_user_permissions(),
+                           can_view_absences={Permissions.roles_manage, Permissions.time_tracking_manage}.issubset(get_current_user_permissions()),
                            employees=employees, organizations=organizations, users=users,
                            departments=departments, selected_organization_id=organization_id,
                            selected_department_id=department_id, search=search)
@@ -653,7 +663,7 @@ def delete_employee(emp_id):
     return redirect(url_for('time_tracking.employees_list'))
 
 @bluprint_time_tracking.route('/export/monthly')
-@login_required
+@permissions_required([Permissions.time_tracking_read, Permissions.time_tracking_manage])
 def export_monthly():
     """Экспорт табеля за месяц в Excel со всеми улучшениями."""
     year = request.args.get('year', type=int) or date.today().year
@@ -678,7 +688,7 @@ def export_monthly():
     emp_ids = [e.id for e in employees]
 
     # Записи
-    rec_query = TimeRecord.query.filter(
+    rec_query = TimeRecord.query.filter(organization_predicate(TimeRecord),
         TimeRecord.work_date >= first_day,
         TimeRecord.work_date <= last_day,
         TimeRecord.employee_id.in_(emp_ids),
@@ -964,7 +974,7 @@ def get_absences_map(employee_ids, first_day, last_day):
 
 
 @bluprint_time_tracking.route('/absences')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.time_tracking_manage])
 def absences_list():
     """Отсутствия за месяц в выбранных организациях."""
     today = date.today()
@@ -995,7 +1005,7 @@ def absences_list():
 
 
 @bluprint_time_tracking.route('/absences/add', methods=['POST'])
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.time_tracking_manage])
 def add_absence():
     emp_id = request.form.get('employee_id', type=int)
     date_from_str = request.form.get('date_from')
@@ -1037,7 +1047,7 @@ def add_absence():
 
 
 @bluprint_time_tracking.route('/absences/<int:absence_id>/delete', methods=['POST'])
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.time_tracking_manage])
 def delete_absence(absence_id):
     a = TimeAbsence.query.get_or_404(absence_id)
     scoped_employee_or_404(a.employee_id)
@@ -1048,7 +1058,7 @@ def delete_absence(absence_id):
 
 
 @bluprint_time_tracking.route('/employees/<int:emp_id>/absences')
-@permissions_required([Permissions.roles_manage])
+@permissions_required_all([Permissions.roles_manage, Permissions.time_tracking_manage])
 def employee_absences(emp_id):
     emp = scoped_employee_or_404(emp_id)
     absences = TimeAbsence.query.filter_by(employee_id=emp_id)\
@@ -1059,7 +1069,7 @@ def employee_absences(emp_id):
 
 
 @bluprint_time_tracking.route('/export/monthly/pdf')
-@login_required
+@permissions_required([Permissions.time_tracking_read, Permissions.time_tracking_manage])
 def export_monthly_pdf():
     """Экспорт табеля за месяц в PDF."""
     year = request.args.get('year', type=int) or date.today().year
@@ -1072,7 +1082,8 @@ def export_monthly_pdf():
     last_day = date(year, month, days_in_month)
 
     # Сотрудники
-    emp_query = TimeTrackingEmployee.query.filter_by(is_active=True)
+    organizations, all_access, _ = visible_time_tracking_organizations()
+    emp_query = employee_scope_query(organizations, all_access).filter_by(is_active=True)
     if site_filter:
         emp_query = emp_query.filter(
             (TimeTrackingEmployee.site_name == site_filter) |
@@ -1082,7 +1093,7 @@ def export_monthly_pdf():
     emp_ids = [e.id for e in employees]
 
     # Записи
-    rec_query = TimeRecord.query.filter(
+    rec_query = TimeRecord.query.filter(organization_predicate(TimeRecord),
         TimeRecord.work_date >= first_day,
         TimeRecord.work_date <= last_day,
         TimeRecord.employee_id.in_(emp_ids)

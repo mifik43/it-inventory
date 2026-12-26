@@ -30,11 +30,11 @@
                         <div class="text-muted">
                             <span class="badge bg-primary">{{ article.category }}</span>
                             <span class="ms-2"><i class="bi bi-eye"></i> {{ article.views }} просмотров</span>
-                            <span class="ms-2"><i class="bi bi-person"></i> {{ article.author_name }}</span>
-                            <span class="ms-2"><i class="bi bi-clock"></i> {{ article.updated_at[:10] }}</span>
+                            <span class="ms-2"><i class="bi bi-person"></i> {{ author_name }}</span>
+                            <span class="ms-2"><i class="bi bi-clock"></i> {{ article.updated_at.strftime('%d.%m.%Y') if article.updated_at else '—' }}</span>
                         </div>
                     </div>
-                    <div class="btn-group">
+                    {% if can_manage_articles %}<div class="btn-group">
                         <a href="{{ url_for('articles.edit_article', article_id=article.id) }}" 
                            class="btn btn-outline-primary btn-sm">
                             <i class="bi bi-pencil"></i> Редактировать
@@ -44,7 +44,7 @@
                             {% include 'base/browser_csrf_input.html' %}
                             <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash"></i> Удалить</button>
                         </form>
-                    </div>
+                    </div>{% endif %}
                 </div>
                 <div class="card-body">
                     {% if article.tags %}
@@ -56,7 +56,7 @@
                     {% endif %}
                     
                     <div class="article-content">
-                        {{ article.content|replace('\n', '<br>')|safe }}
+                        {{ safe_content }}
                     </div>
                 </div>
             </div>
@@ -104,7 +104,7 @@
                 <a href="{{ url_for('articles.articles_list') }}" class="btn btn-secondary">
                     <i class="bi bi-arrow-left"></i> Назад к списку
                 </a>
-                <div class="btn-group">
+                {% if can_manage_articles %}<div class="btn-group">
                     <a href="{{ url_for('articles.edit_article', article_id=article.id) }}" 
                        class="btn btn-primary">
                         <i class="bi bi-pencil"></i> Редактировать
@@ -114,7 +114,7 @@
                         {% include 'base/browser_csrf_input.html' %}
                         <button type="submit" class="btn btn-danger"><i class="bi bi-trash"></i> Удалить</button>
                     </form>
-                </div>
+                </div>{% endif %}
             </div>
         </div>
     </div>
@@ -176,7 +176,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 });
 </script>
-{% if article.diagrams %}
+{% if linked_diagrams %}
 <div class="card shadow-sm mt-4">
     <div class="card-header">
         <h5 class="mb-0">
@@ -185,7 +185,7 @@ document.addEventListener('DOMContentLoaded', function () {
     </div>
     <div class="card-body">
         <div class="row">
-            {% for d in article.diagrams %}
+            {% for d in linked_diagrams %}
             <div class="col-md-6 mb-2">
                 <a href="{{ url_for('articles.diagram_view', diagram_id=d.id) }}"
                    class="btn btn-outline-primary w-100 text-start">

@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -26,7 +27,7 @@ def app(monkeypatch, tmp_path):
 
     @app.before_request
     def user():
-        g._cached_user = True
+        g._cached_user = SimpleNamespace(organization_id=None)
         g._cached_permissions = app.config['PERMS']
 
     monkeypatch.setattr(kkm_config, 'OBJECTS_FILE', tmp_path / 'objects.json')
@@ -88,7 +89,7 @@ def test_estimate_adds_one_stage_preserving_existing_tasks(app):
     app.config['PERMS'] = {P.checklist_read}
     html = client.get('/checklist', query_string={'stage': stage}).text
     assert 'КС001215027' not in html and '8 637 889' not in html
-    assert 'в т.ч. фанера' in html
+    assert 'в т.ч. фанера' not in html  # Unassigned legacy rows are global-admin only.
 
 
 def test_kkm_pages_and_registry(app):

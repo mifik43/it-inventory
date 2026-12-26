@@ -13,10 +13,10 @@
             <p class="text-muted mb-0">
                 {{ diagram.description or '' }}
                 <span class="badge bg-secondary ms-2">{{ diagram.category }}</span>
-                {% if diagram.article %}
-                <a href="{{ url_for('articles.view_article', article_id=diagram.article.id) }}"
+                {% if linked_article %}
+                <a href="{{ url_for('articles.view_article', article_id=linked_article.id) }}"
                    class="badge bg-info text-decoration-none">
-                    <i class="bi bi-journal-text"></i> {{ diagram.article.title[:50] }}
+                    <i class="bi bi-journal-text"></i> {{ linked_article.title[:50] }}
                 </a>
                 {% endif %}
             </p>
@@ -120,7 +120,7 @@ const NODE_STYLES = {
     other:     {color: '#20c997', shape: 'dot'},
 };
 
-const rawData = {{ diagram.data|safe }};
+const rawData = {{ diagram_data|tojson }};
 const data = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
 const revealURL = {{ url_for('articles.diagram_node_password', diagram_id=diagram.id, node_id='__NODE__')|tojson }};
 
@@ -135,7 +135,7 @@ const nodes = (data.nodes || []).map(n => {
         id: n.id, label: n.label, shape: s.shape,
         color: {background: s.color, border: s.color},
         font: {color: '#ffffff', bold: true},
-        size: 25, title: tooltip,
+        size: 25, title: escapeHtml(tooltip),
     };
 });
 const edges = (data.edges || []).map((e, idx) => ({

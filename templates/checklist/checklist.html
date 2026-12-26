@@ -17,9 +17,9 @@
             <a href="{{ url_for('checklist.checklist_stats') }}" class="btn btn-outline-info">
                 <i class="bi bi-bar-chart"></i> Статистика
             </a>
-            <a href="{{ url_for('checklist.add_checklist_task', stage=selected_stage or none) }}" class="btn btn-primary">
+            {% if can_manage_checklist %}<a href="{{ url_for('checklist.add_checklist_task', stage=selected_stage or none) }}" class="btn btn-primary">
                 <i class="bi bi-plus-circle"></i> Добавить задачу
-            </a>
+            </a>{% endif %}
         </div>
     </div>
 
@@ -213,7 +213,7 @@
                                 <select class="form-select form-select-sm status-select"
                                         data-task-id="{{ task.id }}"
                                         data-old-value="{{ task.status }}"
-                                        onchange="changeStatus(this)">
+                                        onchange="changeStatus(this)" {% if not can_manage_checklist %}disabled{% endif %}>
                                     {% for s in ['Не начато', 'В работе', 'Выполнено'] %}
                                     <option value="{{ s }}"
                                             {% if task.status == s %}selected{% endif %}>
@@ -251,7 +251,7 @@
                             </td>
 
                             <td>
-                                <div class="btn-group btn-group-sm">
+                                {% if can_manage_checklist %}<div class="btn-group btn-group-sm">
                                     <a href="{{ url_for('checklist.edit_checklist_task', task_id=task.id, stage=selected_stage or none) }}"
                                        class="btn btn-outline-primary"
                                        title="Редактировать">
@@ -264,7 +264,7 @@
                                             onclick="deleteTask({{ task.id }}, this.dataset.description)">
                                         <i class="bi bi-trash"></i>
                                     </button>
-                                </div>
+                                </div>{% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -282,10 +282,10 @@
                 <i class="bi bi-inbox display-1 text-muted"></i>
                 <h4 class="text-muted mt-3">Задач пока нет</h4>
                 <p class="text-muted">Добавьте первую задачу в чек-лист</p>
-                <a href="{{ url_for('checklist.add_checklist_task', stage=selected_stage or none) }}"
+                {% if can_manage_checklist %}<a href="{{ url_for('checklist.add_checklist_task', stage=selected_stage or none) }}"
                    class="btn btn-primary mt-3">
                     <i class="bi bi-plus-circle"></i> Добавить задачу
-                </a>
+                </a>{% endif %}
             </div>
             {% endif %}
         </div>

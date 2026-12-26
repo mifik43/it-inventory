@@ -490,13 +490,13 @@ def create_checklist_menu():
             'checklist.add_checklist_task',
             'checklist.edit_checklist_task', 'checklist.import_checklist',
         ],
-        permissions=[],
+        permissions=[Permissions.checklist_read, Permissions.checklist_manage],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-graph-up", name="Статистика",
         url="checklist.checklist_stats",
         urls_to_be_active=['checklist.checklist_stats'],
-        permissions=[],
+        permissions=[Permissions.checklist_read, Permissions.checklist_manage],
     ))
     return menu
 
@@ -590,7 +590,7 @@ def create_main_menu():
 
     staff.add_item(create_hr_menu())
     staff.add_item(link("bi-clock-history", "Учёт времени", "time_tracking.index",
-                        ["time_tracking.index", "time_tracking.records", "time_tracking.site_view"], [], "time_tracking"))
+                        ["time_tracking.index", "time_tracking.records", "time_tracking.site_view"], [Permissions.time_tracking_read, Permissions.time_tracking_manage], "time_tracking"))
     transfer(management, staff, ("time_tracking.employees_list", "time_tracking.absences_list"))
 
     finance.add_item(link("bi-receipt", "Внутренние расходы", "expenses.report",

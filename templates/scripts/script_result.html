@@ -56,10 +56,10 @@
                                 {% endif %}
                             </td>
                             <td>
-                                <button class="btn btn-sm btn-outline-info" 
-                                        type="button" 
-                                        data-bs-toggle="collapse" 
-                                        data-bs-target="#result-{{ result.id }}" 
+                                <button class="btn btn-sm btn-outline-info"
+                                        type="button"
+                                        data-bs-toggle="collapse"
+                                        data-bs-target="#result-{{ result.id }}"
                                         aria-expanded="false">
                                     <i class="fas fa-eye"></i> Показать вывод
                                 </button>
@@ -74,7 +74,7 @@
                                     {% else %}
                                     <p class="text-muted">Нет вывода</p>
                                     {% endif %}
-                                    
+
                                     {% if result.error_message %}
                                     <h6 class="text-danger mt-3">Ошибки:</h6>
                                     <pre class="bg-dark text-light p-3 rounded" data-ui="max-height-200px-overflow-y-auto-white-space-pre-wrap">{{ result.error_message }}</pre>
@@ -90,14 +90,7 @@
             <div class="text-center py-4">
                 <i class="fas fa-history fa-3x text-muted mb-3"></i>
                 <p class="text-muted">Нет данных о выполнении этого скрипта</p>
-                {% if can_manage_scripts %}
-                <form method="POST" action="{{ url_for('script.script_run', script_id=script.id) }}">
-                    <input type="hidden" name="csrf_token" value="{{ script_csrf }}">
-                    <button type="submit" class="btn btn-primary">
-                        <i class="fas fa-play"></i> Запустить скрипт
-                    </button>
-                </form>
-                {% endif %}
+
             </div>
             {% endif %}
         </div>
