@@ -174,6 +174,26 @@ def _read_objects(conn):
     return _validate_objects([_decrypted(row) for row in rows])
 
 
+
+def registry_location_metadata(session, *, lock=False):
+    """Return only location matching fields; never trigger a poll or legacy import.
+
+    Call with lock=True inside the caller's write transaction to serialize with
+    KKM registry edits before applying an organization reconciliation.
+    """
+    state = select(KKMRegistryState.initialized).where(KKMRegistryState.id == 1)
+    if lock:
+        state = state.with_for_update()
+    try:
+        if not session.execute(state).scalar_one_or_none():
+            return None
+        return [{key: value for key, value in obj.items()
+                 if key in ('id', 'city', 'name', 'address', 'legal_entity')}
+                for obj in _read_objects(session)]
+    except SQLAlchemyError:
+        raise RegistryError('Не удалось открыть реестр ККМ в базе данных.') from None
+
+
 def load_objects():
     with _locked_registry() as (conn, initialized):
         return _read_objects(conn) if initialized else []

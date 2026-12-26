@@ -15,6 +15,7 @@ from templates.organizations.organization_utils import get_all_children
 from logger import logger
 from models import Provider, Organization
 from templates.password_manager.crypto import encrypt_password, decrypt_password
+from templates.providers.organization_sync import can_reconcile, preview as reconcile_preview, apply as reconcile_apply
 
 bluprint_provider_routes = Blueprint("providers", __name__)
 
@@ -179,7 +180,8 @@ def providers():
     providers_list = _visible_providers_query().order_by(Provider.created_at.desc()).all()
     logger.info(f'Открыт список провайдеров, найдено {len(providers_list)}')
     return render_template('providers/providers.html', providers=providers_list,
-                           can_manage_providers=Permissions.providers_manage in get_current_user_permissions())
+                           can_manage_providers=Permissions.providers_manage in get_current_user_permissions(),
+                           can_reconcile_providers=can_reconcile())
 
 
 # ============================================================
@@ -410,4 +412,14 @@ def provider_search():
     return render_template('providers/providers.html',
                            providers=providers_list,
                            search_query=query,
-                           can_manage_providers=Permissions.providers_manage in get_current_user_permissions())
+                           can_manage_providers=Permissions.providers_manage in get_current_user_permissions(),
+                           can_reconcile_providers=can_reconcile())
+
+@bluprint_provider_routes.get('/providers/organization-sync')
+def organization_sync_preview():
+    return reconcile_preview()
+
+
+@bluprint_provider_routes.post('/providers/organization-sync')
+def organization_sync_apply():
+    return reconcile_apply()

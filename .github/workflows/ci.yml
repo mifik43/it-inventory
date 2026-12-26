@@ -114,6 +114,7 @@ jobs:
           python tests/browser_chat_backup.py
           python tests/browser_system_health.py
           python tests/org_observer_browser.py
+          python tests/provider_kkm_sync_browser.py
           python tests/news_browser_smoke.py
           python tests/network_map_browser.py
           python tests/helpdesk_sla_browser_smoke.py

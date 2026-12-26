@@ -1,0 +1,47 @@
+{% extends 'base/base.html' %}
+{% block title %}Сверка организаций провайдеров{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h2 class="h3 mb-0">Сверка организаций провайдеров по ККМ</h2>
+    <a class="btn btn-outline-secondary" href="{{ url_for('providers.providers') }}">К провайдерам</a>
+</div>
+<p class="text-muted">Реестр ККМ служит источником юридического лица площадки. Сравниваются город, площадка и адрес; при отсутствии точного объекта предлагается вариант по городу только для ручного подтверждения. Неоднозначные совпадения не применяются. Сверка не меняет договоры, адреса, цены и учётные данные.</p>
+{% if source_error %}
+<div class="alert alert-warning" role="alert">{{ source_error }} <a href="{{ url_for('kkm.index') }}" class="alert-link">Открыть ККМ</a>.</div>
+{% else %}
+<div class="alert alert-info">Объектов в реестре ККМ: {{ source_count }}. Страница {{ page }}. Отмечены только точные совпадения у провайдеров без организации. Остальные предложения проверьте и отметьте вручную.</div>
+<form method="post" action="{{ url_for('providers.organization_sync_apply') }}" id="provider-org-sync">
+    {% include 'base/browser_csrf_input.html' %}
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="provider-org-select-all">Выбрать все предложения на странице</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="provider-org-select-none">Снять отметки</button>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-striped align-middle">
+            <thead><tr><th>Выбор</th><th>Провайдер</th><th>Город и объект</th><th>Текущая организация</th><th>Предлагаемая организация</th><th>Основание по ККМ</th></tr></thead>
+            <tbody>
+            {% for row in records %}
+            <tr>
+                <td>{% if row.token %}<input type="checkbox" class="form-check-input provider-org-choice" name="selection" value="{{ row.token }}" aria-label="Выбрать запись {{ row.provider.id }}" {% if row.checked %}checked{% endif %}>{% else %}—{% endif %}</td>
+                <td>{{ row.provider.name }} <small class="text-muted">#{{ row.provider.id }}</small></td>
+                <td>{{ row.provider.city }} · {{ row.provider.site or row.provider.object_location }}{% if row.provider.address %}<br><small class="text-muted">{{ row.provider.address }}</small>{% endif %}</td>
+                <td>{{ row.current }}</td>
+                <td>{% if row.target %}<strong>{{ row.target }}</strong>{% if not row.token %}<br><span class="badge bg-success">Уже совпадает</span>{% endif %}{% else %}<span class="badge bg-warning text-dark">Проверить вручную</span>{% endif %}</td>
+                <td>{{ row.suggestion.reason }}{% if row.suggestion.evidence %}<br><small class="text-muted">{{ row.suggestion.evidence|join('; ') }}</small>{% endif %}</td>
+            </tr>
+            {% else %}<tr><td colspan="6" class="text-center text-muted">Нет провайдеров на этой странице.</td></tr>{% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if records|selectattr('token')|list %}
+    <div class="form-check my-3"><input class="form-check-input" id="confirm-org-sync" type="checkbox" name="confirmed" value="yes" required><label class="form-check-label" for="confirm-org-sync">Подтверждаю изменение организаций у выбранных провайдеров.</label></div>
+    <button type="submit" class="btn btn-primary">Применить выбранные изменения</button>
+    {% endif %}
+</form>
+<div class="d-flex gap-2 my-3">
+    {% if page > 1 %}<a class="btn btn-outline-secondary" href="{{ url_for('providers.organization_sync_preview', page=page-1) }}">Предыдущая</a>{% endif %}
+    {% if more %}<a class="btn btn-outline-secondary" href="{{ url_for('providers.organization_sync_preview', page=page+1) }}">Следующая</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/provider-organization-sync.js') }}" defer></script>{% endblock %}
