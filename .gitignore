@@ -1,2 +1,9 @@
 *.db
 __pycache__/*
+
+# Runtime logs and KKM equipment cache belong outside source control.
+/templates/kkm/logs/
+/templates/kkm/devices_cache.json
+/system_info.log
+*.log
+*.log.[0-9]*
