@@ -1456,11 +1456,13 @@ class Ticket(db.Model):
 
 class TicketEvent(db.Model):
     __tablename__ = 'helpdesk_events'
+    __table_args__ = (db.Index('uq_helpdesk_chat_request', 'chat_request_key', unique=True),)
 
     id = Column(Integer, primary_key=True)
     ticket_id = Column(Integer, ForeignKey('helpdesk_tickets.id', ondelete='CASCADE'), nullable=False, index=True)
     author_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'))
     source = Column(String(24))
+    chat_request_key = Column(String(36))
     created_at = Column(DateTime, nullable=False)
     changes = Column(Text)
     comment = Column(Text)

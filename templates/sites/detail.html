@@ -21,7 +21,7 @@
             <a class="btn btn-outline-primary" href="{{ url_for('sites.new_task', site_id=site.id) }}">Создать задачу</a>
             {% endif %}
             {% if tickets is not none %}
-            <a class="btn btn-primary" href="{{ url_for('helpdesk.create', site_id=site.id, organization_id=site.organization_id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>
+            <a class="btn btn-primary" href="{{ url_for('helpdesk.create', chat=1, site_id=site.id, organization_id=site.organization_id) }}"><i class="bi bi-plus-lg"></i> Создать заявку</a>
             {% endif %}
         </div>
         {% endif %}

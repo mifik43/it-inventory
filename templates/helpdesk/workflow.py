@@ -6,7 +6,14 @@ from sqlalchemy import select
 from models import Ticket, TicketEvent, TicketNotification, User, db
 from templates.base.requirements import get_current_user
 from templates.helpdesk.files import save_files
-from templates.helpdesk.scope import OPEN, PRIORITIES, RESPONSE_MINUTES, STATUSES, is_staff, staff_for
+from templates.helpdesk.scope import (
+    OPEN,
+    PRIORITIES,
+    RESPONSE_MINUTES,
+    STATUSES,
+    is_staff,
+    staff_for,
+)
 from templates.helpdesk.sla import resolution_deadline
 
 
@@ -17,13 +24,13 @@ def field(name, limit=10000):
     return value
 
 
-def new_ticket(org, site, device):
+def new_ticket(org, site, device, requester=None):
     title, description = field('title', 200), field('description')
     priority = field('priority') or 'normal'
     if not title or not description or priority not in PRIORITIES:
         raise ValueError('Укажите тему, описание и приоритет.')
-    now = datetime.utcnow()
-    ticket = Ticket(organization=org, requester_id=get_current_user().id, site=site, device=device,
+    now = datetime.utcnow()  # noqa: DTZ003 - preserve naive UTC clock
+    ticket = Ticket(organization=org, requester_id=requester.id if requester else get_current_user().id, site=site, device=device,
                     contact=field('contact', 200), title=title, description=description,
                     created_at=now, updated_at=now, priority=priority,
                     response_due_at=now + timedelta(minutes=RESPONSE_MINUTES[priority]),
@@ -52,7 +59,7 @@ def change_ticket(ticket):
         abort(403)
     if ticket.status == status == 'closed':
         abort(409)
-    now = datetime.utcnow()
+    now = datetime.utcnow()  # noqa: DTZ003 - preserve naive UTC clock
     changes = []
     comment, solution = field('comment'), field('resolution')
     minutes = field('minutes', 4) or '0'
@@ -124,7 +131,7 @@ def mark_read(ticket, through_id):
     TicketNotification.query.filter(
         TicketNotification.user_id == get_current_user().id, TicketNotification.event_id.in_(events),
         TicketNotification.read_at.is_(None),
-    ).update({'read_at': datetime.utcnow()}, synchronize_session=False)
+    ).update({'read_at': datetime.utcnow()}, synchronize_session=False)  # noqa: DTZ003
 
 
 def record_event(ticket, event):
