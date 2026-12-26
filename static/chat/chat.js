@@ -166,18 +166,41 @@
     return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},material,
       {name:'AES-GCM',length:256},false,['encrypt','decrypt']);
   }
-  document.getElementById('backup').onclick=async()=>{
+  // Backup is an explicit manual action, never a side effect of login,
+  // key recovery, refresh, draft sync, notifications or scripted click events.
+  const backupButton=document.getElementById('backup');
+  const backupStatus=document.getElementById('backup-status');
+  const backupMarker='chat.backup.requested.'+ME;
+  let backupBusy=false, lastBackupPub=null;
+  function requestedBackup(pub){
+    if(lastBackupPub===pub)return true;
+    try{return localStorage.getItem(backupMarker)===pub;}catch(_){return false;}
+  }
+  backupButton.addEventListener('click',async event=>{
+    if(!event.isTrusted || backupBusy)return;
+    backupBusy=true; backupButton.disabled=true;
     try {
-      if(!identity) throw Error('На этом устройстве нет ключа');
+      if(!identity)throw Error('На этом устройстве нет ключа');
+      if(!window.isSecureContext || !crypto.subtle)throw Error('Для экспорта ключа откройте сайт по HTTPS.');
+      const snapshot={pub:identity.pub,priv:identity.priv};
+      if(requestedBackup(snapshot.pub) && !confirm('Резервная копия этого ключа уже запрашивалась в этом браузере. Создать ещё один файл?'))return;
       const pw=prompt('Задайте пароль не короче 12 символов. Сохраните файл в защищённом месте, а пароль — отдельно.');
       if(!pw)return; if(pw.length<12)throw Error('Пароль слишком короткий');
       const salt=S.randombytes_buf(16),iv=S.randombytes_buf(12);
-      const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await backupKey(pw,salt),utf8(JSON.stringify(identity)));
+      const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await backupKey(pw,salt),utf8(JSON.stringify(snapshot)));
+      if(identity?.pub!==snapshot.pub)throw Error('Ключ изменился во время экспорта. Запросите экспорт новой копии.');
       const a=document.createElement('a'); a.download=`chat-key-${ME}.json`;
-      a.href=URL.createObjectURL(new Blob([JSON.stringify({v:1,salt:b64encode(salt),iv:b64encode(iv),data:b64encode(new Uint8Array(data))})],{type:'application/json'}));
-      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      const url=URL.createObjectURL(new Blob([JSON.stringify({v:1,salt:b64encode(salt),iv:b64encode(iv),data:b64encode(new Uint8Array(data))})],{type:'application/json'}));
+      a.href=url;
+      try{a.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),30000);}
+      // Only a public key is stored here, never a password or exported private key.
+      // Browsers need not disclose whether the user accepted/saved a download.
+      lastBackupPub=snapshot.pub;
+      try{localStorage.setItem(backupMarker,snapshot.pub);}catch(_){}
+      if(backupStatus)backupStatus.textContent='Скачивание запрошено. Проверьте, что файл сохранён в защищённом месте.';
     }catch(e){alert(e.message);}
-  };
+    finally{backupBusy=false;backupButton.disabled=false;}
+  });
   document.getElementById('restore').onchange=async e=>{
     try{
       const file=e.target.files[0]; if(!file || file.size>4096)throw Error('Неверный файл ключа');

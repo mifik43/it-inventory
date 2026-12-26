@@ -8,6 +8,7 @@ from werkzeug.serving import make_server
 root = Path(__file__).resolve().parents[1]
 _db_file = tempfile.NamedTemporaryFile(prefix="chat-browser-smoke-", suffix=".sqlite", delete=False)
 _db_file.close()
+_download_dir = tempfile.TemporaryDirectory(prefix="chat-browser-downloads-")
 os.environ["CHAT_TEST_DATABASE_URI"] = "sqlite:///" + _db_file.name
 sys.path.insert(0, str(root / "tests"))
 sys.path.insert(0, str(root))
@@ -65,7 +66,9 @@ try:
     for uid in (1, 2):
         opts = {"args": ["--headless", "--disable-dev-shm-usage", "--no-sandbox",
                          "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
-                         "--use-file-for-fake-audio-capture=" + str(root / "static/chat/message-notification.wav")]}
+                         "--use-file-for-fake-audio-capture=" + str(root / "static/chat/message-notification.wav")],
+                "prefs": {"download.default_directory": _download_dir.name,
+                          "download.prompt_for_download": False, "download.directory_upgrade": True}}
         if uid == 2:
             opts["mobileEmulation"] = {
                 "deviceMetrics": {
@@ -86,6 +89,9 @@ try:
         )["sessionId"]
         ids.append(i)
         pre = "/session/" + i
+        # Explicitly route headless downloads away from the real user's download folder.
+        cmd(pre + "/goog/cdp/execute", {"cmd": "Browser.setDownloadBehavior", "params": {
+            "behavior": "allow", "downloadPath": _download_dir.name}})
         cmd(pre + "/url", {"url": base + "/"})
         cmd(
             pre + "/cookie",
@@ -307,8 +313,11 @@ try:
     )
     run(
         a,
-        "window.prompt=()=> 'browser-test-only-pass';const original=URL.createObjectURL.bind(URL);URL.createObjectURL=b=>{if(b.type==='application/json')b.text().then(t=>window.encryptedBackup=t);return original(b)};document.querySelector('#backup').click();",
+        "window.prompt=()=> 'browser-test-only-pass';const original=URL.createObjectURL.bind(URL);URL.createObjectURL=b=>{if(b.type==='application/json')b.text().then(t=>window.encryptedBackup=t);return original(b)};document.querySelector('#backup').closest('details').open=true;document.querySelector('#backup').click();",
     )
+    assert not run(a, "return !!window.encryptedBackup")
+    element = cmd("/session/" + a + "/element", {"using": "css selector", "value": "#backup"})
+    cmd("/session/" + a + "/element/" + element["element-6066-11e4-a52e-4f735466cecf"] + "/click", {})
     wait(a, "return !!window.encryptedBackup")
     backup = run(a, "return window.encryptedBackup")
     assert "priv" not in backup
@@ -340,8 +349,19 @@ try:
     print("PASS: broadcast access, room actions/colors, private drafts, current-chat and cross-chat history search, encrypted reply, encrypted voice, emoji, inline edit, media gallery, desktop/mobile exchange and automatic key recovery", flush=True)
 
 finally:
-    for i in ids:
-        requests.delete(wd + "/session/" + i, timeout=10)
-    driver.terminate()
-    server.shutdown()
-    Path(_db_file.name).unlink(missing_ok=True)
+    try:
+        for i in ids:
+            try:
+                requests.delete(wd + "/session/" + i, timeout=10)
+            except requests.RequestException:
+                pass
+        driver.terminate()
+        try:
+            driver.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            driver.kill()
+            driver.wait(timeout=5)
+    finally:
+        server.shutdown()
+        Path(_db_file.name).unlink(missing_ok=True)
+        _download_dir.cleanup()
