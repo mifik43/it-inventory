@@ -27,6 +27,8 @@ from templates.auth.session_security import (
     credential_stamp,
     enforce_browser_security,
 )
+from templates.marketing.analytics_routes import analytics_bp
+from templates.marketing.media_routes import media_bp
 from templates.marketing.publication_routes import publication_bp
 from templates.marketing.routes import marketing_bp
 from templates.roles.database_roles import create_roles_tables
@@ -45,6 +47,8 @@ def app(tmp_path):
     app.before_request(enforce_browser_security)
     app.register_blueprint(marketing_bp)
     app.register_blueprint(publication_bp)
+    app.register_blueprint(media_bp)
+    app.register_blueprint(analytics_bp)
     app.register_blueprint(bluprint_social_routes)
     db.init_app(app)
     with app.app_context():
@@ -52,12 +56,13 @@ def app(tmp_path):
         create_roles_tables(db.session)
         for name, rights in [('editor', ['social_manage']), ('reviewer', ['social_approve']), ('reader', ['social_read']),
                              ('none', []), ('global', ['social_manage','social_approve','social_publish','social_accounts_manage','organizations_manage_all']),
-                             ('publisher',['social_publish']), ('accounts',['social_accounts_manage'])]:
+                             ('publisher',['social_publish']), ('accounts',['social_accounts_manage']),
+                             ('analyst',['social_analytics']), ('metrics',['social_analytics_manage'])]:
             db.session.add(Role(name=name, permissions=Permission.query.filter(Permission.name.in_(rights)).all()))
         db.session.add_all([Organization(id=1, name='Office A'), Organization(id=2, name='Office B')])
         db.session.flush()
         for uid, org, role in [(1, 1, 'editor'), (2, 1, 'reviewer'), (3, 1, 'reader'), (4, 2, 'editor'),
-                               (5, 1, 'none'), (6, None, 'global'), (7, 1, 'editor'), (8, 1, 'publisher'), (9, 1, 'accounts')]:
+                               (5, 1, 'none'), (6, None, 'global'), (7, 1, 'editor'), (8, 1, 'publisher'), (9, 1, 'accounts'), (10,1,'analyst'), (11,1,'metrics')]:
             user = User(id=uid, organization_id=org, username=f'user{uid}', password_hash='unused', is_active=uid != 7)
             db.session.add(user)
             db.session.add(UserRole(user_id=uid, role_id=Role.query.filter_by(name=role).one().id))

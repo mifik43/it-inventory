@@ -436,6 +436,18 @@ def create_social_menu():
         permissions=rights,
     ))
     menu.add_item(MenuItem(
+        button_class="dropdown-item", icon="bi-images", name="Медиатека",
+        url="marketing_media.index", module_key="social",
+        urls_to_be_active=['marketing_media.index', 'marketing_media.detail', 'marketing_media.create', 'marketing_media.pick'],
+        permissions=rights,
+    ))
+    menu.add_item(MenuItem(
+        button_class="dropdown-item", icon="bi-graph-up", name="Аналитика рекламы",
+        url="marketing_analytics.index", module_key="social",
+        urls_to_be_active=['marketing_analytics.index', 'marketing_analytics.record'],
+        permissions=[Permissions.social_analytics, Permissions.social_analytics_manage],
+    ))
+    menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-clock-history", name="Старый журнал",
         url="social.social_history",
         module_key="social",
