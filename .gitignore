@@ -19,3 +19,6 @@ wheels/
 .installed.cfg
 *.egg
 MANIFEST
+
+# Local secrets must never be tracked.
+.env
