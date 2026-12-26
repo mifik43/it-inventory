@@ -30,6 +30,8 @@ def app(monkeypatch, tmp_path):
         g._cached_user = SimpleNamespace(organization_id=None, is_active=True)
         g._cached_permissions = app.config['PERMS']
 
+    from cryptography.fernet import Fernet
+    monkeypatch.setenv('PASSWORD_VAULT_KEY', Fernet.generate_key().decode())
     monkeypatch.setattr(kkm_config, 'OBJECTS_FILE', tmp_path / 'objects.json')
     monkeypatch.setattr(kkm_service, 'DEVICES_CACHE_FILE', tmp_path / 'cache.json')
     monkeypatch.setattr(kkm_service, 'LOG_DIR', str(tmp_path / 'repair'))
@@ -99,18 +101,21 @@ def test_kkm_pages_and_registry(app):
         assert page.status_code == 200
         assert "fetch('/api/" not in page.text and 'fetch(`/api/' not in page.text
         assert page.text.count('x-data="dashboard()"') == int(path in ('', 'cards'))
+    assert client.get('/kkm/api/objects').headers['X-KKM-Registry-State'] == 'uninitialized'
     data = dict(name='Касса', city='Город', host='test', password='hidden', kkt_sn_manual='SN1')
     url = '/kkm/api/objects'
     response = client.post(url, json=data)
     item = response.json['object']
     assert 'hidden' not in response.text and item['kkt_sn_manual'] == 'SN1'
+    assert client.get(url).headers['X-KKM-Registry-State'] == 'ready'
     oid = item['id']
     assert client.put(f'{url}/{oid}', json={'name': 'Касса 2'}).status_code == 200
     exported = client.get(url).json
     assert exported[0]['name'] == 'Касса 2' and 'password' not in exported[0]
     assert client.post(url + '/import', json=exported).status_code == 200
     assert client.post(url + '/import', json=exported * 2).status_code == 400
-    assert kkm_config.get_object_by_id(oid)['password'] == 'hidden'
+    with app.app_context():
+        assert kkm_config.get_object_by_id(oid)['password'] == 'hidden'
     app.config['PERMS'] = {P.kkm_read}
     assert client.get(url).status_code == 403
     app.config['PERMS'].add(P.organizations_manage_all)
@@ -119,7 +124,8 @@ def test_kkm_pages_and_registry(app):
     assert 'rebootKkm(' not in client.get('/kkm/').text
     app.config['PERMS'].add(P.kkm_manage)
     assert client.delete(f'{url}/{oid}').status_code == 200
-    assert client.get(url).json == []
+    response = client.get(url)
+    assert response.json == [] and response.headers['X-KKM-Registry-State'] == 'ready'
 
 
 def test_kkm_availability_and_cached_poll(app, tmp_path, monkeypatch):

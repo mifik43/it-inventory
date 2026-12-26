@@ -9,7 +9,7 @@
 {% endmacro %}
 {% set has_kkm = kkm_stats and kkm_stats.has_data and kkm_stats.problems %}
 {% if unavailable_devices is defined or overdue_tickets is defined or low_stock_count is defined
-      or backup or has_kkm or (reminders and (reminders.licenses is defined or reminders.payments is defined)) %}
+      or backup or system_health or has_kkm or (reminders and (reminders.licenses is defined or reminders.payments is defined)) %}
 <section class="card mb-4" aria-labelledby="summary-title">
     <div class="card-body">
         <h2 class="h5 mb-3" id="summary-title">Оперативная сводка</h2>
@@ -53,6 +53,11 @@
             {% endif %}
             {% endfor %}
         </nav>
+        {% endif %}
+        {% if system_health %}
+        <a class="d-block mt-3 small {% if system_health.warning_count %}alert alert-warning mb-0 py-2{% endif %}" href="{{ url_for('monitoring.health') }}">
+            <i class="bi bi-heart-pulse me-1" aria-hidden="true"></i> Состояние сервисов IT Inventory · {% if system_health.warning_count %}предупреждений: {{ system_health.warning_count }}{% else %}нет зарегистрированных предупреждений{% endif %} →
+        </a>
         {% endif %}
         {% if backup %}
         <a class="d-block mt-3 small {% if backup.level != 'success' %}alert alert-{{ backup.level }} mb-0 py-2{% endif %}"

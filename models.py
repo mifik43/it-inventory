@@ -1093,6 +1093,22 @@ class HelpBlock(db.Model):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+class KKMRegistryState(db.Model):
+    """Distinguish first import pending from intentionally empty registry."""
+    __tablename__ = 'kkm_registry_state'
+    __table_args__ = (db.CheckConstraint('id = 1', name='ck_kkm_registry_singleton'),)
+    id = Column(Integer, primary_key=True, autoincrement=False)
+    initialized = Column(Boolean, nullable=False, default=False, server_default=db.false())
+
+
+class KKMRegistryObject(db.Model):
+    """Persistent KKM configuration. Full payload, including credentials, is encrypted."""
+    __tablename__ = 'kkm_registry_objects'
+    object_id = Column(String(128), primary_key=True)
+    position = Column(Integer, nullable=False)
+    encrypted_data = Column(Text, nullable=False)
+
+
 class SystemSettings(db.Model):
     __tablename__ = 'system_settings'
     

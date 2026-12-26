@@ -9,6 +9,7 @@ from templates.base.requirements import permissions_required, login_required, ge
 from templates.roles.permissions import Permissions
 from models import Organization, User, AuditEvent
 from templates.base.organization_utils import get_user_visible_organizations, get_all_children, ALL_ORGANIZATIONS
+from templates.organizations.observer import register_observer_routes
 
 
 bluprint_organizations_routes = Blueprint("organizations", __name__)
@@ -401,3 +402,7 @@ def switch_organization(org_id):
         abort(403)
     session['current_org_id'] = org_id if org_id == ALL_ORGANIZATIONS else int(org_id)
     return redirect(next_url)
+
+
+# Independent observer URLs never update the session's working organization.
+register_observer_routes(bluprint_organizations_routes)

@@ -41,6 +41,7 @@ static/js/**
 !static/chat/
 static/chat/**
 !static/chat/*.js
+!static/chat/*.css
 !static/chat/icon.svg
 !static/chat/manifest.json
 !static/chat/message-notification.wav

@@ -5,7 +5,6 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from hmac import compare_digest
-from threading import Lock
 
 import httpx
 from flask import (Blueprint, render_template, jsonify, request,
@@ -23,7 +22,7 @@ from templates.roles.permissions import Permissions, Role
 
 from . import uptime
 from templates.kkm.kkm_config import (
-    load_objects, save_objects, get_object_by_id, save_server_settings,
+    load_objects, edit_objects, get_object_by_id, save_server_settings, RegistryError, registry_status,
 )
 from templates.kkm.kkm_service import (
     STATUS_CACHE, DEVICES_TOPOLOGY_CACHE, TOPOLOGY_LOCK, save_devices_cache,
@@ -57,6 +56,12 @@ def require_global_kkm_access():
             and request.endpoint != 'kkm.handle_close_viewer'
             and Permissions.kkm_manage not in permissions):
         abort(403)
+
+
+@bluprint_kkm.errorhandler(RegistryError)
+def registry_unavailable(_error):
+    current_app.logger.warning('KKM registry is unavailable; verify the database, legacy file and vault key')
+    return jsonify(error='Реестр ККМ недоступен. Проверьте состояние базы данных и ключ хранилища.'), 503
 
 
 @bluprint_kkm.context_processor
@@ -187,7 +192,6 @@ def handle_close_viewer():
 
 # ==================== ОБЪЕКТЫ ====================
 
-_registry_lock = Lock()
 _FIELDS = ('id', 'city', 'name', 'host', 'port', 'user', 'legal_entity', 'address',
            'atol_subscription', 'kkt_sn_manual')
 
@@ -234,7 +238,9 @@ def _invalidate_objects(ids):
 @bluprint_kkm.route('/api/objects')
 @login_required
 def get_objects_list():
-    return jsonify([_public_object(obj) for obj in load_objects()])
+    response = jsonify([_public_object(obj) for obj in load_objects()])
+    response.headers['X-KKM-Registry-State'] = registry_status()['state']
+    return response
 
 
 @bluprint_kkm.route('/api/objects', methods=['POST'])
@@ -245,8 +251,8 @@ def add_object():
         abort(400)
     # Идентификаторы не переиспользуем, к ним привязаны площадки и история.
     obj = _object(dict(data, id='obj_' + uuid.uuid4().hex))
-    with _registry_lock:
-        save_objects([*load_objects(), obj])
+    with edit_objects() as objects:
+        objects.append(obj)
     log_action(f"Добавлен объект: {obj['id']}")
     return jsonify(success=True, object=_public_object(obj))
 
@@ -254,8 +260,7 @@ def add_object():
 @bluprint_kkm.route('/api/objects/<obj_id>', methods=['PUT', 'DELETE'])
 @login_required
 def update_object(obj_id):
-    with _registry_lock:
-        objects = load_objects()
+    with edit_objects() as objects:
         idx = next((i for i, o in enumerate(objects) if o['id'] == obj_id), None)
         if idx is None:
             return jsonify(error="Объект не найден"), 404
@@ -268,8 +273,7 @@ def update_object(obj_id):
                 abort(400)
             objects[idx] = _object(dict(data, id=obj_id), objects[idx])
             action = 'Обновлён'
-        save_objects(objects)
-        _invalidate_objects([obj_id])
+    _invalidate_objects([obj_id])
     log_action(f"{action} объект: {obj_id}")
     return jsonify(success=True)
 
@@ -280,9 +284,9 @@ def import_objects():
     data = request.json
     if not isinstance(data, list) or not data:
         return jsonify(error="Ожидается непустой массив объектов"), 400
-    with _registry_lock:
-        old = {obj['id']: obj for obj in load_objects()}
-        objects = []
+    with edit_objects() as objects:
+        old = {obj['id']: obj for obj in objects}
+        imported = []
         ids = set()
         for item in data:
             obj = _object(item)
@@ -293,9 +297,9 @@ def import_objects():
             prev = old.get(oid)
             if prev and all(obj[k] == prev.get(k) for k in ('host', 'port', 'user')):
                 obj.setdefault('password', prev.get('password', ''))
-            objects.append(obj)
-        save_objects(objects)
-        _invalidate_objects(ids.union(old))
+            imported.append(obj)
+        objects[:] = imported
+    _invalidate_objects(ids.union(old))
     log_action(f"Импортирован список из {len(objects)} объектов")
     return jsonify(success=True, count=len(objects))
 

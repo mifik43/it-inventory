@@ -1,0 +1,21 @@
+{% extends "base/base.html" %}
+{% block title %}Обзор · {{ section.title }}{% endblock %}
+{% block content %}
+<a class="btn btn-sm btn-outline-secondary mb-3" href="{{ url_for('organizations.observe_detail', org_id=organization.id, section=key) }}">← {{ section.title }}</a>
+<h1 class="h3">{{ organization.name }} <span class="badge bg-secondary">Только чтение</span></h1>
+<div class="card mb-3"><div class="card-body">
+    <dl class="mb-0">{% for label, value in values %}<dt>{{ label }}</dt><dd class="text-break" data-ui="observer-text">{{ value }}</dd>{% endfor %}</dl>
+</div></div>
+{% if key == 'documents' %}
+<div class="card"><div class="card-header">Версии документа (последние 100)</div>
+    <ul class="list-group list-group-flush">
+    {% for version_id, filename, version_number in versions %}
+        <li class="list-group-item d-flex gap-2 align-items-center justify-content-between">
+            <span class="text-break">Версия {{ version_number }} · {{ filename }}</span>
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('organizations.observe_document', org_id=organization.id, doc_id=record_id, version_id=version_id) }}">Скачать</a>
+        </li>
+    {% else %}<li class="list-group-item text-muted">Файлов нет.</li>{% endfor %}
+    </ul>
+</div>
+{% endif %}
+{% endblock %}

@@ -239,12 +239,19 @@ with app.app_context():
     from templates.help.help_data import init_help_db
     init_help_db()
 
+    from templates.kkm.kkm_config import migrate_legacy_objects, RegistryError
+    try:
+        migrate_legacy_objects()
+    except RegistryError:
+        # Keep unrelated modules online and fail closed only in the KKM module.
+        app.logger.warning("KKM registry migration pending; check legacy file and vault key")
+
 # ========== Регистрация Socket.IO обработчиков чата ==========
 # ВАЖНО: передаём экземпляр socketio, а не класс SocketIO.
 register_chat_handlers(socketio)
 
 from templates.kkm.kkm_service import start_background_poller
-start_background_poller()
+start_background_poller(app)
 start_watchdog(app)
 
 # ========== ОСНОВНЫЕ МАРШРУТЫ ==========
@@ -327,8 +334,8 @@ def _collect_kkm_stats():
 
     try:
         kkm_objects = load_objects()
-    except Exception as e:
-        logger.warning(f"[KKM] Не удалось загрузить objects.json: {e}")
+    except Exception:
+        logger.warning("[KKM] Реестр ККМ недоступен")
         return stats
 
     stats['total_objects'] = len(kkm_objects)

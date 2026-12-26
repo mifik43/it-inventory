@@ -60,6 +60,9 @@ class Permissions(enum.Enum):
     organizations_manage_all = 'organizations_manage_all'
     organizations_read_children = 'organizations_read_children'
     organizations_manage_children = 'organizations_manage_children'
+    organizations_observe_all = 'organizations_observe_all'
+    organizations_observe_children = 'organizations_observe_children'
+    helpdesk_observe = 'helpdesk_observe'
 
     # Корпоративные новости (просмотр опубликованной ленты доступен всем сотрудникам).
     news_manage = 'news_manage'
@@ -203,6 +206,9 @@ class Permissions(enum.Enum):
             Permissions.organizations_manage_all: "Управление всеми организациями",
             Permissions.organizations_read_children: "Чтение дочерних организаций",
             Permissions.organizations_manage_children: "Управление дочерними организациями",
+            Permissions.organizations_observe_all: "Обзор всех организаций (только чтение)",
+            Permissions.organizations_observe_children: "Обзор своей и дочерних организаций (только чтение)",
+            Permissions.helpdesk_observe: "Просмотр списка заявок в обзоре организаций",
 
             Permissions.news_manage: "Управление новостями доступных организаций",
             Permissions.news_publish_global: "Управление общими новостями для всех организаций",

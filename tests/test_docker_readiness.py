@@ -28,14 +28,24 @@ def test_kkm_container_paths_are_configurable(tmp_path):
     root = Path(__file__).resolve().parents[1]
     code = """from templates.kkm import kkm_config as c
 from pathlib import Path
+from flask import Flask
+from models import db
+from cryptography.fernet import Fernet
 import os
 assert Path(c.OBJECTS_FILE).parent == Path(os.environ['KKM_DATA_DIR'])
 assert Path(c.LOG_DIR) == Path(os.environ['KKM_LOG_DIR'])
-assert c.load_objects() == []
-c.save_objects([{'id': 'fixture'}])
-assert c.load_objects() == [{'id': 'fixture'}]
+os.environ['PASSWORD_VAULT_KEY'] = Fernet.generate_key().decode()
+app = Flask('test-kkm-paths')
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite://'
+db.init_app(app)
+with app.app_context():
+    db.create_all()
+    assert c.load_objects() == []
+    with c.edit_objects() as objects:
+        objects.append(dict(id='fixture', city='Test', name='Test', host='test.invalid', port=5000))
+    assert c.load_objects()[0]['id'] == 'fixture'
 """
     env = dict(os.environ, KKM_DATA_DIR=str(tmp_path/'data'), KKM_LOG_DIR=str(tmp_path/'logs'))
     subprocess.run([sys.executable, '-c', code], cwd=root, env=env, check=True)
-    assert (tmp_path/'data/objects.json').is_file()
+    assert not (tmp_path/'data/objects.json').exists()
     assert (tmp_path/'logs').is_dir()

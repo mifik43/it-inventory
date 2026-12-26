@@ -2,13 +2,13 @@
     <div class="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto flex flex-col" @click.outside="modalManage.show = false">
         <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-3">
             <h3 class="text-lg font-bold text-white flex items-center gap-2">
-                🏢 Управление списком объектов (objects.json)
+                🏢 Управление реестром объектов · PostgreSQL
             </h3>
             <button @click="modalManage.show = false" class="text-slate-400 hover:text-white text-xl">&times;</button>
         </div>
 
         <div class="flex justify-between items-center mb-4 bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs">
-            <span class="text-slate-300">Конфигурация без паролей</span>
+            <span class="text-slate-300">Выгрузка JSON без паролей; импорт сохраняет записи в PostgreSQL</span>
             <div class="flex gap-2">
                 <button @click="exportBackupJson()" class="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded transition flex items-center gap-1">
                     📥 Скачать JSON

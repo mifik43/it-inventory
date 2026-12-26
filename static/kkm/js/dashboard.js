@@ -5,6 +5,7 @@ function dashboard() {
         // ==========================================
         myBuildId: null,
         objects: [],
+        registryWarning: '',
         searchQuery: '',
         search: '',
         loading: false,
@@ -254,7 +255,11 @@ function dashboard() {
         async loadInitialObjectsAndPoll() {
             try {
                 const res = await fetch('/kkm/api/objects');
+                if (!res.ok) throw new Error('registry unavailable');
                 const rawObjs = await res.json();
+                this.registryWarning = res.headers.get('X-KKM-Registry-State') === 'uninitialized'
+                    ? 'Реестр ККМ ещё не перенесён в PostgreSQL: исходный файл отсутствует или пуст. Восстановите прежний реестр из защищённой копии либо добавьте объекты.'
+                    : '';
                 this.objects = rawObjs.map(o => ({
                     ...o,
                     loading: true,
@@ -266,6 +271,7 @@ function dashboard() {
                 }));
                 this.pollAllObjectsProgressive(this.livePollOnLoad);
             } catch (e) {
+                this.registryWarning = 'Реестр ККМ недоступен. Проверьте подключение к базе данных и ключ хранилища. Данные не удалены.';
                 console.error("Ошибка загрузки объектов", e);
             }
         },
@@ -708,6 +714,7 @@ function dashboard() {
         async loadManageList() {
             try {
                 const res = await fetch('/kkm/api/objects');
+                if (!res.ok) throw new Error('registry unavailable');
                 this.manageList = await res.json();
             } catch (e) {
                 console.error("Ошибка загрузки списка объектов", e);
@@ -752,7 +759,7 @@ function dashboard() {
         },
 
         async deleteObject(item) {
-            if (!confirm(`Удалить объект "${item.city} - ${item.name}" из objects.json?`)) return;
+            if (!confirm(`Удалить объект "${item.city} - ${item.name}" из реестра ККМ?`)) return;
             try {
                 const res = await fetch(`/kkm/api/objects/${item.id}`, { method: 'DELETE' });
                 if (res.ok) {

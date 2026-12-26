@@ -7,7 +7,9 @@ import socket
 import psutil
 from flask import Blueprint, render_template, jsonify, session, request
 from templates.base.database_helper import db
-from templates.base.requirements import permissions_required, permissions_required_all, login_required, get_current_user
+from templates.base.requirements import permissions_required, permissions_required_all, login_required, get_current_user, get_current_user_permissions
+from templates.base.module_registry import is_module_enabled
+from templates.monitoring.health import health_snapshot
 from templates.roles.permissions import Permissions
 from models import User, Log
 
@@ -201,3 +203,23 @@ def api_full():
         'sessions': get_active_sessions_data(),
         'timestamp': datetime.now().strftime('%d.%m.%Y %H:%M:%S'),
     })
+
+@bluprint_monitoring_routes.app_context_processor
+def dashboard_health_warnings():
+    if (request.endpoint in ('index', 'notifications.index')
+            and {Permissions.roles_manage, Permissions.organizations_manage_all}.issubset(get_current_user_permissions())
+            and is_module_enabled('monitoring')):
+        return {'system_health': health_snapshot()}
+    return {}
+
+
+@bluprint_monitoring_routes.get('/health')
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
+def health():
+    return render_template('monitoring/health.html', snapshot=health_snapshot())
+
+
+@bluprint_monitoring_routes.get('/api/health')
+@permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
+def api_health():
+    return jsonify(health_snapshot())

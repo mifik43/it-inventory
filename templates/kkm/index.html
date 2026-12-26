@@ -3,6 +3,7 @@
 {% block content %}
     <main x-data="dashboard()" class="py-3">
     {% include 'kkm/components/header.html' %}
+    {% include "kkm/components/registry_warning.html" %}
     {% include 'kkm/components/table.html' %}
     {% include 'kkm/components/modal_device.html' %}
     {% include 'kkm/components/modal_logs.html' %}

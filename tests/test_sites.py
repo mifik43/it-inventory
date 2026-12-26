@@ -312,15 +312,17 @@ def test_site_permissions_upgrade_preserves_later_revocation():
                                                      'warehouse_read', 'warehouse_manage',
                                                      'inventory_read', 'inventory_manage', 'audit_view',
                                                      'news_manage', 'news_publish_global', 'social_approve', 'social_publish', 'social_accounts_manage',
-                                                     'social_analytics', 'social_analytics_manage', 'chat_access'}
+                                                     'social_analytics', 'social_analytics_manage', 'chat_access',
+                                                     'organizations_observe_all', 'organizations_observe_children', 'helpdesk_observe'}
         assert {p.name for p in reader.permissions} == {'sites_read', 'warehouse_read', 'inventory_read', 'chat_access'}
         reader.permissions.clear()
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'audit_view'))
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'social_approve'))
+        admin.permissions.remove(next(p for p in admin.permissions if p.name == 'organizations_observe_all'))
         db.session.commit()
         create_roles_tables(db.session)
         assert reader.permissions == []
-        assert {'audit_view', 'social_approve'}.isdisjoint({p.name for p in admin.permissions})
+        assert {'audit_view', 'social_approve', 'organizations_observe_all'}.isdisjoint({p.name for p in admin.permissions})
 
 
 def test_separate_roles_do_not_share_site_management_permissions():

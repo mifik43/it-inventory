@@ -3,6 +3,7 @@
 {% block content %}
 <div x-data="dashboard()" class="min-h-screen bg-gray-950 text-gray-100 p-2 sm:p-4 font-sans">
     <div class="max-w-[102rem] mx-auto space-y-2.5">
+    {% include "kkm/components/registry_warning.html" %}
 
         <!-- КОМПАКТНАЯ ШАПКА -->
         <header class="bg-[#0e1422] border border-gray-800 rounded-xl p-2.5 sm:p-3 shadow-lg flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">

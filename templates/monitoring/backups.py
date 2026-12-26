@@ -41,13 +41,13 @@ def backup_status():
         if last and last['stage'] != 'verified':
             raise ValueError
     except (OSError, ValueError, TypeError):
-        return dict(level='danger', title='Не удалось прочитать статус', detail='Проверьте каталог состояния и настройки.')
+        return dict(state='failed', level='danger', title='Не удалось прочитать статус', detail='Проверьте каталог состояния и настройки.')
     info = (f"Последняя успешная копия · {_date(last)} · {last['bytes']:,} байт".replace(',', ' ')
             if last else 'Нет данных об успешных копиях.')
     if attempt and attempt['stage'] != 'verified':
-        return dict(level='danger', title=f"Ошибка · {STAGES[attempt['stage']]} · {_date(attempt)}", detail=info)
+        return dict(state='failed', level='danger', title=f"Ошибка · {STAGES[attempt['stage']]} · {_date(attempt)}", detail=info)
     if not last or not attempt:
-        return dict(level='warning', title='Нет полного отчёта', detail=info)
+        return dict(state='unchecked', level='warning', title='Нет полного отчёта', detail=info)
     if now - last['time'] > hours * 3600:
-        return dict(level='warning', title=f'Копия старше {hours} ч', detail=info)
-    return dict(level='success', title='Оглавление архива проверено', detail=info)
+        return dict(state='stale', level='warning', title=f'Копия старше {hours} ч', detail=info)
+    return dict(state='ok', level='success', title='Оглавление архива проверено', detail=info)

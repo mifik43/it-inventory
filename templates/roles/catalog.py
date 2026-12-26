@@ -5,10 +5,11 @@ GROUPS = (
     ('Пользователи, роли и организации', (
         P.users_read, P.users_manage, P.roles_read, P.roles_manage,
         P.organizations_read, P.organizations_manage, P.organizations_manage_children,
-        P.organizations_manage_all, P.audit_view, P.system_settings_manage,
+        P.organizations_manage_all, P.organizations_observe_all, P.organizations_observe_children,
+        P.audit_view, P.system_settings_manage,
     )),
     ('Поддержка и корпоративная связь', (
-        P.helpdesk_submit, P.helpdesk_manage, P.news_manage, P.news_publish_global,
+        P.helpdesk_submit, P.helpdesk_manage, P.helpdesk_observe, P.news_manage, P.news_publish_global,
         P.chat_access, P.chat_cross_org_members, P.help_manage,
     )),
     ('Оборудование, склад и сроки', (
@@ -53,6 +54,9 @@ DETAILS = {
     P.organizations_manage: 'Редактирование требует также разрешённой области управления организациями.',
     P.organizations_manage_children: 'Расширяет область доступа на дочерние организации; не даёт прав на модули без соответствующих разрешений.',
     P.organizations_manage_all: 'Глобальная область доступа. Не заменяет права на отдельные модули. Вместе с управлением ролями открывает системный мониторинг/резервное копирование. Для настроек и модулей нужно отдельное разрешение. Массовая рассылка требует доступа к чату.',
+    P.organizations_observe_all: 'Отдельный обзор всех организаций без изменения рабочей организации и без разрешений на запись. В обзоре видны только разделы с отдельными правами чтения; секретные хранилища и глобальные ККМ не открываются.',
+    P.organizations_observe_children: 'Тот же обзор только своей и дочерних организаций. Не расширяет рабочую область управления и не заменяет права чтения модулей.',
+    P.helpdesk_observe: 'Список и статусы заявок в отдельном обзоре разрешённых организаций. Не разрешает видеть переписку и вложения чужих заявок, принимать их в работу или менять статус.',
     P.news_publish_global: 'Публикации для всех организаций; отдельное право от новостей своей организации.',
     P.inventory_read: 'Для проверок инвентаризации также нужны просмотр устройств и паспортов объектов. QR-карточки доступны отдельно по праву просмотра устройств.',
     P.inventory_manage: 'Требует просмотра инвентаризации, устройств и паспортов объектов.',

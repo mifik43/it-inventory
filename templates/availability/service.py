@@ -10,6 +10,7 @@ from templates.base.module_registry import is_module_enabled
 from templates.helpdesk.scope import OPEN, RESPONSE_MINUTES
 from templates.helpdesk.sla import resolution_deadline
 from templates.helpdesk.workflow import record_event
+from templates.monitoring.health_state import availability_worker
 
 STATES = {'down': 'Нет связи', 'up': 'На связи', 'waiting': 'Ожидаем сигнал'}
 REASONS = {'timeout': 'Истёк срок ожидания сигнала', 'reported': 'Источник сообщил об аварии'}
@@ -121,9 +122,14 @@ def start_watchdog(app):
             sleep(60)
             with app.app_context():
                 try:
+                    availability_worker.begin()
                     check_timeouts()
+                    availability_worker.finish(True)
                 except Exception:
+                    availability_worker.finish(False)
                     db.session.rollback()
                     app.logger.exception('Ошибка проверки доступности устройств')
 
-    Thread(target=watch, daemon=True, name='device-monitor').start()
+    thread = Thread(target=watch, daemon=True, name='device-monitor')
+    availability_worker.register(thread)
+    thread.start()

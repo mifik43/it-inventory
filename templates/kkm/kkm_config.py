@@ -1,6 +1,17 @@
 import json
 import os
 import tempfile
+import re
+from contextlib import contextmanager
+from copy import deepcopy
+
+from sqlalchemy import select, update, delete, func
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from models import KKMRegistryState, KKMRegistryObject, db
+from templates.password_manager.crypto import encrypt_password, decrypt_password
 
 # Все данные ККМ хранятся в отдельной папке
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -28,16 +39,155 @@ def atomic_save_json(filepath, data):
                 os.unlink(tmp.name)
 
 
-def load_objects():
+class RegistryError(RuntimeError):
+    """Sanitized failure: never include file contents, credentials or encryption key."""
+
+
+def _validate_objects(objects):
+    if not isinstance(objects, list) or len(objects) > 10000:
+        raise RegistryError('Некорректный формат реестра ККМ.')
+    seen = set()
+    for obj in objects:
+        if not isinstance(obj, dict):
+            raise RegistryError('Некорректная запись реестра ККМ.')
+        oid = obj.get('id')
+        if not isinstance(oid, str) or not re.fullmatch(r'[\w.-]{1,128}', oid) or oid in seen:
+            raise RegistryError('Некорректный или повторяющийся ID в реестре ККМ.')
+        seen.add(oid)
+        for key in ('city', 'name', 'host'):
+            if not isinstance(obj.get(key), str) or not obj[key].strip():
+                raise RegistryError('Некорректная запись реестра ККМ.')
+        # Legacy imports may contain a numeric string for the port.
+        if not re.fullmatch(r'[\w.-]+', obj['host']):
+            raise RegistryError('Некорректный адрес в реестре ККМ.')
+        port = obj.get('port', 50578)
+        if not isinstance(port, (int, str)) or isinstance(port, bool):
+            raise RegistryError('Некорректный порт в реестре ККМ.')
+        try:
+            port = int(port)
+        except (ValueError, TypeError):
+            raise RegistryError('Некорректный порт в реестре ККМ.') from None
+        if not 1 <= port <= 65535:
+            raise RegistryError('Некорректный порт в реестре ККМ.')
+        obj['port'] = port
+        for key in ('user', 'password'):
+            if key in obj and not isinstance(obj[key], str):
+                raise RegistryError('Некорректные учетные данные в реестре ККМ.')
+    return objects
+
+
+def _legacy_objects():
     try:
-        with open(OBJECTS_FILE, encoding="utf-8") as f:
-            return json.load(f)
+        # Never log or expose the source: legacy files contain plaintext secrets.
+        with open(OBJECTS_FILE, encoding='utf-8') as f:
+            raw = f.read(64 * 1024 * 1024 + 1)
+            if len(raw) > 64 * 1024 * 1024:
+                raise RegistryError('Слишком большой файл реестра ККМ.')
+            return _validate_objects(json.loads(raw))
     except FileNotFoundError:
-        return []
+        return None
+    except (OSError, UnicodeError, ValueError):
+        raise RegistryError('Не удалось прочитать старый реестр ККМ.') from None
 
 
-def save_objects(objects_data):
-    atomic_save_json(OBJECTS_FILE, objects_data)
+def _encrypted(obj):
+    try:
+        return encrypt_password(json.dumps(obj, ensure_ascii=False, allow_nan=False))
+    except (ValueError, TypeError):
+        raise RegistryError('Не удалось зашифровать реестр ККМ. Проверьте ключ хранилища.') from None
+
+
+def _decrypted(row):
+    try:
+        obj = json.loads(decrypt_password(row.encrypted_data))
+    except (ValueError, TypeError):
+        raise RegistryError('Не удалось расшифровать реестр ККМ. Проверьте ключ хранилища.') from None
+    if not isinstance(obj, dict) or obj.get('id') != row.object_id:
+        raise RegistryError('Нарушена целостность реестра ККМ.')
+    return obj
+
+
+def _write_objects(conn, objects, old=None):
+    objects = _validate_objects(objects)
+    table = KKMRegistryObject.__table__
+    previous = {obj['id']: (i, obj) for i, obj in enumerate(old or [])}
+    ids = {obj['id'] for obj in objects}
+    removed = set(previous) - ids
+    if removed:
+        conn.execute(delete(table).where(table.c.object_id.in_(removed)))
+    for i, obj in enumerate(objects):
+        oid = obj['id']
+        if oid not in previous:
+            conn.execute(table.insert().values(object_id=oid, position=i, encrypted_data=_encrypted(obj)))
+        else:
+            old_pos, old_obj = previous[oid]
+            values = {}
+            if old_pos != i:
+                values['position'] = i
+            if old_obj != obj:
+                values['encrypted_data'] = _encrypted(obj)
+            if values:
+                conn.execute(update(table).where(table.c.object_id == oid).values(**values))
+    conn.execute(update(KKMRegistryState.__table__).where(KKMRegistryState.id == 1).values(initialized=True))
+
+
+@contextmanager
+def _locked_registry():
+    # A separate, short transaction protects the full read/modify/write sequence
+    # across workers; it cannot commit unrelated ORM writes.
+    state = KKMRegistryState.__table__
+    try:
+        with db.engine.begin() as conn:
+            insert = pg_insert if conn.dialect.name == 'postgresql' else sqlite_insert
+            conn.execute(insert(state).values(id=1, initialized=False).on_conflict_do_nothing(index_elements=['id']))
+            initialized = conn.execute(select(state.c.initialized).where(state.c.id == 1).with_for_update()).scalar_one()
+            if not initialized:
+                # Missing or empty legacy source must not seal an empty registry.
+                # A restored nonempty file can be imported on the next access.
+                legacy = _legacy_objects()
+                if legacy:
+                    _write_objects(conn, legacy)
+                    initialized = True
+            yield conn, initialized
+    except SQLAlchemyError:
+        raise RegistryError('Не удалось открыть реестр ККМ в базе данных.') from None
+
+
+def migrate_legacy_objects():
+    """Import legacy JSON once; existing DB rows are never read/decrypted on startup."""
+    with _locked_registry() as (_, initialized):
+        return initialized
+
+
+def registry_status():
+    """Read-only summary for health reporting, without opening credentials."""
+    with db.engine.connect() as conn:
+        state = select(KKMRegistryState.initialized).where(KKMRegistryState.id == 1).scalar_subquery()
+        count_query = select(func.count()).select_from(KKMRegistryObject.__table__).scalar_subquery()
+        initialized, count = conn.execute(select(state, count_query)).one()
+    return {'state': 'ready' if initialized else 'uninitialized', 'count': count}
+
+
+def _read_objects(conn):
+    rows = conn.execute(select(KKMRegistryObject.__table__).order_by(
+        KKMRegistryObject.position, KKMRegistryObject.object_id))
+    return _validate_objects([_decrypted(row) for row in rows])
+
+
+def load_objects():
+    with _locked_registry() as (conn, initialized):
+        return _read_objects(conn) if initialized else []
+
+
+@contextmanager
+def edit_objects():
+    """Serialize registry mutations across processes without lost updates."""
+    with _locked_registry() as (conn, initialized):
+        old = _read_objects(conn) if initialized else []
+        objects = deepcopy(old)
+        yield objects
+        if objects != old:
+            _write_objects(conn, objects, old)
 
 
 def get_object_by_id(obj_id: str):

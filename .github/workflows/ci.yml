@@ -112,6 +112,8 @@ jobs:
           python tests/remote_browser_smoke.py
           python tests/browser_global_chat_alerts.py
           python tests/browser_chat_backup.py
+          python tests/browser_system_health.py
+          python tests/org_observer_browser.py
           python tests/news_browser_smoke.py
           python tests/network_map_browser.py
           python tests/helpdesk_sla_browser_smoke.py
@@ -243,6 +245,8 @@ jobs:
             test ! -d /app/tests
             test -f /app/templates/devices/remote_profile.html
             test -f /app/static/chat/chat.js
+            test -f /app/static/chat/global-alerts.css
+            test -f /app/static/js/system-health.js
             test -f /app/static/css/chat/index.css
             test -f /app/scripts/device_signal.py
             python -m pip check

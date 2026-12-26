@@ -18,6 +18,7 @@ from templates.kkm.kkm_logger import (
 )
 
 from .uptime import record_snapshot
+from templates.monitoring.health_state import kkm_worker
 
 STATUS_CACHE = {}
 AUTO_REPAIR_TRACKER = {}
@@ -682,23 +683,27 @@ def get_cached_or_fetch_status(obj: dict, force: bool = False, is_background_pol
     return fresh_data
 
 # --- ПЕРВИЧНЫЙ ОПРОС ---
-def run_bulk_initial_poll():
+def run_bulk_initial_poll(app):
+    kkm_worker.begin()
     try:
-        objects = load_objects()
+        with app.app_context():
+            objects = load_objects()
         log_action(f"Первоначальный опрос всех {len(objects)} объектов (заполнение кэша)...")
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=10) as executor:
             list(executor.map(lambda o: get_cached_or_fetch_status(o, force=True, is_background_poll=True), objects))
         log_action("Первоначальный опрос завершен. Топология сохранена в devices_cache.json")
         broadcaster.broadcast("batch_poll_finished", {}) # <--- Добавили сигнал окончания
+        kkm_worker.finish(True, count=len(objects))
     except Exception as e:
+        kkm_worker.finish(False)
         log_warn(f"Ошибка первоначального опроса: {e}")
         broadcaster.broadcast("batch_poll_finished", {})
 
 POLLER_STARTED = False
 POLLER_LOCK = threading.Lock()
 
-def start_background_poller():
+def start_background_poller(app):
     global POLLER_STARTED
     if os.environ.get('KKM_POLLER_ENABLED', '').lower() not in ('1', 'true', 'yes'):
         return
@@ -714,7 +719,7 @@ def start_background_poller():
 
     def poll_loop():
         if GLOBAL_SETTINGS["poll_interval"] > 0:
-            run_bulk_initial_poll()
+            run_bulk_initial_poll(app)
         
         while True:
             interval = GLOBAL_SETTINGS["poll_interval"]
@@ -722,8 +727,10 @@ def start_background_poller():
                 time.sleep(interval)
                 if not GLOBAL_SETTINGS["poll_interval"]:
                     continue
+                kkm_worker.begin()
                 try:
-                    objects = load_objects()
+                    with app.app_context():
+                        objects = load_objects()
                     log_action(f"Запущен плановый точечный опрос {len(objects)} объектов...")
                     broadcaster.broadcast("batch_poll_started", {})
                     from concurrent.futures import ThreadPoolExecutor
@@ -733,12 +740,15 @@ def start_background_poller():
                     elapsed = round(time.time() - t0, 1)
                     log_action(f"Плановый опрос завершен за {elapsed} сек.")
                     broadcaster.broadcast("batch_poll_finished", {}) # <--- Добавили сигнал окончания
+                    kkm_worker.finish(True, count=len(objects))
                 except Exception as e:
+                    kkm_worker.finish(False)
                     log_warn(f"Ошибка фонового опроса: {e}")
             else:
                 time.sleep(10)
 
-    t = threading.Thread(target=poll_loop, daemon=True)
+    t = threading.Thread(target=poll_loop, daemon=True, name="kkm-poller")
+    kkm_worker.register(t)
     t.start()
 
 # --- РЕЕСТР ПРОШИВОК И ПАСПОРТ ККТ ---

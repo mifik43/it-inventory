@@ -217,6 +217,13 @@ def create_organizations_menu():
         permissions=[Permissions.organizations_manage, Permissions.organizations_read],
     ))
     menu.add_item(MenuItem(
+        button_class="dropdown-item", icon="bi-eye", name="Обзор организаций (только чтение)",
+        url="organizations.observe_index",
+        urls_to_be_active=['organizations.observe_index', 'organizations.observe_detail',
+                           'organizations.observe_record', 'organizations.observe_document'],
+        permissions=[Permissions.organizations_observe_all, Permissions.organizations_observe_children],
+    ))
+    menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-diagram-2", name="Иерархия организаций",
         url="organizations.hierarchy",
         urls_to_be_active=['organizations.hierarchy'],
@@ -332,6 +339,12 @@ def create_administration_menu():
         url="admin_modules.modules_list",
         urls_to_be_active=['admin_modules.modules_list'],
         permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all, Permissions.system_settings_manage],
+    ))
+    menu.add_item(MenuItem(
+        button_class="dropdown-item", icon="bi-heart-pulse", name="Состояние сервисов",
+        url="monitoring.health",
+        urls_to_be_active=['monitoring.health'], module_key='monitoring',
+        permissions=[], required_all=[Permissions.roles_manage, Permissions.organizations_manage_all],
     ))
     menu.add_item(MenuItem(
         button_class="dropdown-item", icon="bi-activity", name="Мониторинг",
@@ -582,7 +595,7 @@ def create_main_menu():
         monitoring.add_item(link("bi-hdd-network", "ККМ Мониторинг", "kkm.index",
                                  ["kkm.index", "kkm.cards", "kkm.kkt_firmware", "kkm.auto_repair_log"],
                                  [Permissions.kkm_read, Permissions.kkm_manage], "kkm"))
-    transfer(management, monitoring, ("monitoring.index", "db_monitoring.index"))
+    transfer(management, monitoring, ("monitoring.health", "monitoring.index", "db_monitoring.index"))
 
     work.add_item(create_tasks_link())
     work.add_item(create_checklist_menu())

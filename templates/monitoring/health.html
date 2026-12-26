@@ -1,0 +1,49 @@
+{% extends 'base/base.html' %}
+{% block title %}Состояние сервисов{% endblock %}
+{% block content %}
+<section class="container-fluid" id="system-health" data-api="{{ url_for('monitoring.api_health') }}" data-gateway-check="{{ 'yes' if snapshot.gateway_check else 'no' }}">
+    <header class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <div>
+            <h1 class="h3"><i class="bi bi-heart-pulse me-2" aria-hidden="true"></i>Состояние сервисов IT Inventory</h1>
+            <p class="text-muted mb-0">Проверено: <span id="health-time">{{ snapshot.checked_at }}</span></p>
+        </div>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <button type="button" class="btn btn-outline-primary" id="health-refresh"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Обновить</button>
+            <label class="form-check form-switch"><input type="checkbox" class="form-check-input" id="health-auto" checked> Авто (60 с)</label>
+        </div>
+    </header>
+    <p class="alert alert-{{ 'warning' if snapshot.warning_count else 'secondary' }}" id="health-summary" role="status">{% if snapshot.warning_count %}Предупреждений: {{ snapshot.warning_count }}{% else %}Нет зарегистрированных предупреждений{% endif %}. Непроверенные сервисы не считаются исправными.</p>
+    <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3 mb-4">
+    {% for item in snapshot.services %}
+        <div class="col" data-health-card="{{ loop.index0 }}">
+            <article class="card h-100 shadow-sm">
+                <div class="card-body">
+                    <h2 class="h5">{{ item.name }}</h2>
+                    <p class="badge text-bg-{{ item.level }} bg-{{ item.level }} {% if item.level == 'warning' %}text-dark{% endif %} mb-2" data-health-title>{{ item.title }}</p>
+                    <p class="mb-0 small" data-health-detail>{{ item.detail }}</p>
+                </div>
+            </article>
+        </div>
+    {% endfor %}
+    </div>
+    <section class="card mb-4">
+        <div class="card-body">
+            <h2 class="h5">Что подтверждают проверки</h2>
+            <ul class="small mb-3">
+                <li>База данных: ответ на SELECT 1, не полная проверка целостности или производительности.</li>
+                <li>Фоновые потоки: результаты текущего рабочего процесса, которые сбрасываются после перезапуска. Успех цикла не означает, что все устройства на связи.</li>
+                <li>Guacamole: проверяется только HTTP-ответ страницы по адресу этого сайта. Не проверяются guacd, ключ аутентификации или удалённый сеанс.</li>
+                <li>Резервная копия: отчёт задания и проверка оглавления архива. Восстановление требует отдельной проверки.</li>
+                <li>Если весь сайт недоступен, внутренний мониторинг не сможет сообщить об этом. Настройте внешний контроль <code>/healthz</code> (HTTP 200 при ответе БД).</li>
+            </ul>
+            <p class="small text-muted mb-0">Этот экран не запускает опрос ККМ, авторемонт, диагностику устройств или резервное копирование.</p>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                <a class="btn btn-outline-secondary" href="{{ url_for('monitoring.index') }}">Ресурсы сервера</a>
+            </div>
+        </div>
+    </section>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/system-health.js') }}" defer></script>
+{% endblock %}
