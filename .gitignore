@@ -29,3 +29,11 @@ MANIFEST
 /system_info.log
 *.log
 *.log.[0-9]*
+
+# Deployment secrets and local databases must never enter source control.
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite*
+*.db3
