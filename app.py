@@ -25,7 +25,7 @@ from templates.sites.routes import sites_bp
 from templates.helpdesk.routes import helpdesk_bp
 from templates.warehouse.routes import warehouse_bp
 from templates.inventory.routes import inventory_bp
-from templates.cubes.cubes import bluprint_cubes_routes, get_cubes
+from templates.cubes.cubes import bluprint_cubes_routes
 from templates.guest_wifi.guest_wify import bluprint_guest_wifi_routes
 from templates.organizations.organizations import bluprint_organizations_routes
 from templates.knowledge.notes.notes import bluprint_notes_routes
@@ -228,6 +228,10 @@ with app.app_context():
     from migrate_database import apply_sql_migrations
     apply_sql_migrations(app)
     db.create_all()
+    from templates.password_manager.operational_migration import migrate_operational_secrets
+    migrate_operational_secrets()
+    from templates.password_manager.attachment_crypto import migrate_attachments
+    migrate_attachments()
     init_db(app)
     from templates.checklist.checklist import init_checklist_db, import_initial_checklist_data
     init_checklist_db()

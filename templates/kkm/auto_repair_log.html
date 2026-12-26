@@ -19,7 +19,7 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5">
-                {% if can_manage_kkm %}<button @click="showSettings = !showSettings"
+                {% if can_operate_kkm %}<button @click="showSettings = !showSettings"
                         class="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-indigo-700/50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-sm">
                     <span>⚙️</span> <span x-text="showSettings ? 'Скрыть настройки' : 'Параметры авторемонта'"></span>
                 </button>{% endif %}
@@ -102,10 +102,10 @@
                             </div>
                         </label>
                         <label class="flex items-start gap-2.5 cursor-pointer">
-                            <input type="radio" value="toggle_units" x-model="settings.repair_method" class="mt-0.5 bg-gray-800 border-gray-700 text-indigo-600 focus:ring-0">
+                            <input type="radio" value="toggle_units" disabled x-model="settings.repair_method" class="mt-0.5 bg-gray-800 border-gray-700 text-indigo-600 focus:ring-0">
                             <div>
                                 <span class="font-bold text-gray-200">Переподключение портов</span>
-                                <p class="text-[11px] text-gray-500">Вызов /StopUnits → пауза 10с → /StartUnits</p>
+                                <p class="text-[11px] text-gray-500">Только ручная операция (не используется авторемонтом)</p>
                             </div>
                         </label>
                     </div>
@@ -135,7 +135,7 @@
             </div>
 
             <div class="flex justify-end pt-2">
-                {% if can_manage_kkm %}<button @click="saveSettings()"
+                {% if can_operate_kkm %}<button @click="saveSettings()"
                         :disabled="savingSettings"
                         class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-lg shadow-indigo-500/20 disabled:opacity-50">
                     <span x-text="savingSettings ? 'Сохранение...' : '💾 Сохранить параметры авторемонта'"></span>
@@ -362,13 +362,15 @@ function autoRepairLogApp() {
         },
 
         async saveSettings() {
+            if (this.settings.auto_repair && !confirm('Разрешить авторемонт только для утверждённых адресов ККМ?')) return;
             this.savingSettings = true;
             try {
                 const res = await fetch('/kkm/api/settings', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(this.settings)
+                    headers: { 'Content-Type': 'application/json', 'X-KKM-CSRF': document.querySelector('meta[name="kkm-csrf"]')?.content || '' },
+                    body: JSON.stringify({...this.settings, confirm_auto_repair: this.settings.auto_repair})
                 });
+                if (!res.ok) { await this.fetchSettings(); throw new Error(); }
                 if (res.ok) {
                     alert('Параметры авторемонта успешно сохранены!');
                 }

@@ -68,7 +68,7 @@ function dashboard() {
         // ==========================================
         // 5. ФОРМЫ (ОБЪЕКТЫ И ЧЕКИ КОРРЕКЦИИ)
         // ==========================================
-        editForm: { id: null, city: '', name: '', host: '', port: 50578, user: 'Admin', password: '', legal_entity: '', address: '', atol_subscription: '', kkt_sn_manual: '' },
+        editForm: { id: null, city: '', name: '', host: '', port: 50578, scheme: 'https', user: 'Admin', password: '', legal_entity: '', address: '', atol_subscription: '', kkt_sn_manual: '' },
         correctionForm: {
             TypeCheck: '2',
             CorrectionType: '0',
@@ -126,8 +126,8 @@ function dashboard() {
                 const data = await res.json();
                 if (data) {
                     this.settings = Object.assign({}, this.settings, data);
-                    this.pollInterval = data.poll_interval || 300;
-                    this.globalPollInterval = data.poll_interval || 300;
+                    this.pollInterval = data.poll_interval ?? 300;
+                    this.globalPollInterval = data.poll_interval ?? 300;
                 }
             } catch (e) {
                 console.error("Ошибка загрузки настроек:", e);
@@ -138,9 +138,10 @@ function dashboard() {
             try {
                 const response = await fetch('/kkm/api/settings', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(this.settings)
+                    headers: { 'Content-Type': 'application/json', 'X-KKM-CSRF': this.csrf() },
+                    body: JSON.stringify({...this.settings, confirm_auto_repair: this.confirmAutoRepair === true})
                 });
+                this.confirmAutoRepair = false;
                 if (!response.ok) throw new Error();
             } catch (e) {
                 await this.fetchSettings();
@@ -160,7 +161,16 @@ function dashboard() {
             await this.saveSettings();
         },
 
+        csrf() {
+            return document.querySelector('meta[name="kkm-csrf"]')?.content || '';
+        },
+
         async toggleAutoRepair() {
+            if (this.settings.auto_repair && !confirm('Разрешить автоматический перезапуск только для явно утверждённых адресов ККМ?')) {
+                this.settings.auto_repair = false;
+                return;
+            }
+            this.confirmAutoRepair = this.settings.auto_repair;
             await this.saveSettings();
         },
 
@@ -262,7 +272,7 @@ function dashboard() {
                     : '';
                 this.objects = rawObjs.map(o => ({
                     ...o,
-                    loading: true,
+                    loading: false,
                     online: false,
                     in_repair: false,
                     version: 'N/A',
@@ -276,41 +286,38 @@ function dashboard() {
             }
         },
 
-        pollAllObjectsProgressive(force = false) {
+        async pollAllObjectsProgressive(force = false) {
+            if (this.batchPolling) return;
             this.batchPolling = true;
-            const total = this.objects.length;
-            if (total === 0) {
-                this.batchPolling = false;
-                return;
-            }
-
-            // Страховочный таймаут 20 сек (кнопка никогда не зависнет)
-            const safetyTimer = setTimeout(() => {
-                this.batchPolling = false;
-                this.objects.forEach(o => o.loading = false);
-            }, 20000);
-
-            const promises = this.objects.map(obj => {
-                obj.loading = true;
-                const url = `/kkm/api/object/${obj.id}/status` + (force ? '?force=true' : '');
-
-                return fetch(url)
-                    .then(res => res.json())
-                    .then(data => {
-                        Object.assign(obj, data);
-                        obj.loading = false;
-                    })
-                    .catch(() => {
-                        obj.online = false;
-                        obj.error = "Ошибка связи";
-                        obj.loading = false;
+            const objects = [...this.objects];
+            try {
+                for (let i = 0; i < objects.length; i += 10) {
+                    const batch = objects.slice(i, i + 10);
+                    const params = new URLSearchParams();
+                    batch.forEach(obj => {
+                        params.append('id', obj.id);
+                        obj.loading = true;
                     });
-            });
-
-            Promise.allSettled(promises).finally(() => {
-                clearTimeout(safetyTimer);
+                    if (force) params.set('force', 'true');
+                    try {
+                        const res = await fetch('/kkm/api/status?' + params.toString());
+                        if (!res.ok) throw new Error();
+                        const data = await res.json();
+                        const byId = new Map(data.map(item => [item.id, item]));
+                        batch.forEach(obj => {
+                            const result = byId.get(obj.id);
+                            if (result) Object.assign(obj, result);
+                            else { obj.online = null; obj.error = 'Объект не найден'; }
+                        });
+                    } catch (e) {
+                        batch.forEach(obj => { obj.online = null; obj.error = 'Опрос не завершён'; });
+                    } finally {
+                        batch.forEach(obj => { obj.loading = false; });
+                    }
+                }
+            } finally {
                 this.batchPolling = false;
-            });
+            }
         },
 
         async pollSingleObject(obj, force = false) {
@@ -318,10 +325,11 @@ function dashboard() {
             try {
                 const url = `/kkm/api/object/${obj.id}/status` + (force ? '?force=true' : '');
                 const res = await fetch(url);
+                if (!res.ok) throw new Error();
                 const data = await res.json();
                 Object.assign(obj, data);
             } catch (e) {
-                obj.online = false;
+                obj.online = null;
                 obj.error = "Ошибка связи";
             } finally {
                 obj.loading = false;
@@ -503,8 +511,8 @@ function dashboard() {
 
         // Ссылка с авто-авторизацией
         getKkmWebUrl(obj) {
-            if (!obj || !obj.host) return '#';
-            return `http://${obj.host}:${obj.port || 50578}/`;
+            if (!obj || !obj.host || obj.connection_error || obj.blocked || !/^[0-9.]+$/.test(obj.host)) return '#';
+            return `${obj.scheme === 'https' ? 'https' : 'http'}://${obj.host}:${obj.port || 50578}/`;
         },
 
         // ==========================================
@@ -722,7 +730,7 @@ function dashboard() {
         },
 
         resetForm() {
-            this.editForm = { id: null, city: '', name: '', host: '', port: 50578, user: 'Admin', password: '', legal_entity: '', address: '', atol_subscription: '', kkt_sn_manual: '' };
+            this.editForm = { id: null, city: '', name: '', host: '', port: 50578, scheme: 'https', user: 'Admin', password: '', legal_entity: '', address: '', atol_subscription: '', kkt_sn_manual: '' };
         },
 
         editObject(item) {
@@ -1037,7 +1045,7 @@ function dashboard() {
 
             obj.loading = true;
             try {
-                const res = await fetch(`/kkm/api/object/${obj.id}/toggle-all?state=${state}`, { method: 'POST' });
+                const res = await fetch(`/kkm/api/object/${obj.id}/toggle-all?state=${state}`, { method: 'POST', headers: {'X-KKM-CSRF': this.csrf()} });
                 const data = await res.json();
                 if (data.success) {
                     await this.pollSingleObject(obj, true);
@@ -1055,7 +1063,7 @@ function dashboard() {
             if (!confirm(`Вы действительно хотите ПЕРЕЗАПУСТИТЬ KKM Server на объекте ${obj.name}?`)) return;
             obj.loading = true;
             try {
-                const res = await fetch(`/kkm/api/object/${obj.id}/reboot`, { method: 'POST' });
+                const res = await fetch(`/kkm/api/object/${obj.id}/reboot`, { method: 'POST', headers: {'X-KKM-CSRF': this.csrf()} });
                 const data = await res.json();
                 if (data.success) {
                     alert(`Команда перезапуска отправлена на ${obj.name}`);

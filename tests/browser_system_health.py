@@ -28,7 +28,7 @@ def main():
 
     def snapshot():
         return {'services': [dict(name=name, state='unchecked', level='secondary', title='Не проверено', detail='Synthetic only')
-                             for name in ('DB', 'Watchdog', 'Registry', 'Poller', 'Guacamole', 'Backup')],
+                             for name in ('DB', 'Watchdog', 'Registry', 'Poller', 'Guacamole', 'Backup', 'Restore', 'App storage', 'Uploads', 'Backup disk', 'DB volume')],
                 'warning_count': 0, 'gateway_check': fixture['gateway_check'], 'checked_at': 'Fixture'}
 
     monitoring.health_snapshot = snapshot

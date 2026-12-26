@@ -16,7 +16,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from templates.base.database_helper import db
 from templates.base.module_registry import is_module_enabled
 from templates.devices.remote import gateway_settings
-from templates.monitoring.backups import backup_status
+from templates.monitoring.backups import backup_status, restore_status
+from templates.monitoring.storage import application_storage, host_storage
 from templates.monitoring.health_state import availability_worker, kkm_worker, status
 
 
@@ -116,7 +117,10 @@ def health_snapshot():
     backup = backup_status()
     backup_card = status('Резервная копия PostgreSQL', backup['state'],
                          backup['level'], backup['title'], backup['detail'])
-    services = [database, watchdog, registry, poller, gateway, backup_card]
+    restore = restore_status()
+    restore_card = status('Пробное восстановление PostgreSQL', restore['state'], restore['level'], restore['title'], restore['detail'])
+    services = [database, watchdog, registry, poller, gateway, backup_card, restore_card,
+                *application_storage(), *host_storage()]
     warning_count = sum(item['level'] in ('danger', 'warning') for item in services)
     return {'services': services, 'warning_count': warning_count,
             'gateway_check': check_gateway, 'checked_at': datetime.now(timezone.utc).strftime('%d.%m.%Y %H:%M:%S UTC')}

@@ -20,7 +20,7 @@ from flask import (
     url_for,
 )
 from sqlalchemy import func, or_
-from sqlalchemy.orm import contains_eager
+from sqlalchemy.orm import contains_eager, joinedload
 
 from logger import logger
 from models import (
@@ -37,6 +37,7 @@ from models import (
 )
 from templates.auth.session_security import browser_csrf_token
 from templates.base.database_helper import db
+from templates.base.list_pagination import list_page
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import (
     ALL_ORGANIZATIONS,
@@ -141,10 +142,7 @@ def devices():
     if type_filter:
         query = query.filter(Device.type == type_filter)
 
-    page_number = request.args.get('page', 1, type=int)
-    pagination = query.order_by(Device.name, Device.id).paginate(
-        page=max(page_number or 1, 1), per_page=25, error_out=False,
-    )
+    pagination = list_page(query.options(joinedload(Device.organization)).order_by(Device.name, Device.id))
     perms = get_current_user_permissions()
     return render_template(
         'devices/devices.html', devices=pagination.items, pagination=pagination,

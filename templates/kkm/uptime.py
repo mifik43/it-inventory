@@ -18,27 +18,43 @@ CACHE_TTL = 90
 _cache = {}
 _cache_lock = threading.Lock()
 _write_lock = threading.Lock()
+MAX_MONTHLY_BYTES = 50 * 1024 * 1024
+_last_write = {}
 
 
 def record_snapshot(obj, result):
     now = datetime.now()
     online = result.get('online')
+    if online is None:
+        return
     error = ''
     if not online:
         error = result.get('error') or next(
             (d['Error'] for d in result.get('devices', []) if d.get('Error')), 'Сервер офлайн')
     row = [
-        now.isoformat(timespec='seconds'), obj['id'], f"{obj['city']} - {obj['name']}",
-        'online' if online else 'offline', result.get('uptime', ''), str(error).replace('\n', ' '),
+        now.isoformat(timespec='seconds'), obj['id'], f"{obj['city']} - {obj['name']}"[:512],
+        'online' if online else 'offline', result.get('uptime', ''), str(error).replace('\n', ' ')[:512],
     ]
     try:
         with _write_lock:
+            # Persistent history already exists; cap new writes without deleting
+            # old user history. Coalesce rapid refreshes per object.
+            timestamp = time.monotonic()
+            key = (str(UPTIME_DIR), obj['id'])
+            if timestamp - _last_write.get(key, -60) < 30:
+                return
             UPTIME_DIR.mkdir(parents=True, exist_ok=True)
-            with (UPTIME_DIR / f'{now:%Y-%m}.csv').open('a', encoding='utf-8', newline='') as stream:
+            path = UPTIME_DIR / f'{now:%Y-%m}.csv'
+            if path.exists() and path.stat().st_size >= MAX_MONTHLY_BYTES:
+                return
+            with path.open('a', encoding='utf-8', newline='') as stream:
                 writer = csv.writer(stream)
                 if stream.tell() == 0:
                     writer.writerow(['ts', 'obj_id', 'obj_name', 'status', 'server_uptime', 'last_error'])
                 writer.writerow(row)
+                _last_write[key] = timestamp
+                if len(_last_write) > 20000:
+                    _last_write.clear()
     except OSError:
         logging.getLogger(__name__).exception('Не удалось записать доступность ККМ')
 

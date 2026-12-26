@@ -7,7 +7,7 @@ from flask import current_app, session
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
-from models import LoginSession, User, db
+from models import LoginSession, MfaChallenge, User, db
 
 
 def now():
@@ -53,6 +53,7 @@ def revoke_user_sessions(user_id):
     db.session.query(User.id).filter_by(id=user_id).with_for_update().first()
     tokens = {x[0] for x in db.session.query(LoginSession.token_hash).filter_by(user_id=user_id)}
     LoginSession.query.filter_by(user_id=user_id).delete(synchronize_session=False)
+    MfaChallenge.query.filter_by(user_id=user_id).delete(synchronize_session=False)
     db.session.info.setdefault('revoked_login_tokens', set()).update(tokens)
     from templates.chat.chat_models import ChatPushSubscription
     ChatPushSubscription.query.filter_by(user_id=user_id).delete(synchronize_session=False)

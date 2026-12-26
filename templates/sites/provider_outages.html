@@ -1,0 +1,43 @@
+{% extends 'sites/base.html' %}
+{% block title %}Простои интернет-каналов{% endblock %}
+{% block site_content %}
+<a href="{{ url_for('sites.manager_report') }}">← Отчёт руководителя</a>
+<h1 class="h3 my-3">Простои интернет-каналов</h1>
+<p class="text-muted">Ручные наблюдения по конкретной записи провайдера/канала. Указывайте фактическое время в UTC. Это не автоматический мониторинг и не измеренный SLA. Причина «Подтверждена провайдером» допустима только при наличии подтверждения от оператора.</p>
+{% if can_manage %}
+<section class="card p-3 mb-3">
+<h2 class="h5">Зарегистрировать недоступность</h2>
+{% for provider in providers %}
+<details class="border-bottom py-2"><summary>{{ provider.name }} · {{ provider.object_location }}</summary>
+<form method="post" class="d-flex flex-wrap gap-2 align-items-end mt-2" action="{{ url_for('sites.open_provider_outage', provider_id=provider.id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_keys[provider.id] }}">
+<label>Начало наблюдения (UTC)<input type="datetime-local" class="form-control" name="started_at" required value="{{ now.strftime('%Y-%m-%dT%H:%M') }}"></label>
+<label>Причина<select class="form-select" name="cause"><option value="unknown">Не установлена</option><option value="provider_confirmed">Подтверждена провайдером</option></select></label>
+<label class="form-check-label"><input type="checkbox" class="form-check-input" name="evidence" value="yes"> Есть подтверждение провайдера</label>
+<button class="btn btn-warning">Зарегистрировать</button>
+</form>
+</details>
+{% else %}<p>Нет доступных каналов.</p>{% endfor %}
+</section>
+{% endif %}
+<section class="card p-3 mb-3"><h2 class="h5">Открытые простои</h2>
+{% for row in active %}
+<div class="border-bottom py-3"><strong>{{ row.provider_name }}</strong> · начало {{ row.started_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ 'Подтверждена провайдером' if row.cause == 'provider_confirmed' else 'Причина не установлена' }}
+{% if can_manage %}
+<form method="post" action="{{ url_for('sites.close_provider_outage', outage_id=row.id) }}" class="d-flex gap-2 flex-wrap align-items-end mt-2">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label>Восстановление (UTC)<input class="form-control" type="datetime-local" name="ended_at" value="{{ now.strftime('%Y-%m-%dT%H:%M') }}" required></label>
+<label>Причина<select class="form-select" name="cause"><option value="unknown">Не установлена</option><option value="provider_confirmed" {% if row.cause == 'provider_confirmed' %}selected{% endif %}>Подтверждена провайдером</option></select></label>
+<label><input class="form-check-input" type="checkbox" name="evidence" value="yes"> Есть подтверждение провайдера</label>
+<button class="btn btn-success">Зафиксировать восстановление</button>
+</form>
+{% endif %}
+</div>
+{% else %}<p class="text-muted">Нет открытых записей. Это не подтверждает доступность каналов.</p>{% endfor %}
+</section>
+<section class="card p-3"><h2 class="h5">История наблюдений</h2>
+{% for row in history.items %}<div class="border-bottom py-2"><strong>{{ row.provider_name }}</strong> · {{ row.started_at.strftime('%d.%m.%Y %H:%M') }} – {{ row.ended_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ '%.1f'|format((row.ended_at-row.started_at).total_seconds()/60) }} мин · {{ 'Подтверждена провайдером' if row.cause == 'provider_confirmed' else 'Причина не установлена' }}</div>
+{% else %}<p class="text-muted">Нет завершённых записей.</p>{% endfor %}
+<div class="d-flex gap-3 mt-2">{% if history.has_prev %}<a href="{{ url_for('sites.provider_outages', page=history.prev_num) }}">← Назад</a>{% endif %}{% if history.has_next %}<a href="{{ url_for('sites.provider_outages', page=history.next_num) }}">Далее →</a>{% endif %}</div>
+</section>
+{% endblock %}

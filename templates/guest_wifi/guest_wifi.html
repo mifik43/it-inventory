@@ -3,14 +3,15 @@
 
 {% block title %}Гостевой WiFi{% endblock %}
 
+{% from 'base/list_pagination.html' import controls, size_selector %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-4">
     <h2><i class="bi bi-router me-2"></i>Гостевой WiFi</h2>
-    <div>
+    <div class="d-flex flex-wrap gap-2">
         <a href="{{ url_for('guest_wifi.export_guest_wifi') }}" class="btn btn-success me-2">
             <i class="bi bi-download"></i> Экспорт в Excel
         </a>
-        <a href="{{ url_for('guest_wifi.import_guest_wifi') }}" class="btn btn-primary me-2">
+        {% if can_manage %}<a href="{{ url_for('guest_wifi.import_guest_wifi') }}" class="btn btn-primary me-2">
             <i class="bi bi-upload"></i> Импорт из Excel
         </a>
         <a href="{{ url_for('guest_wifi.download_wifi_template_route') }}" class="btn btn-info me-2">
@@ -18,21 +19,17 @@
         </a>
         <a href="{{ url_for('guest_wifi.add_guest_wifi') }}" class="btn btn-primary">
             <i class="bi bi-plus-circle"></i> Добавить WiFi
-        </a>
+        </a>{% endif %}
     </div>
 </div>
-<!-- Поиск -->
-<div class="row mb-3">
-    <div class="col-md-6">
-        <form class="d-flex" action="{{ url_for('guest_wifi.guest_wifi_search') }}" method="GET">
-            <input type="text" name="q" class="form-control me-2" placeholder="Поиск по городу, организации..." value="{{ search_query or '' }}">
-            <button type="submit" class="btn btn-outline-secondary">
-                <i class="bi bi-search"></i>
-            </button>
-        </form>
-    </div>
-</div>
-
+<form method="get" action="{{ url_for('guest_wifi.guest_wifi') }}" class="row g-2 mb-4">
+    <div class="col-12 col-lg-5"><label class="visually-hidden" for="wifi-search">Поиск Wi-Fi</label><input id="wifi-search" type="search" maxlength="100" name="q" class="form-control" value="{{ search_query }}" placeholder="Поиск по городу, организации, SSID или контакту…"></div>
+    <div class="col-6 col-lg-2"><label class="visually-hidden" for="wifi-city">Город</label><select class="form-select" id="wifi-city" name="city"><option value="">Все города</option>{% for city in cities %}<option value="{{ city }}" {% if city_filter == city %}selected{% endif %}>{{ city }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-lg-2"><label class="visually-hidden" for="wifi-status">Статус</label><select class="form-select" id="wifi-status" name="status"><option value="">Все статусы</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-lg-2">{{ size_selector(pagination.per_page) }}</div>
+    <div class="col-12 d-flex gap-2"><button class="btn btn-outline-primary">Применить</button><a href="{{ url_for('guest_wifi.guest_wifi') }}" class="btn btn-outline-secondary">Сбросить</a></div>
+</form>
+<p class="small text-muted">Статистика по всем отфильтрованным записям. Экспорт учитывает текущие права доступа, не фильтры страницы.</p>
 <!-- Статистика -->
 <div class="row mb-4">
     <div class="col-md-3">
@@ -41,7 +38,7 @@
                 <div class="d-flex align-items-center">
                     <i class="bi bi-wifi fs-3 me-3"></i>
                     <div>
-                        <h4 class="mb-0">{{ wifi_list|length }}</h4>
+                        <h4 class="mb-0">{{ stats[0] }}</h4>
                         <small>Всего точек</small>
                     </div>
                 </div>
@@ -54,7 +51,7 @@
                 <div class="d-flex align-items-center">
                     <i class="bi bi-check-circle fs-3 me-3"></i>
                     <div>
-                        <h4 class="mb-0">{{ wifi_list|selectattr('status', 'equalto', 'Активен')|list|length }}</h4>
+                        <h4 class="mb-0">{{ stats[1] }}</h4>
                         <small>Активных</small>
                     </div>
                 </div>
@@ -67,7 +64,7 @@
                 <div class="d-flex align-items-center">
                     <i class="bi bi-pause-circle fs-3 me-3"></i>
                     <div>
-                        <h4 class="mb-0">{{ wifi_list|selectattr('status', 'equalto', 'Неактивен')|list|length }}</h4>
+                        <h4 class="mb-0">{{ stats[2] }}</h4>
                         <small>Неактивных</small>
                     </div>
                 </div>
@@ -80,7 +77,7 @@
                 <div class="d-flex align-items-center">
                     <i class="bi bi-currency-ruble fs-3 me-3"></i>
                     <div>
-        <h4 class="mb-0">{{ "%.2f"|format(wifi_list|rejectattr('price', 'none')|sum(attribute='price')|float) }}</h4>
+        <h4 class="mb-0">{{ "%.2f"|format(stats[3]|float) }}</h4>
                         <small>Общая стоимость</small>
                     </div>
                 </div>
@@ -125,8 +122,8 @@
                         <td>
                             {% if wifi.ssid %}
                             <code>{{ wifi.ssid }}</code>
-                            {% if wifi.password %}
-                            <br><small class="text-muted">Пароль: {{ wifi.password }}</small>
+                            {% if wifi.password_encrypted %}
+                            <br><small class="text-muted">Пароль сохранён</small>
                             {% endif %}
                             {% else %}
                             <span class="text-muted">-</span>
@@ -152,14 +149,14 @@
                                 <a href="#" class="btn btn-outline-info" data-bs-toggle="modal" data-bs-target="#wifiModal{{ wifi.id }}">
                                     <i class="bi bi-eye"></i>
                                 </a>
-                                <a href="{{ url_for('guest_wifi.edit_guest_wifi', wifi_id=wifi.id) }}" class="btn btn-outline-primary">
+                                {% if can_manage %}<a href="{{ url_for('guest_wifi.edit_guest_wifi', wifi_id=wifi.id) }}" class="btn btn-outline-primary">
                                     <i class="bi bi-pencil"></i>
                                 </a>
                                 <form method="POST" action="{{ url_for('guest_wifi.delete_guest_wifi', wifi_id=wifi.id) }}" class="d-inline"
                                       data-confirm="Удалить гостевой WiFi для {{ wifi.city }}?" onsubmit="return confirm(this.dataset.confirm)">
                                     {% include 'base/browser_csrf_input.html' %}
                                     <button type="submit" class="btn btn-outline-danger"><i class="bi bi-trash"></i></button>
-                                </form>
+                                </form>{% endif %}
                             </div>
 
                             <!-- Modal -->
@@ -192,7 +189,7 @@
                                                 <div class="col-md-6">
                                                     <h6>Техническая информация</h6>
                                                     <p><strong>SSID:</strong> {{ wifi.ssid or '-' }}</p>
-                                                    <p><strong>Пароль:</strong> {{ wifi.password or '-' }}</p>
+                                                    <p><strong>Пароль:</strong> {% if wifi.password_encrypted %}<button type="button" class="btn btn-sm btn-outline-secondary operational-reveal" data-reveal-url="{{ url_for('guest_wifi.reveal_wifi_password', wifi_id=wifi.id) }}">Показать</button><span class="operational-secret" hidden></span>{% else %}—{% endif %}</p>
                                                     <p><strong>IP диапазон:</strong> {{ wifi.ip_range or '-' }}</p>
                                                     <p><strong>Скорость:</strong> {{ wifi.speed or '-' }}</p>
                                                 </div>
@@ -251,4 +248,8 @@
         </div>
     </div>
 </div>
+{{ controls(pagination, 'guest_wifi.guest_wifi', {'q': search_query, 'city': city_filter, 'status': status_filter, 'per_page': pagination.per_page}, 'Точки Wi-Fi') }}
 {% endblock %}
+
+
+{% block scripts %}{{ super() }}<script defer src="{{ url_for('static', filename='js/operational-reveal.js') }}"></script>{% endblock %}

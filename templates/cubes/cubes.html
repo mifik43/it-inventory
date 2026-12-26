@@ -1,21 +1,23 @@
 {% extends "base/base.html" %}
 
+{% from 'base/list_pagination.html' import controls, size_selector %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-4">
     <h2>Программное обеспечение</h2>
-    
-        <a href="{{ url_for('cubes.add_cube') }}" class="btn btn-primary">Добавить программу</a>
-    
-</div>
-
-<form method="GET" action="{{ url_for('cubes.cube_search') }}" class="mb-4">
-    <div class="input-group">
-        <input type="text" name="q" class="form-control" placeholder="Поиск по названию, лицензии, договору, объекту или контактному лицу..." 
-               value="{{ search_query or '' }}">
-        <button class="btn btn-outline-secondary" type="submit">Найти</button>
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('export_data', data_type='cubes.cubes') }}" class="btn btn-success"><i class="bi bi-download"></i> Экспорт в Excel</a>
+        {% if can_manage %}<a href="{{ url_for('import_data', data_type='cubes.cubes') }}" class="btn btn-outline-primary"><i class="bi bi-upload"></i> Импорт из Excel</a>
+        <a href="{{ url_for('cubes.add_cube') }}" class="btn btn-primary"><i class="bi bi-plus-circle"></i> Добавить программу</a>{% endif %}
     </div>
+</div>
+<form method="get" action="{{ url_for('cubes.cubes') }}" class="row g-2 mb-4">
+    <div class="col-12 col-lg-5"><label class="visually-hidden" for="cube-search">Поиск программ</label><input id="cube-search" name="q" type="search" maxlength="100" class="form-control" value="{{ search_query }}" placeholder="Название, тип лицензии, договор или объект…"></div>
+    <div class="col-6 col-lg-2"><label class="visually-hidden" for="cube-city">Город</label><select id="cube-city" name="city" class="form-select"><option value="">Все города</option>{% for city in cities %}<option value="{{ city }}" {% if city_filter == city %}selected{% endif %}>{{ city }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-lg-2"><label class="visually-hidden" for="cube-status">Статус</label><select id="cube-status" name="status" class="form-select"><option value="">Все статусы</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-lg-2">{{ size_selector(pagination.per_page) }}</div>
+    <div class="col-12 d-flex gap-2"><button class="btn btn-outline-primary">Применить</button><a href="{{ url_for('cubes.cubes') }}" class="btn btn-outline-secondary">Сбросить</a></div>
 </form>
-
+<p class="small text-muted">Статистика по всем отфильтрованным записям. Экспорт учитывает текущие права доступа, не фильтры страницы.</p>
 <div class="table-responsive">
     <table class="table table-striped">
         <thead>
@@ -30,7 +32,7 @@
                 <th>Город</th>
                 <th>Статус</th>
                 <th>Контакты</th>
-                    <th>Действия</th>
+                    {% if can_manage %}<th>Действия</th>{% endif %}
             </tr>
         </thead>
         <tbody>
@@ -39,7 +41,7 @@
                 <td>
                     <strong>{{ cube.name }}</strong>
                     {% if cube.notes %}
-                        <br><small class="text-muted">{{ cube.notes }}</small>
+                        <br><small class="text-muted">{{ cube.notes|truncate(200, true) }}</small>
                     {% endif %}
                 </td>
                 <td>{{ cube.software_type }}</td>
@@ -47,8 +49,8 @@
                     <span class="badge bg-secondary">{{ cube.license_type }}</span>
                 </td>
                 <td>
-                    {% if cube.license_key %}
-                        <strong>Ключ:</strong> {{ cube.license_key }}<br>
+                    {% if cube.license_key_encrypted %}
+                        <strong>Ключ:</strong> <button type="button" class="btn btn-sm btn-outline-secondary operational-reveal" data-reveal-url="{{ url_for('cubes.reveal_license', cube_id=cube.id) }}">Показать</button><span class="operational-secret" hidden></span><br>
                     {% endif %}
                     {% if cube.contract_number %}
                         <strong>Дог.:</strong> {{ cube.contract_number }}
@@ -93,37 +95,24 @@
                         ✉️ {{ cube.email }}
                     {% endif %}
                 </td>
-                    <td>
+                    {% if can_manage %}<td>
                         <a href="{{ url_for('cubes.edit_cube', cube_id=cube.id) }}" class="btn btn-sm btn-outline-primary">Редактировать</a>
                         <form method="POST" action="{{ url_for('cubes.delete_cube', cube_id=cube.id) }}" class="d-inline"
                               data-confirm="Удалить программу?" onsubmit="return confirm(this.dataset.confirm)">
                             {% include 'base/browser_csrf_input.html' %}
                             <button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button>
                         </form>
-                    </td>
+                    </td>{% endif %}
             </tr>
             {% else %}
             <tr>
-                <td  class="text-center">Программа не найдены</td>
+                <td colspan="{{ 11 if can_manage else 10 }}" class="text-center text-muted py-4">Программы не найдены</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <h2><i class="bi bi-box me-2"></i>Программы</h2>
-    <div>
-        <a href="{{ url_for('export_data', data_type='cubes.cubes') }}" class="btn btn-success me-2">
-            <i class="bi bi-download"></i> Экспорт в Excel
-        </a>
-        <a href="{{ url_for('import_data', data_type='cubes.cubes') }}" class="btn btn-primary me-2">
-            <i class="bi bi-upload"></i> Импорт из Excel
-        </a>
-        <a href="{{ url_for('cubes.add_cube') }}" class="btn btn-primary">
-            <i class="bi bi-plus-circle"></i> Добавить программу
-        </a>
-    </div>
-</div>
+{{ controls(pagination, 'cubes.cubes', {'q': search_query, 'city': city_filter, 'status': status_filter, 'per_page': pagination.per_page}, 'Программы') }}
 <!-- Статистика по программам -->
 <div class="row mt-5">
     <div class="col-md-6">
@@ -133,10 +122,10 @@
             </div>
             <div class="card-body">
                 <ul class="list-unstyled">
-                    <li><strong>Всего программ:</strong> {{ cubes|length }}</li>
-                    <li><strong>Активных:</strong> {{ cubes|selectattr('status', 'equalto', 'Активен')|list|length }}</li>
+                    <li><strong>Всего программ:</strong> {{ stats[0] }}</li>
+                    <li><strong>Активных:</strong> {{ stats[1] }}</li>
                     <li><strong>Общая стоимость:</strong> 
-                        {{ "₽{:,.2f}".format(cubes|rejectattr('price', 'none')|sum(attribute='price')).replace(',', ' ') }}
+                        {{ "₽{:,.2f}".format(stats[2]).replace(',', ' ') }}
                     </li>
                 </ul>
             </div>
@@ -144,3 +133,5 @@
     </div>
 </div>
 {% endblock %}
+
+{% block scripts %}{{ super() }}<script defer src="{{ url_for('static', filename='js/operational-reveal.js') }}"></script>{% endblock %}

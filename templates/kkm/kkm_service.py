@@ -6,11 +6,18 @@ import glob
 import queue
 import threading
 import datetime
-import httpx
+import hashlib
+from concurrent.futures import Future, ThreadPoolExecutor
+from flask import current_app, has_app_context
+from models import User, db
+from templates.base.module_registry import is_module_enabled
+from templates.roles.database_roles import read_roles_for_user
+from templates.roles.permissions import Permissions as P, Role
+from .kkm_networks import DestinationDenied, connection_url, equipment_request, journal
 from html.parser import HTMLParser
 
 from templates.kkm.kkm_config import (
-    load_objects, load_server_settings,
+    load_objects, get_object_by_id, load_server_settings,
     atomic_save_json, LOG_DIR as KKM_LOG_DIR, DEVICES_CACHE_FILE, BASE_DIR
 )
 from templates.kkm.kkm_logger import (
@@ -34,11 +41,13 @@ GLOBAL_SETTINGS = load_server_settings()
 REPAIR_LOCK = threading.Lock()
 ACTIVE_REPAIR_THREADS = set()
 
-# Единый долгоживущий HTTP-клиент с пулом Keep-Alive соединений
-HTTP_CLIENT = httpx.Client(
-    timeout=httpx.Timeout(connect=3.5, read=5.0, write=3.5, pool=5.0),
-    limits=httpx.Limits(max_keepalive_connections=30, max_connections=60, keepalive_expiry=30.0)
-)
+# Shared, bounded process-wide poll capacity across page requests and background cycles.
+POLL_LOCK = threading.Lock()
+POLL_SLOTS = threading.BoundedSemaphore(10)
+POLL_POOL = ThreadPoolExecutor(max_workers=10, thread_name_prefix='kkm-poll')
+IN_FLIGHT = {}
+FORCE_COOLDOWN = 3
+MAX_REPAIR_THREADS = 2
 
 # --- РАБОТА С JSON-КЭШЕМ ТОПОЛОГИИ ОБОРУДОВАНИЯ ---
 def load_devices_cache():
@@ -242,11 +251,11 @@ def parse_html_table(html_content: str):
     return parser.rows
 
 # --- ОПРОС НЕФИСКАЛЬНЫХ УСТРОЙСТВ (СБЕРБАНК / ПРИНТЕРЫ) ---
-def fetch_unit_status_html(host: str, port: int, num_device: int, auth, obj_title: str = ""):
-    url = f"http://{host}:{port}/UnitSettings/{num_device}"
+def fetch_unit_status_html(obj, num_device: int, obj_title: str = ""):
+    path = f"/UnitSettings/{num_device}"
     t0 = time.time()
     try:
-        res = HTTP_CLIENT.get(url, auth=auth, timeout=3.5)
+        res = equipment_request(obj, "GET", path, timeout=3.5)
         elapsed_ms = int((time.time() - t0) * 1000)
         log_telemetry(f"GET /UnitSettings/{num_device} [{res.status_code}, {elapsed_ms}ms]", obj_title)
         
@@ -272,228 +281,217 @@ def fetch_unit_status_html(host: str, port: int, num_device: int, auth, obj_titl
     return None
 
 # --- ИСПРАВЛЕННЫЙ АВТОРЕМОНТ С 60-СЕКУНДНОЙ ВЕРИФИКАЦИЕЙ ---
-def process_auto_repair_logic(obj: dict, first_error_device: str, first_error_text: str, auth, is_background_poll: bool = False):
-    obj_id = obj["id"]
-    obj_title = f"{obj.get('city')} - {obj.get('name')}"
+def _fingerprint(obj):
+    # Cache only the digest, never the clear credentials in cache metadata.
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-    now = time.time()
-    max_attempts = GLOBAL_SETTINGS.get("repair_max_attempts", 2)
-    retry_interval_sec = GLOBAL_SETTINGS.get("repair_retry_interval_min", 5) * 60
-    cooldown_sec = GLOBAL_SETTINGS.get("repair_cooldown_hours", 4) * 3600
 
-    tracker = AUTO_REPAIR_TRACKER.get(obj_id, {"attempts": 0, "last_time": 0, "in_cooldown": False})
+def auto_repair_authority(obj):
+    """Check durable explicit authorization, current operator rights and rule."""
+    try:
+        settings = load_server_settings()
+        actor_id = settings.get('auto_repair_actor_id')
+        if not settings.get('auto_repair') or type(actor_id) is not int:
+            return None
+        if not is_module_enabled('kkm'):
+            return None
+        user = db.session.get(User, actor_id)
+        if not user or not user.is_active:
+            return None
+        perms = Role.get_effective_permissions(read_roles_for_user(actor_id, db=db.session))
+        if not {P.kkm_manage, P.kkm_operate, P.organizations_manage_all}.issubset(perms):
+            return None
+        current = get_object_by_id(obj['id'])
+        if current is None or _fingerprint(current) != _fingerprint(obj):
+            return None
+        connection_url(current, auto=True)
+        return actor_id, current, settings
+    except Exception:
+        # Failure to verify is not authority to reboot equipment.
+        return None
 
-    # Проверка кулдауна
-    if tracker.get("in_cooldown"):
-        elapsed = now - tracker.get("last_time", 0)
-        if elapsed < cooldown_sec:
-            rem_min = int((cooldown_sec - elapsed) // 60) + 1
-            return f" | ❌ Авторемонт не помог ({tracker.get('attempts', max_attempts)}/{max_attempts}). Кулдаун {rem_min} мин"
-        else:
-            tracker = {"attempts": 0, "last_time": 0, "in_cooldown": False}
-            AUTO_REPAIR_TRACKER[obj_id] = tracker
-            save_repair_tracker(AUTO_REPAIR_TRACKER)
 
-    # Проверка 5-минутной паузы
-    if tracker.get("attempts", 0) > 0:
-        elapsed = now - tracker.get("last_time", 0)
-        if elapsed < retry_interval_sec:
-            rem_sec = int(retry_interval_sec - elapsed)
-            rem_min = int(rem_sec // 60) + 1
-            return f" | ⏳ Ожидание повтора попытки {tracker['attempts'] + 1}/{max_attempts} (через {rem_min} мин)"
+def _repair_target_error(data, settings):
+    types = {'Эквайринговый терминал': 'repair_target_sber',
+             'Фискальный регистратор': 'repair_target_atol',
+             'Принтер чеков': 'repair_target_printer'}
+    # A missing response cannot prove hardware failure worth auto-restarting.
+    return any(d.get('Status') == 2 and settings.get(types.get(d.get('TypeDevice')))
+               and d.get('Error') != 'Нет ответа' for d in data.get('devices', []))
 
-    if not is_background_poll:
-        if obj_id in ACTIVE_REPAIR_THREADS:
-            return " | 🔧 Выполняется верификация/авторемонт..."
-        return ""
 
+def process_auto_repair_logic(obj, first_error_device, first_error_text, is_background_poll=False):
+    if not is_background_poll or not has_app_context() or not auto_repair_authority(obj):
+        return ''
+    app = current_app._get_current_object()
+    oid = obj['id']
     with REPAIR_LOCK:
-        if obj_id in ACTIVE_REPAIR_THREADS:
-            return " | 🔧 Выполняется верификация/авторемонт..."
-        ACTIVE_REPAIR_THREADS.add(obj_id)
+        now = time.time()
+        tracker = AUTO_REPAIR_TRACKER.get(oid, {'attempts': 0, 'last_time': 0})
+        if tracker.get('in_cooldown') and now - tracker.get('last_time', 0) < GLOBAL_SETTINGS.get('repair_cooldown_hours', 4)*3600:
+            return ' | Авторемонт: период ожидания.'
+        if tracker.get('in_cooldown'):
+            tracker = {'attempts': 0, 'last_time': 0}
+        if tracker.get('attempts', 0) and now - tracker.get('last_time', 0) < GLOBAL_SETTINGS.get('repair_retry_interval_min', 5)*60:
+            return ' | Авторемонт: ожидание повторной попытки.'
+        if oid in ACTIVE_REPAIR_THREADS or len(ACTIVE_REPAIR_THREADS) >= MAX_REPAIR_THREADS:
+            return ' | Авторемонт: проверка уже выполняется или заняты рабочие потоки.'
+        ACTIVE_REPAIR_THREADS.add(oid)
 
-    broadcaster.broadcast("repair_started", {"obj_id": obj_id})
-    timestamp_str = datetime.datetime.now().strftime("%d.%m.%Y %H:%M:%S")
-    method = GLOBAL_SETTINGS.get("repair_method", "reboot_server")
-
-    def run_smart_repair_thread():
+    def verify_and_repair():
+        success = False
+        attempted = False
+        actor_id = None
+        destination = None
         try:
-            log_repair(f"⏳ [Верификация]: Зафиксирован сбой ({first_error_device}). Ожидание 60 сек для подтверждения...", obj_title)
             time.sleep(60)
-
-            # Контрольный опрос через 60 сек
-            log_repair("🔍 [Верификация]: Контрольная проверка кассы...", obj_title)
-            pre_check = check_single_object_sync(obj, is_background_poll=False, force=True)
-            
-            # Если хост выключен — отменяем без накрутки
-            if not pre_check.get("online"):
-                log_repair("ℹ️ [Отмена]: Хост офлайн. Ремонт отменен.", obj_title)
-                return
-
-            target_sber = GLOBAL_SETTINGS.get("repair_target_sber", True)
-            target_atol = GLOBAL_SETTINGS.get("repair_target_atol", False)
-            target_printer = GLOBAL_SETTINGS.get("repair_target_printer", False)
-
-            still_has_error = False
-            for d in pre_check.get("devices", []):
-                d_type = d.get("TypeDevice")
-                if d.get("Status") == 2:
-                    if d_type == "Эквайринговый терминал" and target_sber:
-                        still_has_error = True
-                    elif d_type == "Фискальный регистратор" and target_atol:
-                        still_has_error = True
-                    elif d_type == "Принтер чеков" and target_printer:
-                        still_has_error = True
-
-            # КАТЕГОРИЯ 3: САМОВОССТАНОВЛЕНИЕ (ПРЕДОТВРАЩЕННЫЙ РЕСТАРТ)
-            if not still_has_error:
+            with app.app_context():
+                authority = auto_repair_authority(obj)
+                if authority is None:
+                    return
+                actor_id, fresh_obj, settings = authority
+                # Only one automatic command allowed; stopping/starting all
+                # units in two steps can leave equipment stopped on revocation.
+                if settings.get('repair_method') != 'reboot_server':
+                    return
+                pre_check = get_cached_or_fetch_status(fresh_obj, force=True)
+                if not pre_check.get('online') or not _repair_target_error(pre_check, settings):
+                    return
+            with app.app_context():
+                authority = auto_repair_authority(obj)
+                if authority is None:
+                    return
+                actor_id, fresh_obj, settings = authority
+                if settings.get('repair_method') != 'reboot_server' or not _repair_target_error(pre_check, settings):
+                    return
+                destination = connection_url(fresh_obj, auto=True)
+                # Record the operation before sending it; logging failure blocks it.
+                journal('auto_reboot', 'requested', actor_id=actor_id, object_id=oid, destination=destination)
                 with REPAIR_LOCK:
-                    AUTO_REPAIR_TRACKER.pop(obj_id, None)
+                    attempts = min(5, tracker.get('attempts', 0) + 1)
+                    max_attempts = max(1, min(5, int(settings.get('repair_max_attempts', 2))))
+                    AUTO_REPAIR_TRACKER[oid] = {'attempts': attempts, 'last_time': time.time(),
+                                                'in_cooldown': attempts >= max_attempts}
                     save_repair_tracker(AUTO_REPAIR_TRACKER)
-                
-                log_repair("✅ [Самовосстановление]: Устройство восстановилось само за 60с. Рестарт отменен.", obj_title)
-                save_repair_log_entry({
-                    "timestamp": timestamp_str,
-                    "city": obj.get("city"),
-                    "name": obj.get("name"),
-                    "host": obj.get("host"),
-                    "device": first_error_device,
-                    "initial_error": first_error_text,
-                    "attempt": f"1/{max_attempts}",
-                    "success": True,
-                    "event_type": "self_healed",  # <--- КАТЕГОРИЯ: ПРЕДОТВРАЩЕНО
-                    "result": "🛡️ Предотвращен лишний рестарт (самовосстановление за 60с)"
-                })
-                return
-
-            # НАЧИНАЕМ БОЕВОЙ РЕБУТ
-            with REPAIR_LOCK:
-                curr_att = tracker.get("attempts", 0) + 1
-                tracker["attempts"] = curr_att
-                tracker["last_time"] = time.time()
-                if curr_att >= max_attempts:
-                    tracker["in_cooldown"] = True
-                AUTO_REPAIR_TRACKER[obj_id] = tracker
-                save_repair_tracker(AUTO_REPAIR_TRACKER)
-
-            log_repair(f"🔧 [БОЕВОЙ РЕМОНТ]: Выполнение рестарта (Попытка {curr_att}/{max_attempts}, Метод: {method})...", obj_title)
-
-            if method == "reboot_server":
-                try:
-                    HTTP_CLIENT.post(f"http://{obj['host']}:{obj['port']}/RestartKkmservr", auth=auth)
-                except Exception:
-                    pass
+                attempted = True
+                response = equipment_request(fresh_obj, 'POST', '/RestartKkmservr', auto=True, operate=True)
+                success = response.status_code in (200, 302, 303)
+                journal('auto_reboot', 'sent' if success else 'rejected', actor_id=actor_id,
+                        object_id=oid, destination=destination)
+            if success:
                 time.sleep(12)
-            else:
-                log_repair("Остановка портов /StopUnits...", obj_title)
-                HTTP_CLIENT.post(f"http://{obj['host']}:{obj['port']}/StopUnits", auth=auth)
-                time.sleep(10)
-                log_repair("Запуск портов /StartUnits...", obj_title)
-                HTTP_CLIENT.post(f"http://{obj['host']}:{obj['port']}/StartUnits", auth=auth)
-                time.sleep(5)
-
-            fresh = check_single_object_sync(obj, is_background_poll=False, force=True)
-            is_recovered = (
-                fresh.get("online") == True and 
-                len(fresh.get("devices", [])) > 0 and 
-                not any(d.get("Status") == 2 for d in fresh.get("devices", []))
-            )
-
-            # КАТЕГОРИЯ 1: УСПЕШНО ПОЧИНЕНО
-            if is_recovered:
-                with REPAIR_LOCK:
-                    AUTO_REPAIR_TRACKER.pop(obj_id, None)
-                    save_repair_tracker(AUTO_REPAIR_TRACKER)
-                res_msg = f"✅ Успешно восстановлено после рестарта (попытка {curr_att}/{max_attempts})"
-                event_type = "repaired"  # <--- КАТЕГОРИЯ: РЕАЛЬНО ПОЧИНЕНО
-            
-            # КАТЕГОРИЯ 2: СБОЙ, РЕСТАРТ НЕ ПОМОГ
-            else:
-                event_type = "failed"    # <--- КАТЕГОРИЯ: АППАРАТНЫЙ СБОЙ
-                if tracker.get("in_cooldown"):
-                    res_msg = f"❌ Не помогло после {curr_att} попыток. Включен кулдаун {GLOBAL_SETTINGS.get('repair_cooldown_hours', 4)} ч."
-                else:
-                    res_msg = f"❌ Попытка {curr_att}/{max_attempts} не помогла. Повтор через {GLOBAL_SETTINGS.get('repair_retry_interval_min', 5)} мин."
-
-            save_repair_log_entry({
-                "timestamp": timestamp_str,
-                "city": obj.get("city"),
-                "name": obj.get("name"),
-                "host": obj.get("host"),
-                "device": first_error_device,
-                "initial_error": first_error_text,
-                "attempt": f"{curr_att}/{max_attempts}",
-                "success": is_recovered,
-                "event_type": event_type,
-                "result": res_msg
-            })
-            log_repair(f"Итог: {res_msg}", obj_title)
-
-        except Exception as ex:
-            log_warn(f"Исключение авторемонта: {ex}", obj_title)
+                with app.app_context():
+                    authority = auto_repair_authority(obj)
+                    if authority is not None:
+                        check = get_cached_or_fetch_status(authority[1], force=True)
+                        success = check.get('online') is True and not _repair_target_error(check, authority[2])
+                        journal('auto_reboot', 'verified' if success else 'unverified', actor_id=actor_id,
+                                object_id=oid, destination=destination)
+                        if success:
+                            with REPAIR_LOCK:
+                                AUTO_REPAIR_TRACKER.pop(oid, None)
+                                save_repair_tracker(AUTO_REPAIR_TRACKER)
+        except Exception:
+            if attempted:
+                with app.app_context():
+                    journal('auto_reboot', 'unconfirmed', actor_id=actor_id, object_id=oid, destination=destination)
+            log_warn('Авторемонт не подтверждён', oid)
         finally:
+            if attempted:
+                save_repair_log_entry({'timestamp': datetime.datetime.now().strftime('%d.%m.%Y %H:%M:%S'),
+                    'city': obj.get('city'), 'name': obj.get('name'), 'host': obj.get('host'),
+                    'event_type': 'repaired' if success else 'failed', 'success': bool(success),
+                    'result': 'Проверено' if success else 'Не подтверждено'})
             with REPAIR_LOCK:
-                ACTIVE_REPAIR_THREADS.discard(obj_id)
-            broadcaster.broadcast("repair_finished", {"obj_id": obj_id})
-            get_cached_or_fetch_status(obj, force=True, is_background_poll=False)
+                ACTIVE_REPAIR_THREADS.discard(oid)
+            broadcaster.broadcast('repair_finished', {'obj_id': oid})
 
-    threading.Thread(target=run_smart_repair_thread, daemon=True).start()
-    return f" | ⏳ Запущена 60с верификация (Попытка {tracker.get('attempts', 0) + 1}/{max_attempts})"
+    broadcaster.broadcast('repair_started', {'obj_id': oid})
+    threading.Thread(target=verify_and_repair, daemon=True, name='kkm-repair').start()
+    return ' | Запущена проверка перед авторемонтом.'
 
 # --- ИСПРАВЛЕННЫЙ ОПРОС ОБЪЕКТА ---
+def safe_value(obj, value):
+    if isinstance(value, str):
+        for secret in (obj.get('password'), obj.get('user')):
+            if isinstance(secret, str) and secret:
+                value = value.replace(secret, '[скрыто]')
+        return value[:512].replace('\r', ' ').replace('\n', ' ')
+    return value if value is None or isinstance(value, (int, float, bool)) else ''
+
+
+_DEVICE_FIELDS = frozenset('NumDevice NameDevice TypeDevice Status Error OnOff PaperOver OFD_Error SessionNumber SessionState DateTimeKKT BalanceCash FN_DateEnd KktNumber Kkt_SN SerialNumber FnNumber FN_SN Firmware Firmware_Version SoftVersion FFDVersion FFDVersionKKT SessionStart SessionEnd'.split())
+
+
+def safe_device(obj, dev):
+    result = {key: safe_value(obj, value) for key, value in dev.items() if key in _DEVICE_FIELDS}
+    for key in ('Error', 'NameDevice', 'TypeDevice'):
+        if key in result and not isinstance(result[key], str):
+            result[key] = str(result[key] or '')
+    return result
+
+
+def unavailable_status(obj, message, *, blocked=False):
+    return dict(id=obj['id'], city=obj.get('city'), name=obj.get('name'), host=obj.get('host'),
+                port=obj.get('port'), online=None, devices=[], error=message, blocked=blocked,
+                cached=False, in_repair=False)
+
+
 def check_single_object_sync(obj: dict, is_background_poll: bool = False, force: bool = False):
     obj_id = obj["id"]
     obj_title = f"{obj.get('city')} - {obj.get('name')}"
     broadcaster.broadcast("poll_started", {"obj_id": obj_id})
 
-    url = f"http://{obj['host']}:{obj['port']}/Execute"
     user = obj.get("user", "Admin")
     password = obj.get("password", "")
-    headers = {"Content-Type": "application/json; charset=UTF-8"}
-    auth = httpx.BasicAuth(user, password) if (user or password) else None
+    try:
+        connection_url(obj)
+    except DestinationDenied as exc:
+        return unavailable_status(obj, str(exc), blocked=True)
 
     cached_topology = DEVICES_TOPOLOGY_CACHE.get(obj_id)
     need_full_scan = force or not cached_topology
 
-    server_version = cached_topology.get("version", "N/A") if cached_topology else "N/A"
-    server_uptime = cached_topology.get("uptime", "N/A") if cached_topology else "N/A"
+    server_version = safe_value(obj, cached_topology.get("version", "N/A")) if cached_topology else "N/A"
+    server_uptime = safe_value(obj, cached_topology.get("uptime", "N/A")) if cached_topology else "N/A"
     raw_devices = cached_topology.get("devices", []) if cached_topology else []
+    raw_devices = [safe_device(obj, dev) for dev in raw_devices[:100] if isinstance(dev, dict)] if isinstance(raw_devices, list) else []
 
     errors = []
+    deadline = time.monotonic() + 30
 
     if need_full_scan:
         try:
             t0 = time.time()
-            res_server = HTTP_CLIENT.post(
-                url, json={"Command": "GetServerData", "User": user, "Password": password}, headers=headers, auth=auth
-            )
+            res_server = equipment_request(obj, 'POST', '/Execute',
+                json={"Command": "GetServerData", "User": user, "Password": password})
             elapsed = int((time.time() - t0) * 1000)
             log_telemetry(f"POST GetServerData [{res_server.status_code}, {elapsed}ms]", obj_title)
             
             if res_server.status_code == 200:
                 sdata = res_server.json().get("ServerData", {})
-                server_version = sdata.get("ServerVersion", "N/A")
-                server_uptime = sdata.get("ServerUpTime", "N/A")
+                server_version = safe_value(obj, sdata.get("ServerVersion", "N/A"))
+                server_uptime = safe_value(obj, sdata.get("ServerUpTime", "N/A"))
         except Exception as e:
-            errors.append(f"ServerData: {str(e)}")
+            errors.append("Не получены сведения сервера")
 
         try:
             t0 = time.time()
-            res_devices = HTTP_CLIENT.post(
-                url, json={"Command": "List", "User": user, "Password": password}, headers=headers, auth=auth
-            )
+            res_devices = equipment_request(obj, 'POST', '/Execute',
+                json={"Command": "List", "User": user, "Password": password})
             elapsed = int((time.time() - t0) * 1000)
             log_telemetry(f"POST List [{res_devices.status_code}, {elapsed}ms]", obj_title)
             
             if res_devices.status_code == 200:
-                raw_devices = res_devices.json().get("ListUnit", [])
+                candidates = res_devices.json().get("ListUnit", [])
+                raw_devices = [safe_device(obj, dev) for dev in candidates[:100] if isinstance(dev, dict)] if isinstance(candidates, list) else []
                 with TOPOLOGY_LOCK:
                     DEVICES_TOPOLOGY_CACHE[obj_id] = {
                         "version": server_version, "uptime": server_uptime, "devices": raw_devices,
                     }
                     save_devices_cache(DEVICES_TOPOLOGY_CACHE)
         except Exception as e:
-            errors.append(f"List: {str(e)}")
+            errors.append("Не получен список оборудования")
 
     active_devices = []
     has_hardware_error = False
@@ -506,12 +504,15 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
     target_printer = GLOBAL_SETTINGS.get("repair_target_printer", False)
 
     for base_dev in raw_devices:
+        if time.monotonic() > deadline:
+            errors.append("Опрос не завершён: превышено время")
+            break
         dev = dict(base_dev)
         num = dev.get("NumDevice")
         dev_name = dev.get("NameDevice", "Устройство")
         dev_type = dev.get("TypeDevice", "Неизвестно")
 
-        if num is None:
+        if not re.fullmatch(r'[0-9]{1,6}', str(num)):
             continue
 
         # ВЕТКА 1: АТОЛ
@@ -520,13 +521,9 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
             kkt_success = False
             
             try:
-                kkt_res = HTTP_CLIENT.post(
-                    url,
+                kkt_res = equipment_request(obj, 'POST', '/Execute',
                     json={"Command": "GetDataKKT", "NumDevice": num, "User": user, "Password": password},
-                    headers=headers,
-                    auth=auth,
-                    timeout=5.0
-                )
+                    timeout=5.0)
                 elapsed = int((time.time() - t0) * 1000)
                 log_telemetry(f"POST GetDataKKT #{num} [{kkt_res.status_code}, {elapsed}ms]", obj_title)
 
@@ -564,14 +561,14 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
                         kkt_success = True
                         dev["Status"] = 2
                         dev["Error"] = kkt_err or "Ошибка ККТ"
-                        log_warn(f"Сбой ККТ #{num} ({dev_name}): {dev['Error']}", obj_title)
+                        log_warn(f"Сбой ККТ #{num}", obj_title)
 
             except Exception as e:
                 log_telemetry(f"GetDataKKT #{num} FAIL: {type(e).__name__}", obj_title)
 
             # Контрольный вызов UnitSettings при таймауте
             if not kkt_success:
-                fallback_status = fetch_unit_status_html(obj['host'], obj['port'], num, auth, obj_title)
+                fallback_status = fetch_unit_status_html(obj, num, obj_title)
                 if fallback_status:
                     is_online = True
                     if fallback_status.lower().startswith("в работе"):
@@ -591,7 +588,7 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
 
         # ВЕТКА 2: СБЕРБАНК И ПРИНТЕРЫ
         else:
-            live_status = fetch_unit_status_html(obj['host'], obj['port'], num, auth, obj_title)
+            live_status = fetch_unit_status_html(obj, num, obj_title)
             if live_status:
                 is_online = True
                 if live_status.lower().startswith("в работе"):
@@ -600,7 +597,7 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
                 else:
                     dev["Status"] = 2
                     dev["Error"] = live_status.replace("ОШИБКА:", "").strip()
-                    log_warn(f"Сбой устройства #{num} ({dev_name}): {dev['Error']}", obj_title)
+                    log_warn(f"Сбой устройства #{num}", obj_title)
             else:
                 dev["Status"] = 2
                 dev["Error"] = "Нет ответа"
@@ -621,7 +618,7 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
                     first_error_device = f"{dev_name} (#{num})"
                     first_error_text = dev["Error"]
 
-        active_devices.append(dev)
+        active_devices.append(safe_device(obj, dev))
 
     # ЖЕСТКАЯ ПРОВЕРКА ОНЛАЙНА: Если НИ ОДНО устройство не ответило — хост ОФЛАЙН
     if not is_online or all(d.get("Error") in ["Нет ответа", "Таймаут соединения", "ReadTimeout", "ConnectTimeout"] for d in active_devices):
@@ -637,7 +634,7 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
     # Запуск авторемонта ТОЛЬКО если хост реально онлайн
     if is_online and has_hardware_error:
         if GLOBAL_SETTINGS.get("auto_repair"):
-            repair_note = process_auto_repair_logic(obj, first_error_device, first_error_text, auth, is_background_poll)
+            repair_note = process_auto_repair_logic(obj, first_error_device, first_error_text, is_background_poll)
             for dev in active_devices:
                 if dev.get("Status") == 2 and (target_sber and dev.get("TypeDevice") == "Эквайринговый терминал" or target_atol and dev.get("TypeDevice") == "Фискальный регистратор"):
                     dev["Error"] = str(dev.get("Error", "")) + repair_note
@@ -663,24 +660,77 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
     return result
 
 # --- КЭШ И ВЫДАЧА СТАТУСОВ ---
+def invalidate_poll_cache(ids=None):
+    with POLL_LOCK:
+        if ids is None:
+            STATUS_CACHE.clear()
+        else:
+            for oid in ids:
+                STATUS_CACHE.pop(oid, None)
+        for oid, flight in IN_FLIGHT.items():
+            if ids is None or oid in ids:
+                flight['invalidated'] = True
+
+
 def get_cached_or_fetch_status(obj: dict, force: bool = False, is_background_poll: bool = False):
-    obj_id = obj["id"]
+    oid = obj['id']
+    fingerprint = _fingerprint(obj)
+    try:
+        connection_url(obj)
+    except DestinationDenied as exc:
+        return unavailable_status(obj, str(exc), blocked=True)
     now = time.time()
+    with POLL_LOCK:
+        cached = STATUS_CACHE.get(oid)
+        ttl = FORCE_COOLDOWN if force else max(FORCE_COOLDOWN, GLOBAL_SETTINGS['poll_interval'])
+        if cached and cached.get('fingerprint') == fingerprint and now - cached['timestamp'] < ttl:
+            return dict(cached['data'], cached=True)
+        flight = IN_FLIGHT.get(oid)
+        if flight and (flight['fingerprint'] != fingerprint or flight['invalidated']):
+            return unavailable_status(obj, 'Параметры изменились, дождитесь завершения прежнего опроса.')
+        if not flight:
+            if not POLL_SLOTS.acquire(blocking=False):
+                return unavailable_status(obj, 'Опрос уже выполняется. Повторите позже.')
+            flight = {'future': Future(), 'invalidated': False, 'fingerprint': fingerprint}
+            IN_FLIGHT[oid] = flight
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        try:
+            return dict(flight['future'].result(timeout=90), cached=True)
+        except Exception:
+            return unavailable_status(obj, 'Опрос ещё не завершён.')
+    try:
+        data = check_single_object_sync(obj, is_background_poll=is_background_poll, force=force)
+        data['cached'] = False
+        with POLL_LOCK:
+            if not flight['invalidated']:
+                STATUS_CACHE[oid] = {'timestamp': time.time(), 'data': data, 'fingerprint': fingerprint}
+                if data.get('online') is not None:
+                    record_snapshot(obj, data)
+                broadcaster.broadcast('status_update', data)
+        flight['future'].set_result(data)
+        return data
+    except Exception:
+        result = unavailable_status(obj, 'Не удалось выполнить опрос.')
+        flight['future'].set_result(result)
+        return result
+    finally:
+        with POLL_LOCK:
+            IN_FLIGHT.pop(oid, None)
+            POLL_SLOTS.release()
 
-    cached = STATUS_CACHE.get(obj_id)
-    if not force and cached and now - cached["timestamp"] < GLOBAL_SETTINGS["poll_interval"]:
-        return dict(cached["data"], cached=True)
 
-    fresh_data = check_single_object_sync(obj, is_background_poll=is_background_poll, force=force)
-    record_snapshot(obj, fresh_data)
-    fresh_data["cached"] = False
-    STATUS_CACHE[obj_id] = {
-        "timestamp": now,
-        "data": fresh_data
-    }
-
-    broadcaster.broadcast("status_update", fresh_data)
-    return fresh_data
+def poll_batch(objects, app, *, force=False, background=False):
+    """Bound submission windows, share process-wide concurrency and object flights."""
+    def work(obj):
+        with app.app_context():
+            return get_cached_or_fetch_status(obj, force=force, is_background_poll=background)
+    results = []
+    for start in range(0, len(objects), 10):
+        results.extend(POLL_POOL.map(work, objects[start:start + 10]))
+    return results
 
 # --- ПЕРВИЧНЫЙ ОПРОС ---
 def run_bulk_initial_poll(app):
@@ -689,12 +739,10 @@ def run_bulk_initial_poll(app):
         with app.app_context():
             objects = load_objects()
         log_action(f"Первоначальный опрос всех {len(objects)} объектов (заполнение кэша)...")
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=10) as executor:
-            list(executor.map(lambda o: get_cached_or_fetch_status(o, force=True, is_background_poll=True), objects))
+        results = poll_batch(objects, app, force=True, background=True)
         log_action("Первоначальный опрос завершен. Топология сохранена в devices_cache.json")
         broadcaster.broadcast("batch_poll_finished", {}) # <--- Добавили сигнал окончания
-        kkm_worker.finish(True, count=len(objects))
+        kkm_worker.finish(not objects or any(result.get('online') is not None for result in results), count=len(objects))
     except Exception as e:
         kkm_worker.finish(False)
         log_warn(f"Ошибка первоначального опроса: {e}")
@@ -733,14 +781,12 @@ def start_background_poller(app):
                         objects = load_objects()
                     log_action(f"Запущен плановый точечный опрос {len(objects)} объектов...")
                     broadcaster.broadcast("batch_poll_started", {})
-                    from concurrent.futures import ThreadPoolExecutor
                     t0 = time.time()
-                    with ThreadPoolExecutor(max_workers=10) as executor:
-                        list(executor.map(lambda o: get_cached_or_fetch_status(o, force=False, is_background_poll=True), objects))
+                    results = poll_batch(objects, app, background=True)
                     elapsed = round(time.time() - t0, 1)
                     log_action(f"Плановый опрос завершен за {elapsed} сек.")
                     broadcaster.broadcast("batch_poll_finished", {}) # <--- Добавили сигнал окончания
-                    kkm_worker.finish(True, count=len(objects))
+                    kkm_worker.finish(not objects or any(result.get('online') is not None for result in results), count=len(objects))
                 except Exception as e:
                     kkm_worker.finish(False)
                     log_warn(f"Ошибка фонового опроса: {e}")
@@ -756,10 +802,8 @@ def get_kkt_firmware_registry(refresh=False):
     objects = load_objects()
     
     if refresh:
-        from concurrent.futures import ThreadPoolExecutor
         log_action("Запущен принудительный сбор прошивок ККТ со всех объектов...")
-        with ThreadPoolExecutor(max_workers=10) as executor:
-            list(executor.map(lambda o: get_cached_or_fetch_status(o, force=True, is_background_poll=False), objects))
+        poll_batch(objects, current_app._get_current_object(), force=True)
 
     cache = load_devices_cache()
     registry = []
@@ -787,6 +831,9 @@ def get_kkt_firmware_registry(refresh=False):
             }]
 
         for dev in devices:
+            if not isinstance(dev, dict):
+                continue
+            dev = safe_device(obj, dev)
             dev_type = dev.get("TypeDevice", "")
             if dev_type == "Фискальный регистратор" or "АТОЛ" in str(dev.get("NameDevice", "")):
                 

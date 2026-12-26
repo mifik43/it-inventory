@@ -8,6 +8,7 @@ from sqlalchemy.orm import joinedload
 from logger import logger
 from models import Todo
 from templates.base.database_helper import db
+from templates.base.list_pagination import list_page
 from templates.base.organization_utils import ALL_ORGANIZATIONS, selected_organization_scope
 from templates.base.requirements import get_current_user_permissions, permissions_required
 from templates.roles.permissions import Permissions
@@ -29,21 +30,35 @@ def todo():
     if term:
         query = search_tasks(query, term)
 
+    status_filter = request.args.get('status', '').strip()
+    priority_filter = request.args.get('priority', '').strip()
+    if status_filter not in STATUSES:
+        status_filter = ''
+    if priority_filter not in PRIORITIES:
+        priority_filter = ''
+    if status_filter:
+        query = query.filter(Todo.status == status_filter)
+    if priority_filter:
+        query = query.filter(Todo.priority == priority_filter)
+    if status_filter == 'выполнена':
+        show_completed = True
     completed = query.filter(Todo.is_completed.is_(True)).count()
+    total = query.count()
+    in_progress = query.filter(Todo.status == 'в работе', Todo.is_completed.is_not(True)).count()
     if not show_completed:
         query = query.filter(Todo.is_completed.is_not(True))
-    tasks = query.options(joinedload(Todo.organization)).order_by(
+    pagination = list_page(query.options(joinedload(Todo.organization)).order_by(
         case({'в работе': 1, 'новая': 2, 'отложена': 3}, value=Todo.status, else_=4),
         case({'критичный': 1, 'высокий': 2, 'средний': 3}, value=Todo.priority, else_=4),
-        Todo.due_date.asc().nullslast(), Todo.created_at.desc(),
-    ).all()
-    total = len(tasks) if show_completed else len(tasks) + completed
+        Todo.due_date.asc().nullslast(), Todo.created_at.desc(), Todo.id.desc(),
+    ))
     return render_template(
-        'todo/todo.html', todos=tasks, total_tasks=len(tasks),
-        in_progress=sum(t.status == 'в работе' and not t.is_completed for t in tasks),
+        'todo/todo.html', todos=pagination.items, total_tasks=pagination.total,
+        in_progress=in_progress, pagination=pagination,
         show_completed=show_completed, all_tasks_total=total, all_tasks_completed=completed,
-        search_query=term, today=date.today(),
-        sites_by_record=sites_for_records('todo', tasks),
+        search_query=term, today=date.today(), status_filter=status_filter, priority_filter=priority_filter,
+        statuses=STATUSES, priorities=PRIORITIES,
+        sites_by_record=sites_for_records('todo', pagination.items),
         can_manage=Permissions.todo_manage in get_current_user_permissions(),
     )
 

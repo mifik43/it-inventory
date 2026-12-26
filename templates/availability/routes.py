@@ -1,25 +1,55 @@
-from datetime import timedelta
 import hashlib
 import hmac
 import re
 import secrets
+from datetime import timedelta
 
-from flask import (Blueprint, abort, current_app, flash, redirect, render_template, request,
-                   send_file, send_from_directory, session, url_for)
+from flask import (
+    Blueprint,
+    abort,
+    current_app,
+    flash,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    send_from_directory,
+    session,
+    url_for,
+)
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import joinedload
 
 from models import Device, DeviceMonitor, DeviceOutage, DeviceProfile, Ticket, db
 from templates.auth.session_security import browser_csrf_token
-from templates.availability.profiles import (MAX_AGE, PROFILE_FILTERS, PROFILE_JOIN, capacity,
-                                             profile_context, save_profile, validate_report)
-from templates.availability.service import (REASONS, SAME_DEVICE, STATES, check_timeouts, enabled,
-                                            finish_outage, history, receive, utcnow)
+from templates.availability.profiles import (
+    MAX_AGE,
+    PROFILE_FILTERS,
+    PROFILE_JOIN,
+    capacity,
+    profile_context,
+    save_profile,
+    validate_report,
+)
+from templates.availability.service import (
+    REASONS,
+    SAME_DEVICE,
+    STATES,
+    check_escalations,
+    check_timeouts,
+    enabled,
+    finish_outage,
+    history,
+    receive,
+    report_outage,
+    utcnow,
+)
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
-from templates.base.requirements import get_current_user_permissions
+from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.devices.devices import search_devices
-from templates.helpdesk.scope import is_staff, visible_tickets
+from templates.helpdesk.scope import OPEN, STATUSES, is_staff, visible_tickets
+from templates.helpdesk.sla import resolution_state
 from templates.roles.permissions import Permissions as P
 
 availability_bp = Blueprint('availability', __name__, url_prefix='/monitoring/devices')
@@ -173,7 +203,7 @@ def incidents():
         DeviceOutage.started_at.desc(), DeviceOutage.id.desc(),
     ).offset((page_number - 1) * 30).limit(30).all()
     ids = {outage.ticket_id for outage, _ in rows if outage.ticket_id}
-    tickets = {t.id: t for t in visible_tickets().filter(Ticket.id.in_(ids)).all()} if ids else {}
+    tickets = {t.id: t for t in visible_tickets().filter(Ticket.id.in_(ids)).options(joinedload(Ticket.assignee)).all()} if ids else {}
 
     def duration(outage):
         minutes = max(0, int(((outage.ended_at or now) - outage.started_at).total_seconds() // 60))
@@ -184,7 +214,33 @@ def incidents():
 
     return render_template('availability/incidents.html', rows=rows, counts=counts, view=view,
                            term=term, days=days, page_number=page_number, pages=pages,
-                           tickets=tickets, duration=duration)
+                           tickets=tickets, duration=duration, statuses=STATUSES, active_statuses=OPEN,
+                           resolution_state=resolution_state, now=now, csrf=browser_csrf_token())
+
+
+@availability_bp.post('/incidents/<int:outage_id>/ticket')
+def incident_ticket(outage_id):
+    """For a monitored outage without automatic ticketing, create one on demand."""
+    if not is_staff() or not is_module_enabled('helpdesk'):
+        abort(403)
+    token = request.form.get('csrf_token', '')
+    if not token or not token.isascii() or not hmac.compare_digest(token, session.get('browser_csrf_token', '')):
+        abort(400)
+    # Scope is taken from the authenticated user's active organization, never
+    # from form fields. Lock the outage before reading its link/status.
+    candidate = DeviceOutage.query.join(Device, and_(
+        DeviceOutage.device_id == Device.id, DeviceOutage.organization_id == Device.organization_id,
+    )).filter(DeviceOutage.id == outage_id,
+             Device.id.in_(devices().with_entities(Device.id).statement)).first_or_404()
+    # Device first, outage second: match the signal/watchdog lock order and
+    # avoid a deadlock between FK key-share on a new ticket and recovery.
+    device = devices().filter_by(id=candidate.device_id).with_for_update().first_or_404()
+    outage = history(device).filter_by(id=outage_id).populate_existing().with_for_update().first_or_404()
+    ticket = report_outage(device, outage, utcnow(), actor_id=get_current_user().id)
+    if ticket is None:
+        abort(409)
+    db.session.commit()
+    return redirect(url_for('helpdesk.detail', ticket_id=ticket.id))
 
 
 @availability_bp.get('/report.xlsx')
@@ -297,4 +353,4 @@ def signal():
 
 @availability_bp.cli.command('check')
 def check():
-    print(f'Новых аварий: {check_timeouts()}')
+    print(f'Новых аварий: {check_timeouts()} · Эскалаций SLA: {check_escalations()}')

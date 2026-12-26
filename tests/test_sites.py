@@ -313,16 +313,19 @@ def test_site_permissions_upgrade_preserves_later_revocation():
                                                      'inventory_read', 'inventory_manage', 'audit_view',
                                                      'news_manage', 'news_publish_global', 'social_approve', 'social_publish', 'social_accounts_manage',
                                                      'social_analytics', 'social_analytics_manage', 'chat_access',
-                                                     'organizations_observe_all', 'organizations_observe_children', 'helpdesk_observe'}
+                                                     'organizations_observe_all', 'organizations_observe_children', 'helpdesk_observe',
+                                                     'kkm_operate', 'kkm_networks_manage'}
         assert {p.name for p in reader.permissions} == {'sites_read', 'warehouse_read', 'inventory_read', 'chat_access'}
         reader.permissions.clear()
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'audit_view'))
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'social_approve'))
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'organizations_observe_all'))
+        admin.permissions.remove(next(p for p in admin.permissions if p.name == 'kkm_operate'))
+        admin.permissions.remove(next(p for p in admin.permissions if p.name == 'kkm_networks_manage'))
         db.session.commit()
         create_roles_tables(db.session)
         assert reader.permissions == []
-        assert {'audit_view', 'social_approve', 'organizations_observe_all'}.isdisjoint({p.name for p in admin.permissions})
+        assert {'audit_view', 'social_approve', 'organizations_observe_all', 'kkm_operate', 'kkm_networks_manage'}.isdisjoint({p.name for p in admin.permissions})
 
 
 def test_separate_roles_do_not_share_site_management_permissions():
@@ -338,3 +341,155 @@ def test_passport_hides_launch_form_if_network_not_permitted(app, remote_site):
     assert response.status_code == 200
     assert '/equipment/1/connect"' not in response.text
     assert 'Настройте разрешённые подсети организации.' in response.text
+
+
+def test_matching_preview_confirm_and_stale(app, monkeypatch):
+    import re
+    from templates.sites import matching
+    monkeypatch.setattr(matching, 'registry_location_metadata', lambda *args, **kwargs: [
+        dict(id='store', city='City', name='Office1', address='A 10', legal_entity='Company1')])
+    monkeypatch.setattr('templates.sites.routes.registry_location_metadata', matching.registry_location_metadata)
+    with app.app_context():
+        site = db.session.get(Site, 1)
+        site.city, site.address = 'City', 'A 10'
+        for pid in (1, 2):
+            provider = db.session.get(Provider, pid)
+            provider.city, provider.site = 'City', 'Office1'
+        db.session.commit()
+    client = login(app)
+    path = '/sites/1/matching'
+    response = client.get(path)
+    assert response.status_code == 200 and 'ISP1' in response.text and 'ISP2' not in response.text
+    assert '-secret' not in response.text and 'no-store' in response.headers['Cache-Control']
+    tokens = re.findall(r'name="selection" value="([^"]+)"', response.text)
+    with app.app_context():
+        decoded = {matching.signer().loads(t)['kind']: t for t in tokens}
+    with client.session_transaction() as state:
+        csrf = state['browser_csrf_token']
+    payload = dict(selection=decoded['providers'], confirmed='yes', csrf_token=csrf)
+    assert login(app, 3).get(path).status_code == 403
+    assert client.get('/sites/2/matching').status_code == 404
+    assert client.post(path, data={**payload, 'csrf_token': 'bad'}).status_code == 403
+    assert client.post(path, data={**payload, 'confirmed': ''}).status_code == 400
+    with app.app_context():
+        db.session.get(Provider, 1).site = 'Changed'
+        db.session.get(Provider, 1).object_location = 'Changed'
+        db.session.commit()
+    assert client.post(path, data=payload).status_code == 409
+    assert client.post(path, data={**payload, 'selection': decoded['kkm']}).status_code == 303
+    with app.app_context():
+        assert db.session.execute(SITE_LINKS['kkm'].select()).one().resource_id == 'store'
+        assert db.session.execute(SITE_LINKS['providers'].select()).all() == []
+        assert db.session.get(Provider, 1).organization_id == 1
+        db.session.add(Site(name='Another', city='City', address='A 10', organization_id=1))
+        db.session.commit()
+    assert 'Возможные дубли паспортов' in client.get(path).text
+    assert client.post(path, data={**payload, 'selection': decoded['kkm']}).status_code == 409
+
+
+def test_site_document_acl(app):
+    from models import Document
+    from templates.documents.documents import bluprint_documents
+    app.register_blueprint(bluprint_documents)
+    with app.app_context():
+        db.session.add_all([Document(id=1, title='Agreement1', organization_id=1, author_id=1),
+                            Document(id=2, title='Agreement2', organization_id=2, author_id=2)])
+        db.session.commit()
+    client = login(app)
+    path = '/sites/1/links/documents'
+    response = client.get(path)
+    assert response.status_code == 200
+    assert 'Agreement1' in response.text and 'Agreement2' not in response.text
+    assert client.post(path, data=dict(resource_id=2, action='link')).status_code == 404
+    assert client.post(path, data=dict(resource_id=1, action='link')).status_code == 302
+    page = client.get('/sites/1').text
+    assert 'Agreement1' in page and 'Agreement2' not in page
+
+
+def test_manager_report_scope_and_actual_zero(app, monkeypatch):
+    from datetime import date, datetime, timedelta, timezone
+    from models import InternalExpense, DeviceMonitor, DeviceOutage, Ticket
+    from templates.sites import manager_report
+    monkeypatch.setattr(manager_report, 'registry_location_metadata', lambda *args, **kwargs: [dict(id='store')])
+    monkeypatch.setattr(manager_report, 'statistics', lambda period: ({'store': dict(total_points=3, downtime_sec=60)}, {}, {}))
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with app.app_context():
+        db.session.execute(SITE_LINKS['kkm'].insert().values(site_id=1, resource_id='store'))
+        db.session.add_all([
+            InternalExpense(organization_id=1, month=date(2026, 12, 1), category='telecom', amount_kopecks=10000,
+                            description='private-description', created_by=1, request_key='cost1'),
+            InternalExpense(organization_id=1, month=date(2026, 12, 1), category='telecom', amount_kopecks=-10000,
+                            description='private-description', created_by=1, request_key='cost2'),
+            DeviceMonitor(device_id=1, organization_id=1, token_hash='a'*64, timeout_minutes=5, last_signal=now),
+            DeviceOutage(device_id=1, organization_id=1, started_at=now-timedelta(minutes=10),
+                         ended_at=now-timedelta(minutes=5), reason='timeout'),
+            Ticket(organization_id=1, title='Private ticket', description='Private ticket', priority='normal',
+                   created_at=now-timedelta(days=1), updated_at=now, response_due_at=now-timedelta(hours=2),
+                   resolution_due_at=now-timedelta(hours=1)),
+        ])
+        db.session.commit()
+    client = login(app)
+    path = '/sites/manager-report?month=2026-12&period=7d'
+    response = client.get(path)
+    assert response.status_code == 200, response.text
+    assert 'Company1' in response.text and 'Company2' not in response.text
+    assert '0,00 ₽' in response.text and '1.0 мин' in response.text
+    assert '5.0 мин' in response.text and 'Нет измерений простоя интернет-канала' in response.text
+    assert 'Открыто сейчас: 1' in response.text
+    assert 'Private ticket' not in response.text and 'private-description' not in response.text
+    response = login(app, org='all').get(path)
+    assert 'Company2' in response.text and 'Нет данных за месяц' in response.text
+    response = login(app, 3).get(path)
+    assert response.status_code == 200 and 'Company2' not in response.text
+    assert '0,00 ₽' not in response.text and 'Открыто сейчас' not in response.text
+    assert client.get('/sites/manager-report?period=bad').status_code == 400
+
+
+def test_provider_outage_journal_workflow(app):
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+    from models import ProviderOutage, AuditEvent
+    client = login(app)
+    path = '/sites/provider-outages'
+    page = client.get(path)
+    assert page.status_code == 200 and 'ISP1' in page.text and 'ISP2' not in page.text
+    assert 'provider-secret' not in page.text and 'no-store' in page.headers['Cache-Control']
+    with client.session_transaction() as state:
+        csrf = state['browser_csrf_token']
+    now = datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
+    payload = dict(csrf_token=csrf, request_key=str(uuid4()),
+                   started_at=(now-timedelta(minutes=20)).isoformat(timespec='minutes'), cause='unknown')
+    assert client.post(path+'/2/open', data=payload).status_code == 404
+    assert client.post(path+'/1/open', data={**payload, 'csrf_token': 'bad'}).status_code == 403
+    assert client.post(path+'/1/open', data={**payload, 'cause': 'provider_confirmed'}).status_code == 400
+    assert login(app, 3).post(path+'/1/open', data=payload).status_code == 403
+    assert client.post(path+'/1/open', data=payload).status_code == 303
+    assert client.post(path+'/1/open', data=payload).status_code == 303
+    assert client.post(path+'/1/open', data={**payload, 'request_key': str(uuid4())}).status_code == 409
+    with app.app_context():
+        row = ProviderOutage.query.one()
+        oid = row.id
+        assert row.ended_at is None and row.organization_id == 1
+        assert AuditEvent.query.filter_by(resource='provider_outage').count() == 1
+    close = dict(csrf_token=csrf, ended_at=(now-timedelta(minutes=5)).isoformat(timespec='minutes'),
+                 cause='provider_confirmed', evidence='yes')
+    foreign_client = login(app, org=2)
+    assert foreign_client.get(path).status_code == 200
+    with foreign_client.session_transaction() as state:
+        foreign_csrf = state['browser_csrf_token']
+    assert foreign_client.post(path+f'/{oid}/close', data={**close, 'csrf_token': foreign_csrf}).status_code == 404
+    before = (now-timedelta(minutes=21)).isoformat(timespec='minutes')
+    assert client.post(path+f'/{oid}/close', data={**close, 'ended_at': before}).status_code == 400
+    assert client.post(path+f'/{oid}/close', data=close).status_code == 303
+    assert client.post(path+f'/{oid}/close', data=close).status_code == 303
+    with app.app_context():
+        row = db.session.get(ProviderOutage, oid)
+        assert row.cause == 'provider_confirmed'
+        assert (row.ended_at-row.started_at).total_seconds() == 900
+        assert AuditEvent.query.filter_by(resource='provider_outage').count() == 2
+    report = client.get('/sites/manager-report').text
+    assert '15.0 мин' in report and 'Причина подтверждена провайдером' in report
+    assert '15.0 мин' not in login(app, 2, org=2).get('/sites/manager-report').text
+    assert 'ISP1' not in login(app, 2, org=2).get(path).text
+    assert 'Зарегистрировать недоступность' not in login(app, 3).get(path).text
+    assert client.post(path+'/1/open', data={**payload, 'request_key': str(uuid4())}).status_code == 409

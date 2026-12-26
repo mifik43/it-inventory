@@ -7,6 +7,7 @@ from werkzeug.security import check_password_hash
 
 from models import Role, User, UserRole
 from templates.auth.users import bluprint_user_routes
+from templates.chat import chat_models  # noqa: F401 - include session subscription metadata
 from templates.help.help_routes import bluprint_help_routes
 from templates.base.database_helper import db, init_db
 from templates.base.navigation import create_main_menu

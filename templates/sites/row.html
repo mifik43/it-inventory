@@ -23,6 +23,10 @@
         {% set title = row.name %}
         {% set details = [row.city, row.address, row.status] %}
         {% set href = url_for('kkm.index') %}
+    {% elif kind == 'documents' %}
+        {% set title = row.title %}
+        {% set details = [row.document_number, row.status, row.valid_until] %}
+        {% set href = url_for('documents.view', doc_id=row.id) %}
     {% elif kind == 'password_manager' %}
         {% set title = row.name %}
         {% set details = [row.folder_name] %}

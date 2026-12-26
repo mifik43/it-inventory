@@ -1,0 +1,58 @@
+{% extends 'sites/base.html' %}
+{% block title %}Отчёт руководителя{% endblock %}
+{% block site_content %}
+<a href="{{ url_for('sites.index') }}">← Объекты</a>
+<h1 class="h3 my-3">Отчёт руководителя</h1>
+{% if provider_access %}<a class="btn btn-outline-primary mb-3" href="{{ url_for('sites.provider_outages') }}">Журнал простоев интернет-каналов</a>{% endif %}
+<p class="text-muted">Только выбранная и разрешённые организации, с проверкой прав каждого источника. Простой — подтверждённые интервалы, а не оценка доступности 24×7.</p>
+<form method="get" class="d-flex gap-3 flex-wrap align-items-end mb-4">
+    <label>Период работы<select class="form-select" name="period">{% for key, days in periods.items() %}<option value="{{ key }}" {% if key == report_period %}selected{% endif %}>Последние {{ days }} дней</option>{% endfor %}</select></label>
+    <label>Месяц расходов<input class="form-control" type="month" name="month" value="{{ month }}" required></label>
+    <button class="btn btn-primary">Показать</button>
+</form>
+<div class="site-grid">
+{% for row in rows %}
+<section class="card p-3">
+    <h2 class="h5">{{ row.name }}</h2>
+    <p class="small text-muted">Действующие объекты · {{ row.site_count }}</p>
+    {% if costs_access %}
+    <h3 class="h6">ИТ-расходы · {{ month }}</h3>
+    {% if row.cost is none %}<p class="text-muted">Нет доступа к расходам организации</p>
+    {% elif row.cost.total is none %}<p class="text-muted">Нет данных за месяц</p>
+    {% else %}<p><strong>{{ money(row.cost.total) }} ₽</strong> · проводок {{ row.cost.records }}</p>{% endif %}
+    {% endif %}
+    {% if kkm_access %}
+    <h3 class="h6">ККМ · за {{ periods[report_period] }} дней</h3>
+    {% if not registry_ok %}<p class="text-muted">Реестр недоступен — нет данных</p>
+    {% elif not row.kkm.observed %}<p class="text-muted">Нет записанных измерений</p>
+    {% else %}<p><strong>{{ '%.1f'|format(row.kkm.seconds/60) }} мин</strong> подтверждённого простоя · {{ row.kkm.points }} проб</p>{% endif %}
+    <p class="small text-muted">Измерялись {{ row.kkm.observed }} из {{ row.kkm.linked }} привязанных касс; неоднозначных межорганизационных привязок исключено: {{ row.kkm.ambiguous }}.</p>
+    {% endif %}
+    {% if device_access %}
+    <h3 class="h6">Доступность оборудования</h3>
+    {% if row.devices is none %}<p class="text-muted">Нет данных мониторинга</p>
+    {% elif row.devices.outages %}<p><strong>{{ '%.1f'|format(row.devices.seconds/60) }} мин</strong> зарегистрированных сбоев устройств · событий {{ row.devices.outages }}</p>
+    {% else %}<p class="text-muted">Нет зарегистрированных сбоев; полнота истории не подтверждена</p>{% endif %}
+    {% if row.devices %}<p class="small text-muted">Мониторятся {{ row.devices.monitored }}, получили сигнал {{ row.devices.signalled }}. Сумма интервалов устройств, не простоя всего предприятия.</p>{% endif %}
+    {% endif %}
+    {% if provider_access %}
+    <h3 class="h6">Интернет-провайдеры · ручные наблюдения</h3>
+    {% if row.providers is none %}<p class="text-muted">Нет записанных наблюдений простоя интернет-канала.</p>
+    {% else %}<p><strong>{{ '%.1f'|format(row.providers.seconds/60) }} мин</strong> наблюдаемой недоступности · каналов {{ row.providers.channels|length }} · событий {{ row.providers.events }} (открыто {{ row.providers.open }})</p>
+    <p>Причина подтверждена провайдером: {{ '%.1f'|format(row.providers.confirmed_seconds/60) }} мин.</p>{% endif %}
+    <p class="small text-muted">Сумма интервалов каналов, не измеренный SLA всей организации. Нет измерений простоя интернет-канала автоматическим мониторингом. Отключение устройств или ККМ не доказывает сбой провайдера.</p>
+    {% endif %}
+    {% if support_access %}
+    <h3 class="h6">Поддержка · HelpDesk</h3>
+    {% if row.support is none %}<p class="text-muted">Нет заявок в системе</p>
+    {% else %}<ul class="mb-0">
+        <li>Открыто сейчас: {{ row.support.open }} · создано за период: {{ row.support.created }}</li>
+        <li>Просрочен первый ответ: {{ row.support.response_overdue }} · решение: {{ row.support.resolution_overdue }}</li>
+        <li>Ответ вовремя: {% if row.support.response_measured %}{{ row.support.response_on_time }}/{{ row.support.response_measured }}{% else %}нет данных{% endif %}</li>
+        <li>Решение вовремя: {% if row.support.resolution_measured %}{{ row.support.resolution_on_time }}/{{ row.support.resolution_measured }}{% else %}нет данных{% endif %} · без срока решения: {{ row.support.untracked }}</li>
+    </ul>{% endif %}
+    {% endif %}
+</section>
+{% else %}<p class="text-muted">Нет доступных организаций.</p>{% endfor %}
+</div>
+{% endblock %}

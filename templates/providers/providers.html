@@ -1,37 +1,26 @@
 {% extends "base/base.html" %}
 
+{% from 'base/list_pagination.html' import controls, size_selector %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <h2>Провайдеры на объектах</h2>
-    {% if can_manage_providers %}
-        <a href="{{ url_for('providers.add_provider') }}" class="btn btn-primary">Добавить провайдера</a>
-    {% endif %}
-</div>
-
-<form method="GET" action="{{ url_for('providers.provider_search') }}" class="mb-4">
-    <div class="input-group">
-        <input type="text" name="q" class="form-control" placeholder="Поиск по названию, договору, объекту, городу или контактному лицу..." 
-               value="{{ search_query or '' }}">
-        <button class="btn btn-outline-secondary" type="submit">Найти</button>
-    </div>
-</form>
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-4">
     <h2><i class="bi bi-wifi me-2"></i>Провайдеры</h2>
-    <div>
-        {% if can_reconcile_providers %}<a href="{{ url_for('providers.organization_sync_preview') }}" class="btn btn-outline-primary me-2"><i class="bi bi-diagram-3"></i> Сверить организации по ККМ</a>{% endif %}
-        {% if can_manage_providers %}<a href="{{ url_for('export_data', data_type='providers.providers') }}" class="btn btn-success me-2">
-            <i class="bi bi-download"></i> Экспорт в Excel
-        </a>
-        <a href="{{ url_for('import_data', data_type='providers.providers') }}" class="btn btn-primary me-2">
-            <i class="bi bi-upload"></i> Импорт из Excel
-        </a>{% endif %}
-        {% if can_manage_providers %}
-        <a href="{{ url_for('providers.add_provider') }}" class="btn btn-primary">
-            <i class="bi bi-plus-circle"></i> Добавить провайдера
-        </a>
-        {% endif %}
+    <div class="d-flex flex-wrap gap-2">
+        {% if can_read_provider_outages %}<a href="{{ url_for('sites.provider_outages') }}" class="btn btn-outline-primary"><i class="bi bi-activity"></i> Простои каналов</a>{% endif %}
+        {% if can_reconcile_providers %}<a href="{{ url_for('providers.organization_sync_preview') }}" class="btn btn-outline-primary"><i class="bi bi-diagram-3"></i> Сверить организации по ККМ</a>{% endif %}
+        {% if can_manage_providers %}<a href="{{ url_for('export_data', data_type='providers.providers') }}" class="btn btn-success"><i class="bi bi-download"></i> Экспорт в Excel</a>
+        <a href="{{ url_for('import_data', data_type='providers.providers') }}" class="btn btn-outline-primary"><i class="bi bi-upload"></i> Импорт из Excel</a>
+        <a href="{{ url_for('providers.add_provider') }}" class="btn btn-primary"><i class="bi bi-plus-circle"></i> Добавить провайдера</a>{% endif %}
     </div>
 </div>
+<form method="get" action="{{ url_for('providers.providers') }}" class="row g-2 mb-4">
+    <div class="col-12 col-lg-4"><label class="visually-hidden" for="provider-search">Поиск провайдеров</label><input id="provider-search" type="search" maxlength="100" name="q" class="form-control" placeholder="Название, договор, объект, город или контакт…" value="{{ search_query }}"></div>
+    <div class="col-6 col-lg-2"><label class="visually-hidden" for="provider-city">Город</label><select id="provider-city" name="city" class="form-select"><option value="">Все города</option>{% for city in cities %}<option value="{{ city }}" {% if city_filter == city %}selected{% endif %}>{{ city }}</option>{% endfor %}</select></div>
+    <div class="col-6 col-lg-2"><label class="visually-hidden" for="provider-status">Статус</label><select id="provider-status" name="status" class="form-select"><option value="">Все статусы</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></div>
+    <div class="col-8 col-lg-2"><label class="visually-hidden" for="provider-org">Организация</label><select id="provider-org" name="org" class="form-select"><option value="">Все организации</option>{% if has_unassigned %}<option value="none" {% if org_filter == 'none' %}selected{% endif %}>Без организации</option>{% endif %}{% for oid, name in provider_organizations %}<option value="{{ oid }}" {% if org_filter == oid|string %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+    <div class="col-4 col-lg-2">{{ size_selector(pagination.per_page) }}</div>
+    <div class="col-12 d-flex gap-2"><button class="btn btn-outline-primary" type="submit">Применить</button><a class="btn btn-outline-secondary" href="{{ url_for('providers.providers') }}">Сбросить</a></div>
+</form>
+<p class="small text-muted" aria-live="polite">Найдено: {{ pagination.total }} · статистика по всем отфильтрованным записям. Экспорт учитывает текущие права доступа, не фильтры страницы.</p>
 <div class="table-responsive">
     <table class="table table-striped">
         <thead>
@@ -55,7 +44,7 @@
                 <td>
                     <strong>{{ provider.name }}</strong>
                     {% if provider.notes %}
-                        <br><small class="text-muted">{{ provider.notes }}</small>
+                        <br><small class="text-muted">{{ provider.notes|truncate(200, true) }}</small>
                     {% endif %}
                 </td>
                 <td>{{ provider.organization.name if provider.organization else '—' }}</td>
@@ -113,14 +102,15 @@
             </tr>
             {% else %}
             <tr>
-                <td  class="text-center">Провайдеры не найдены</td>
+                <td colspan="{{ 11 if can_manage_providers else 10 }}" class="text-center text-muted py-4">Провайдеры не найдены</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
 
-<!-- Статистика по провайдерам -->
+{{ controls(pagination, 'providers.providers', {'q': search_query, 'city': city_filter, 'status': status_filter, 'org': org_filter, 'per_page': pagination.per_page}, 'Провайдеры') }}
+<!-- Статистика по всем отфильтрованным данным -->
 <div class="row mt-5">
     <div class="col-md-6">
         <div class="card">
@@ -129,11 +119,11 @@
             </div>
             <div class="card-body">
                 <ul class="list-unstyled">
-                    <li><strong>Всего провайдеров:</strong> {{ providers|length }}</li>
-                    <li><strong>Активных:</strong> {{ providers|selectattr('status', 'equalto', 'Активен')|list|length }}</li>
-                    <li><strong>Городов:</strong> {{ providers|map(attribute='city')|unique|list|length }}</li>
+                    <li><strong>Всего провайдеров:</strong> {{ stats[0] }}</li>
+                    <li><strong>Активных:</strong> {{ stats[1] }}</li>
+                    <li><strong>Городов:</strong> {{ stats[2] }}</li>
                     <li><strong>Ежемесячная стоимость:</strong> 
-                        {{ "₽{:,.2f}".format(providers|rejectattr('price', 'none')|sum(attribute='price')).replace(',', ' ') }}
+                        {{ "₽{:,.2f}".format(stats[3]).replace(',', ' ') }}
                     </li>
                 </ul>
             </div>
@@ -146,17 +136,8 @@
             </div>
             <div class="card-body">
                 <ul class="list-unstyled">
-                    {% set cities = {} %}
-                    {% for provider in providers %}
-                        {% if provider.city in cities %}
-                            {% set _ = cities.update({provider.city: cities[provider.city] + 1}) %}
-                        {% else %}
-                            {% set _ = cities.update({provider.city: 1}) %}
-                        {% endif %}
-                    {% endfor %}
-                    {% for city, count in cities.items() %}
-                        <li><strong>{{ city }}:</strong> {{ count }} провайдеров</li>
-                    {% endfor %}
+                    {% for city, count in city_rows %}<li><strong>{{ city or 'Не указан' }}:</strong> {{ count }} провайдеров</li>{% endfor %}
+                    {% if city_rows_more %}<li class="text-muted">Показано 100 городов с наибольшим количеством записей.</li>{% endif %}
                 </ul>
             </div>
         </div>

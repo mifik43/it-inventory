@@ -67,7 +67,7 @@
             }
             if (!response.ok) throw new Error('unavailable');
             const data = await response.json();
-            if (!Array.isArray(data.services) || data.services.length !== 6) throw new Error('invalid');
+            if (!Array.isArray(data.services) || data.services.length !== root.querySelectorAll('[data-health-card]').length) throw new Error('invalid');
             data.services.forEach((item, index) => card(index, item));
             checkedAt.textContent = data.checked_at;
             let warnings = data.warning_count;

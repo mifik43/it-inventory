@@ -145,6 +145,7 @@ def test_kkm_availability_and_cached_poll(app, tmp_path, monkeypatch):
     assert detail['incidents'][0]['duration_sec'] == 600
     assert detail['bars'] == client.get(url + 'bars?period=all').json['bars']['t']
     obj = dict(id='one', city='Город', name='Площадка')
+    monkeypatch.setattr(kkm_service, 'connection_url', lambda obj: 'fixture')
     monkeypatch.setattr(kkm_service, 'check_single_object_sync', lambda *a, **k: dict(online=True))
     monkeypatch.setitem(kkm_service.GLOBAL_SETTINGS, 'poll_interval', 300)
     assert not kkm_service.get_cached_or_fetch_status(obj)['cached']

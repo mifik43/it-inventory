@@ -1,0 +1,46 @@
+{% extends "auth/mfa_layout.html" %}
+{% block content %}
+<h1>Двухфакторная аутентификация (MFA)</h1>
+{% if enabled %}
+<p class="notice">MFA включена. При входе требуется пароль и одноразовый код. Резервных кодов осталось: <strong>{{ remaining }}</strong>.</p>
+{% if not remaining %}<p class="notice">Сформируйте новые резервные коды, пока у вас есть доступ к приложению-аутентификатору.</p>{% endif %}
+<h2>Заменить резервные коды</h2>
+<p>Все старые резервные коды станут недействительными. Другие сеансы завершатся.</p>
+<form action="{{ url_for('users.mfa_regenerate') }}" method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label for="recovery-password">Текущий пароль</label><input type="password" id="recovery-password" name="current_password" autocomplete="current-password" maxlength="128" required>
+<label for="recovery-factor">Код MFA</label><input id="recovery-factor" name="mfa_code" autocomplete="one-time-code" maxlength="40" required>
+<button>Создать новые резервные коды</button>
+</form>
+<h2>Отключить MFA</h2>
+<p>Потребуются текущий пароль и второй фактор. Все сеансы завершатся.</p>
+<form action="{{ url_for('users.mfa_disable') }}" method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label for="disable-password">Текущий пароль</label><input type="password" id="disable-password" name="current_password" autocomplete="current-password" maxlength="128" required>
+<label for="disable-factor">Код MFA</label><input id="disable-factor" name="mfa_code" autocomplete="one-time-code" maxlength="40" required>
+<button class="danger">Отключить MFA</button>
+</form>
+{% elif secret %}
+<p>Отсканируйте QR-код приложением-аутентификатором, которое поддерживает TOTP (например, Aegis или FreeOTP), или введите ключ вручную. Не пересылайте секрет и QR-код.</p>
+<img src="{{ qr }}" alt="QR-код настройки TOTP">
+<p>Ключ: <code id="mfa-secret">{{ secret }}</code></p>
+<p>Подтвердите актуальный код приложения. По завершении будут показаны резервные коды; все прежние сеансы завершатся.</p>
+<form action="{{ url_for('users.mfa_confirm') }}" method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label for="confirm-factor">Код приложения</label><input id="confirm-factor" name="mfa_code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>
+<button>Включить MFA</button>
+</form>
+{% else %}
+<p class="notice">MFA ещё не настроена. Рекомендуется включить для каждого администратора.</p>
+<p>Включение добровольное, без изменения прав пользователей. После подтверждения каждый новый вход потребует второй фактор.</p>
+{% endif %}
+{% if not enabled %}
+<h2>{{ 'Начать настройку заново' if secret else 'Начать настройку' }}</h2>
+<form action="{{ url_for('users.mfa_start') }}" method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label for="setup-password">Текущий пароль</label><input type="password" id="setup-password" name="current_password" autocomplete="current-password" maxlength="128" required>
+<button>Подготовить ключ MFA</button>
+</form>
+{% endif %}
+<a href="{{ url_for('index') }}">В рабочее пространство</a>
+{% endblock %}

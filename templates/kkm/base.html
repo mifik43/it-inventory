@@ -5,6 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Мониторинг ККМ · IT Inventory</title>
+    <meta name="kkm-csrf" content="{{ kkm_csrf }}">
     <script src="https://cdn.tailwindcss.com"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261226') }}">
@@ -17,6 +18,7 @@
     <header class="kkm-workspace-bar">
         <a class="kkm-back-link" href="/">← IT Inventory</a>
         <span class="kkm-workspace-title">Мониторинг ККМ</span>
+        {% if can_manage_kkm_networks %}<a class="kkm-back-link" href="{{ url_for('kkm.security_policy') }}">Разрешённые подключения</a>{% endif %}
         <button type="button" id="themeToggle" class="theme-toggle" aria-label="Переключить тему"><span id="themeIcon" data-text-icon aria-hidden="true">☾</span></button>
     </header>
     {% block content %}{% endblock %}
@@ -24,7 +26,7 @@
     {% include 'chat/_global_alerts.html' %}
     {% endif %}
     {% if request.endpoint in ['kkm.index', 'kkm.cards'] %}
-    <script src="{{ url_for('static', filename='kkm/js/dashboard.js', v='20261227') }}"></script>
+    <script src="{{ url_for('static', filename='kkm/js/dashboard.js', v='20261227-security') }}"></script>
     {% endif %}
 </body>
 </html>

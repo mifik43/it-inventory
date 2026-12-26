@@ -1,0 +1,13 @@
+{% extends "auth/mfa_layout.html" %}
+{% block title %}Подтверждение входа{% endblock %}
+{% block content %}
+<h1>Подтвердите вход</h1>
+<p>Введите шестизначный код из приложения-аутентификатора или один неиспользованный резервный код.</p>
+<form action="{{ url_for('users.mfa_login') }}" method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf }}">
+<label for="mfa-code">Код MFA</label><input id="mfa-code" name="mfa_code" autocomplete="one-time-code" maxlength="40" required autofocus>
+<button>Подтвердить</button>
+</form>
+<p>Код из приложения меняется каждые 30 секунд. Один код нельзя использовать повторно.</p>
+<a href="{{ url_for('users.login') }}">Назад к входу</a>
+{% endblock %}

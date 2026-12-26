@@ -1,5 +1,6 @@
 {% extends "base/base.html" %}
 
+{% from 'base/list_pagination.html' import controls, size_selector %}
 {% block content %}
 <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-4">
     <h2>Список устройств</h2>
@@ -32,6 +33,7 @@
         <label class="visually-hidden" for="device-type">Тип</label>
         <select id="device-type" name="type" class="form-select"><option value="">Все типы</option>{% for type in device_types %}<option value="{{ type }}" {% if type_filter == type %}selected{% endif %}>{{ type }}</option>{% endfor %}</select>
     </div>
+    <div class="col-6 col-lg-2">{{ size_selector(pagination.per_page) }}</div>
     <div class="col-12 col-lg-auto d-flex gap-2">
         <button class="btn btn-outline-primary" type="submit">Применить</button>
         {% if search_query or status_filter or type_filter %}<a href="{{ url_for('devices.devices') }}" class="btn btn-outline-secondary">Сбросить</a>{% endif %}
@@ -106,13 +108,5 @@
         </tbody>
     </table>
 </div>
-{% if pagination.pages > 1 %}
-<nav aria-label="Страницы списка устройств" class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-    <span class="small text-muted">Страница {{ pagination.page }} из {{ pagination.pages }}</span>
-    <ul class="pagination mb-0">
-        <li class="page-item {% if not pagination.has_prev %}disabled{% endif %}"><a class="page-link" {% if pagination.has_prev %}href="{{ url_for('devices.devices', q=search_query, status=status_filter, type=type_filter, page=pagination.prev_num) }}"{% else %}aria-disabled="true"{% endif %}>Назад</a></li>
-        <li class="page-item {% if not pagination.has_next %}disabled{% endif %}"><a class="page-link" {% if pagination.has_next %}href="{{ url_for('devices.devices', q=search_query, status=status_filter, type=type_filter, page=pagination.next_num) }}"{% else %}aria-disabled="true"{% endif %}>Дальше</a></li>
-    </ul>
-</nav>
-{% endif %}
+{{ controls(pagination, 'devices.devices', {'q': search_query, 'status': status_filter, 'type': type_filter, 'per_page': pagination.per_page}, 'Устройства') }}
 {% endblock %}

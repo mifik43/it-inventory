@@ -19,6 +19,8 @@ class Config:
     MONITOR_WATCHDOG = os.getenv('MONITOR_WATCHDOG', 'true').lower() in ('true', '1', 'yes')
     BACKUP_STATUS_DIR = os.getenv('BACKUP_STATUS_DIR') or Path(__file__).resolve().parent / 'backup-status'
     BACKUP_MAX_AGE_HOURS = os.getenv('BACKUP_MAX_AGE_HOURS', '36')
+    RESTORE_MAX_AGE_HOURS = os.getenv('RESTORE_MAX_AGE_HOURS', '192')
+    STORAGE_MAX_AGE_HOURS = os.getenv('STORAGE_MAX_AGE_HOURS', '4')
     GUACAMOLE_PUBLIC_URL = os.environ.get('GUACAMOLE_PUBLIC_URL', '')
     GUACAMOLE_JSON_SECRET_KEY = os.environ.get('GUACAMOLE_JSON_SECRET_KEY', '')
     REMOTE_ACCESS_NETWORKS = os.environ.get('REMOTE_ACCESS_NETWORKS', '')

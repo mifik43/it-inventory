@@ -57,3 +57,17 @@ ranges requires the separate whitelist permission. Old invalid entries remain
 visible to authorized administrators but cannot authorize scans. Guacamole
 has its own approved remote-access policy. The integrated KKM event stream
 revalidates each event and idle heartbeat against the live login session.
+
+### Automated dependency and image checks
+
+The CI pipeline audits the runtime lock/constraints and resolved Python dependencies
+with pip-audit on pull requests, main pushes and a weekly schedule. New findings are
+blocking, including unpatched Python advisories; the only scoped temporary exception
+is Pillow 13.0.0 / GHSA-rr9w-vmjp-9cg9 while no upstream fix exists (the application
+does not use ImageMath). Any fix becoming available invalidates that exception.
+The built Inventory application image also receives a Trivy OS package scan. All
+high/critical findings with vendor fixes are blocking; unpatched high/critical OS
+findings are reported in job logs, not silently ignored. Scanner errors, missing
+or partial reports stop the check. The image scan covers the actual application
+image, not independent Guacamole, database or reverse-proxy images, which must be
+maintained separately. Review vulnerability reports after any base image update.

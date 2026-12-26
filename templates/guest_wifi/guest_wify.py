@@ -2,12 +2,13 @@ from flask import render_template, request, redirect, url_for, flash, Blueprint,
 from datetime import datetime
 
 from templates.base.database_helper import db
+from templates.base.list_pagination import list_page
 from templates.base.requirements import permissions_required
 from templates.roles.permissions import Permissions
 from models import GuestWifi, Organization
 from logger import logger
 from sqlalchemy import func, or_
-from templates.base.requirements import get_current_user
+from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.providers.providers import is_provider_superadmin, provider_organization_ids
 
 from templates.guest_wifi.wifi_utils import download_wifi_template, import_guest_wifi_from_excel, export_guest_wifi_to_excel
@@ -61,42 +62,35 @@ def _wifi_organization_id(raw_id=None):
 
 
 
+def _wifi_page():
+    visible = _visible_wifi_query()
+    query = visible
+    term = request.args.get('q', '').strip()[:100]
+    city = request.args.get('city', '').strip()[:100]
+    status = request.args.get('status', '').strip()[:50]
+    if term:
+        query = query.filter(or_(*(column.icontains(term, autoescape=True) for column in
+                                   (GuestWifi.city, GuestWifi.organization, GuestWifi.ssid, GuestWifi.contact_person))))
+    if city:
+        query = query.filter(GuestWifi.city == city)
+    if status:
+        query = query.filter(GuestWifi.status == status)
+    stats = query.with_entities(func.count(GuestWifi.id),
+        func.count(GuestWifi.id).filter(GuestWifi.status == 'Активен'),
+        func.count(GuestWifi.id).filter(GuestWifi.status == 'Неактивен'),
+        func.coalesce(func.sum(GuestWifi.price), 0)).one()
+    pagination = list_page(query.order_by(GuestWifi.city, GuestWifi.organization, GuestWifi.id))
+    return render_template('guest_wifi/guest_wifi.html', wifi_list=pagination.items, pagination=pagination,
+                           stats=stats, search_query=term, city_filter=city, status_filter=status,
+                           cities=[r[0] for r in visible.with_entities(GuestWifi.city).distinct().order_by(GuestWifi.city).all() if r[0]],
+                           statuses=[r[0] for r in visible.with_entities(GuestWifi.status).distinct().order_by(GuestWifi.status).all() if r[0]],
+                           can_manage=Permissions.guest_wifi_manage in get_current_user_permissions())
+
+
 @bluprint_guest_wifi_routes.route('/guest_wifi')
 @permissions_required([Permissions.guest_wifi_read])
 def guest_wifi():
-    logger.info('Открыт список гостевого WiFi')
-    wifi_query = _visible_wifi_query()
-    total_wifi_count = wifi_query.count()
-    active_wifi_count = wifi_query.filter_by(status='Активен').count()
-    total_wifi_price = db.session.query(func.coalesce(func.sum(GuestWifi.price), 0)).filter(
-        GuestWifi.id.in_(wifi_query.with_entities(GuestWifi.id)), GuestWifi.status == 'Активен'
-    ).scalar() or 0
-    wifi_cities_count = db.session.query(func.count(func.distinct(GuestWifi.city))).filter(
-        GuestWifi.id.in_(wifi_query.with_entities(GuestWifi.id))
-    ).scalar() or 0
-
-    recent_wifi = wifi_query.order_by(GuestWifi.created_at.desc()).limit(5).all()
-    wifi_by_city = db.session.query(
-        GuestWifi.city,
-        func.count(GuestWifi.id).label('count'),
-        func.coalesce(func.sum(GuestWifi.price), 0).label('total_price')
-    ).filter(GuestWifi.status == 'Активен', GuestWifi.id.in_(wifi_query.with_entities(GuestWifi.id))) \
-     .group_by(GuestWifi.city) \
-     .order_by(func.coalesce(func.sum(GuestWifi.price), 0).desc()) \
-     .all()
-
-    wifi_list = wifi_query.order_by(GuestWifi.city, GuestWifi.organization).all()
-
-    return render_template('guest_wifi/guest_wifi.html',
-                         total_wifi_count=total_wifi_count,
-                         active_wifi_count=active_wifi_count,
-                         total_wifi_price=total_wifi_price,
-                         wifi_cities_count=wifi_cities_count,
-                         recent_wifi=recent_wifi,
-                         wifi_by_city=wifi_by_city,
-                          wifi_list=wifi_list,
-                          organizations=_wifi_organizations(),
-                          is_global_wifi_admin=is_provider_superadmin())
+    return _wifi_page()
 
 @bluprint_guest_wifi_routes.route('/add_guest_wifi', methods=['GET', 'POST'])
 @permissions_required([Permissions.guest_wifi_manage])
@@ -154,8 +148,8 @@ def add_guest_wifi():
             return redirect(url_for('guest_wifi.guest_wifi'))
         except Exception as e:
             db.session.rollback()
-            logger.error(f'Ошибка при добавлении гостевого WiFi: {e}', exc_info=True)
-            flash(f'Ошибка при добавлении гостевого WiFi: {str(e)}', 'error')
+            logger.warning('Ошибка при добавлении гостевого WiFi')
+            flash('Не удалось сохранить запись. Проверьте поля и ключ хранилища.', 'error')
     
     return render_template('guest_wifi/add_guest_wifi.html', organizations=_wifi_organizations(),
                            is_global_wifi_admin=is_provider_superadmin())
@@ -198,7 +192,10 @@ def edit_guest_wifi(wifi_id):
             wifi.organization_id = organization_id
             wifi.status = status
             wifi.ssid = ssid
-            wifi.password = password
+            if request.form.get("clear_password") == "1":
+                wifi.password = None
+            elif password:
+                wifi.password = password
             wifi.ip_range = ip_range
             wifi.speed = speed
             wifi.contract_number = contract_number
@@ -215,8 +212,8 @@ def edit_guest_wifi(wifi_id):
             return redirect(url_for('guest_wifi.guest_wifi'))
         except Exception as e:
             db.session.rollback()
-            logger.error(f'Ошибка при обновлении гостевого WiFi id={wifi_id}: {e}', exc_info=True)
-            flash(f'Ошибка при обновлении гостевого WiFi: {str(e)}', 'error')
+            logger.warning('Ошибка при обновлении гостевого WiFi id=%s', wifi_id)
+            flash('Не удалось сохранить запись. Проверьте поля и ключ хранилища.', 'error')
     
     return render_template('guest_wifi/edit_guest_wifi.html', wifi=wifi, organizations=_wifi_organizations(),
                            is_global_wifi_admin=is_provider_superadmin())
@@ -242,20 +239,7 @@ def delete_guest_wifi(wifi_id):
 @bluprint_guest_wifi_routes.route('/guest_wifi_search')
 @permissions_required([Permissions.guest_wifi_read])
 def guest_wifi_search():
-    query = request.args.get('q', '')
-    logger.info(f'Поиск гостевого WiFi: query="{query}"')
-    search_pattern = f'%{query}%'
-    wifi_list = _visible_wifi_query().filter(
-        or_(
-            GuestWifi.city.ilike(search_pattern),
-            GuestWifi.organization.ilike(search_pattern),
-            GuestWifi.ssid.ilike(search_pattern),
-            GuestWifi.contact_person.ilike(search_pattern)
-        )
-    ).order_by(GuestWifi.city, GuestWifi.organization).all()
-    logger.debug(f'Найдено записей гостевого WiFi: {len(wifi_list)}')
-    return render_template('guest_wifi/guest_wifi.html', wifi_list=wifi_list, search_query=query,
-                           organizations=_wifi_organizations(), is_global_wifi_admin=is_provider_superadmin())
+    return _wifi_page()
 
 # ========== МАРШРУТЫ ДЛЯ ЭКСПОРТА/ИМПОРТА ГОСТЕВОГО WIFI ==========
 
@@ -330,3 +314,10 @@ def download_wifi_template_route():
     except Exception as e:
         flash(f'Ошибка при создании шаблона: {str(e)}', 'error')
         return redirect(url_for('guest_wifi.import_guest_wifi'))
+
+@bluprint_guest_wifi_routes.post('/guest-wifi/<int:wifi_id>/reveal-password')
+@permissions_required(Permissions.guest_wifi_read)
+def reveal_wifi_password(wifi_id):
+    from templates.password_manager.operational_disclosure import reveal_operational_secret
+    wifi = _get_visible_wifi_or_404(wifi_id)
+    return reveal_operational_secret(wifi, 'password', 'guest_wifi')

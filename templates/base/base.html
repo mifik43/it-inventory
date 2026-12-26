@@ -62,6 +62,7 @@
                     <span class="ms-auto small text-muted">{{ current_user.display_name }}</span>
                     <button type="button" class="theme-toggle" id="themeToggle" title="Переключить тему"><i class="bi bi-moon-stars" id="themeIcon"></i></button>
                     <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('users.change_password') }}">Сменить пароль</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('users.mfa_manage') }}">MFA</a>
                     <form method="post" action="{{ url_for('users.logout') }}"><input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}"><button class="btn btn-sm btn-outline-secondary">Выйти</button></form>
                 </header>
                 {% else %}

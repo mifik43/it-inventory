@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main, master]
+  schedule:
+    - cron: "35 3 * * 1"
 
 permissions:
   contents: read
@@ -11,6 +13,7 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:15
@@ -27,6 +30,8 @@ jobs:
           --health-retries 5
     env:
       SECRET_KEY: ci-only-not-for-deployment
+      PASSWORD_VAULT_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" # synthetic browser fixtures
+      CHAT_KEY_ENCRYPTION_KEY: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
       INITIAL_ADMIN_PASSWORD: ci-only-test-password
       POSTGRES_HOST: 127.0.0.1
       POSTGRES_PORT: "5432"
@@ -102,6 +107,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
           pip check
+      - name: Audit locked Python runtime dependencies
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/runtime-audit"
+          "$RUNNER_TEMP/runtime-audit/bin/pip" install pip-audit==2.10.0
+          status=0
+          timeout 300 "$RUNNER_TEMP/runtime-audit/bin/pip-audit" --strict --timeout 20 --progress-spinner off \
+            --format json -r requirements.txt -o "$RUNNER_TEMP/python-vulns.json" || status=$?
+          # Exit 1 may mean findings; invalid/missing/partial JSON always fails below.
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          python scripts/check_vulnerability_report.py python "$RUNNER_TEMP/python-vulns.json"
       - name: Check focused lint
         run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py
       - name: Run tests (SQLite + isolated PostgreSQL)
@@ -112,6 +130,8 @@ jobs:
           python tests/remote_browser_smoke.py
           python tests/browser_global_chat_alerts.py
           python tests/browser_chat_backup.py
+          python tests/mfa_browser.py
+          python tests/kkm_policy_browser.py
           python tests/browser_system_health.py
           python tests/org_observer_browser.py
           python tests/provider_kkm_sync_browser.py
@@ -132,7 +152,7 @@ jobs:
           python tests/help_browser_smoke.py
   docker-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       COMPOSE_PROJECT_NAME: it-inventory-ci
       POSTGRES_USER: ci_docker_test
@@ -252,6 +272,23 @@ jobs:
             test -f /app/scripts/device_signal.py
             python -m pip check
           '
+      - name: Scan the actual built application image for OS vulnerabilities
+        timeout-minutes: 8
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          scan-type: image
+          image-ref: it-inventory:local
+          scanners: vuln
+          vuln-type: os
+          list-all-pkgs: true
+          format: json
+          output: ${{ runner.temp }}/inventory-os-vulns.json
+          exit-code: '0'
+          ignore-unfixed: false
+          timeout: 5m
+      - name: Block fixable high and critical OS vulnerabilities
+        run: python3 scripts/check_vulnerability_report.py os "$RUNNER_TEMP/inventory-os-vulns.json"
       - name: Start PostgreSQL, Inventory, Guacamole and LAN TLS gateway
         shell: bash
         run: |
@@ -262,6 +299,23 @@ jobs:
           curl --fail --silent --show-error --cacert "$LAN_TLS_CERT" https://127.0.0.1:8443/guacamole/ -o /dev/null
           docker compose exec -T app sh -ec 'test "$(id -u)" = 10001; test -w /app/instance; test -w /app/static/uploads'
           docker compose exec -T postgres psql -U ci_docker_test -d it_inventory -At -c "SELECT column_name FROM information_schema.columns WHERE table_name='device_equipment' AND column_name='remote_options'" | grep -qx remote_options
+      - name: Restore synthetic PostgreSQL backup in a networkless disposable container
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$(mktemp -d)"
+          trap 'rm -rf -- "$W"' EXIT
+          C=(docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml)
+          umask 077
+          "${C[@]}" exec -T postgres pg_dump -U ci_docker_test -d it_inventory -Fc > "$W/it_inventory_$(date -u +%Y%m%dT%H%M%SZ).dump"
+          BACKUP_DIR="$W" BACKUP_STATUS_DIR="$W/status" RESTORE_POSTGRES_CONTAINER="$("${C[@]}" ps -q postgres)" \
+            bash scripts/verify_postgres_restore.sh
+          python - "$W/status/restore-success.json" <<'PYVERIFY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          assert report['stage'] == 'restored' and report['tables'] == 12
+          PYVERIFY
+          curl --fail --silent --show-error --cacert "$LAN_TLS_CERT" https://127.0.0.1:8443/healthz | python -c 'import json,sys; assert json.load(sys.stdin)["status"]=="ok"'
       - name: Verify actual Guacamole JSON authentication via TLS (synthetic only)
         shell: bash
         run: |

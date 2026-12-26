@@ -2,6 +2,7 @@ import os
 import uuid
 import hmac
 import json
+from io import BytesIO
 
 from flask import (Blueprint, render_template, request, redirect, url_for,
                    flash, jsonify, send_file, session, abort, current_app)
@@ -19,6 +20,9 @@ from sqlalchemy import or_
 from .access import visible_entries, user_can_edit_entry
 from .disclosure import issue_secret
 from .crypto import encrypt_password, generate_password
+from .attachment_crypto import (MAX_ATTACHMENT_SIZE, MAX_ENTRY_FILES, MAX_ENTRY_BYTES,
+                                 MAX_OWNER_FILES, MAX_OWNER_BYTES, SUFFIX,
+                                 decrypt_attachment, persist_attachment)
 from .ssh_keys import MAX_SSH_KEY, normalize_ssh_key
 from templates.auth.session_security import browser_csrf_token
 from .bearpass_import import import_bearpass_json
@@ -82,7 +86,6 @@ ALLOWED_ATTACHMENT_EXT = {
     'zip', 'rar', '7z', 'tar', 'gz',
     'key', 'pem', 'crt', 'cer', 'ovpn', 'conf', 'cfg', 'ini',
 }
-MAX_ATTACHMENT_SIZE = 20 * 1024 * 1024  # 20 МБ
 
 
 # ============================================================
@@ -441,6 +444,8 @@ def upload_attachment(entry_id):
         flash('Нет прав на добавление файлов', 'error')
         return redirect(url_for('password_manager.view_entry', entry_id=entry_id))
 
+    if request.content_length and request.content_length > MAX_ATTACHMENT_SIZE + 128 * 1024:
+        abort(413)
     file = request.files.get('attachment')
     if not file or not file.filename:
         flash('Файл не выбран', 'error')
@@ -450,30 +455,40 @@ def upload_attachment(entry_id):
         flash('Недопустимый тип файла', 'error')
         return redirect(url_for('password_manager.view_entry', entry_id=entry_id))
 
-    # Проверка размера
-    file.seek(0, 2)
-    size = file.tell()
-    file.seek(0)
-    if size > MAX_ATTACHMENT_SIZE:
-        flash(f'Файл слишком большой (макс. {MAX_ATTACHMENT_SIZE // (1024*1024)} МБ)',
-              'error')
+    content = file.read(MAX_ATTACHMENT_SIZE + 1)
+    size = len(content)
+    if not size or size > MAX_ATTACHMENT_SIZE:
+        flash('Размер файла должен быть от 1 байта до 20 МиБ.', 'error')
         return redirect(url_for('password_manager.view_entry', entry_id=entry_id))
 
-    original = secure_filename(file.filename)
-    ext = original.rsplit('.', 1)[-1].lower() if '.' in original else 'bin'
-    unique = f"{entry_id}_{uuid.uuid4().hex[:8]}.{ext}"
-    full_path = attachment_path(unique)
-    os.makedirs(os.path.dirname(full_path), mode=0o700, exist_ok=True)
-    file.save(full_path)
-
-    attachment = PasswordAttachment(
-        entry_id=entry.id,
-        filename=original,
-        file_path=unique,
-        file_size=size,
-    )
-    db.session.add(attachment)
-    db.session.commit()
+    # Serialize quota calculations across uploads by the same entry owner.
+    db.session.query(User.id).filter_by(id=entry.created_by).with_for_update().first()
+    entry = PasswordEntry.query.filter_by(id=entry_id).with_for_update().first_or_404()
+    if not user_can_edit_entry(user.id, entry):
+        abort(403)
+    def usage(query):
+        return query.with_entities(db.func.count(PasswordAttachment.id),
+                                   db.func.coalesce(db.func.sum(PasswordAttachment.file_size), 0)).one()
+    count, total = usage(PasswordAttachment.query.filter_by(entry_id=entry.id))
+    owner_count, owner_total = usage(PasswordAttachment.query.join(PasswordEntry).filter(PasswordEntry.created_by == entry.created_by))
+    if (count >= MAX_ENTRY_FILES or total + size > MAX_ENTRY_BYTES
+            or owner_count >= MAX_OWNER_FILES or owner_total + size > MAX_OWNER_BYTES):
+        db.session.rollback()
+        flash('Достигнут лимит вложений. Удалите ненужные файлы.', 'error')
+        return redirect(url_for('password_manager.view_entry', entry_id=entry_id))
+    original = secure_filename(file.filename) or 'attachment'
+    unique = f"{entry_id}_{uuid.uuid4().hex}{SUFFIX}"
+    try:
+        persist_attachment(unique, content)
+        db.session.add(PasswordAttachment(entry_id=entry.id, filename=original[:255], file_path=unique, file_size=size))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        # If the commit failed after its outcome became ambiguous, retaining
+        # an encrypted orphan is safer than deleting a referenced file.
+        current_app.logger.warning('Не удалось сохранить зашифрованное вложение')
+        flash('Не удалось сохранить файл. Проверьте ключ хранилища и свободное место.', 'error')
+        return redirect(url_for('password_manager.view_entry', entry_id=entry_id))
 
     flash('Файл прикреплён', 'success')
     return redirect(url_for('password_manager.view_entry', entry_id=entry_id))
@@ -491,13 +506,20 @@ def download_attachment(attachment_id):
         flash('Нет доступа', 'error')
         return redirect(url_for('password_manager.folders'))
 
-    full_path = attachment_path(attachment.file_path)
-    if not os.path.exists(full_path):
-        flash('Файл не найден на диске', 'error')
-        return redirect(url_for('password_manager.view_entry', entry_id=entry.id))
-
-    return send_file(full_path, as_attachment=True,
-                     download_name=attachment.filename)
+    try:
+        content = decrypt_attachment(attachment.file_path)
+        if attachment.file_size is not None and len(content) != attachment.file_size:
+            raise ValueError('Размер вложения изменился.')
+    except (ValueError, OSError):
+        abort(503, description='Не удалось открыть вложение. Проверьте ключ и целостность хранилища.')
+    from models import AuditEvent
+    db.session.add(AuditEvent(organization_id=entry.folder.organization_id, actor_id=user.id,
+                             actor=user.username, resource='vault', record_id=entry.id, action='reveal'))
+    db.session.commit()
+    response = send_file(BytesIO(content), mimetype='application/octet-stream', as_attachment=True,
+                         download_name=attachment.filename, max_age=0)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @password_bp.route('/attachment/<int:attachment_id>/delete', methods=['POST'])

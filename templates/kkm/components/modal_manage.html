@@ -33,7 +33,7 @@
                 </div>
                 <div>
                     <label class="block text-slate-400 mb-1">IP адрес хоста</label>
-                    <input type="text" x-model="editForm.host" placeholder="109.170.45.207" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white font-mono">
+                    <input type="text" x-model="editForm.host" placeholder="192.168.10.5" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white font-mono">
                 </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
@@ -47,9 +47,14 @@
                 </div>
                 <div>
                     <label class="block text-slate-400 mb-1">Пароль</label>
-                    <input type="password" x-model="editForm.password" :placeholder="editForm.id ? 'При смене адреса введите заново' : 'Пароль'" autocomplete="new-password" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white">
+                    <input type="password" x-model="editForm.password" :placeholder="editForm.id ? 'При смене адреса, транспорта или логина введите заново' : 'Пароль'" autocomplete="new-password" class="w-full bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white">
                 </div>
             </div>
+            <label class="block text-slate-400 mb-3">Транспорт
+                <select x-model="editForm.scheme" class="bg-slate-800 border border-slate-600 rounded px-2.5 py-1.5 text-white">
+                    <option value="https">HTTPS (проверка сертификата)</option><option value="http">Legacy HTTP (только явно разрешённый адрес)</option>
+                </select>
+            </label>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
                 {% for key, label in [('legal_entity', 'Юрлицо / ИП'), ('address', 'Адрес'), ('atol_subscription', 'Подписка АТОЛ'), ('kkt_sn_manual', 'Заводской номер ККТ')] %}
                 <label class="text-slate-400">{{ label }}

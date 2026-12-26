@@ -3,12 +3,21 @@ from datetime import datetime, timedelta, timezone
 from threading import Thread
 from time import sleep
 
-from sqlalchemy import and_
+from sqlalchemy import and_, exists, or_
 
-from models import Device, DeviceMonitor, DeviceOutage, SITE_LINKS, Site, Ticket, TicketEvent, db
+from models import (
+    SITE_LINKS,
+    Device,
+    DeviceMonitor,
+    DeviceOutage,
+    Site,
+    Ticket,
+    TicketEvent,
+    db,
+)
 from templates.base.module_registry import is_module_enabled
-from templates.helpdesk.scope import OPEN, RESPONSE_MINUTES
-from templates.helpdesk.sla import resolution_deadline
+from templates.helpdesk.scope import RESPONSE_MINUTES, overdue_response
+from templates.helpdesk.sla import overdue_resolution, resolution_deadline
 from templates.helpdesk.workflow import record_event
 from templates.monitoring.health_state import availability_worker
 
@@ -40,42 +49,99 @@ def active_site(device):
             return sites[0]
 
 
-def report_outage(device, outage, now):
-    # Reuse an unresolved ticket when a device repeatedly loses and regains connectivity.
-    previous = history(device).filter(DeviceOutage.ticket_id.isnot(None)).order_by(
-        DeviceOutage.id.desc()).first()
-    ticket = None
-    if previous:
-        ticket = Ticket.query.filter_by(id=previous.ticket_id, device_id=device.id,
-                                        organization_id=device.organization_id).filter(
-            Ticket.status.in_(OPEN)).with_for_update().first()
+def linked_ticket(device, outage):
+    if outage.ticket_id is None:
+        return None
+    return Ticket.query.filter_by(id=outage.ticket_id, device_id=device.id,
+                                  organization_id=device.organization_id).first()
+
+
+def report_outage(device, outage, now, *, actor_id=None):
+    """One ticket per outage episode; caller owns the outage or monitor row lock."""
+    if outage.device_id != device.id or outage.organization_id != device.organization_id:
+        raise ValueError('Несогласованный источник аварии')
+    if outage.ticket_id is not None:
+        # Never overwrite an existing historical reference, even if inconsistent.
+        return linked_ticket(device, outage)
+    if outage.ended_at is not None or not is_module_enabled('helpdesk'):
+        return None
     reason = REASONS[outage.reason]
-    if ticket is None:
-        ticket = Ticket(organization_id=device.organization_id, device_id=device.id, site=active_site(device),
-                        title=f'Нет связи · {device.name}'[:200], description=reason,
-                        priority='high', created_at=now,
-                        response_due_at=now + timedelta(minutes=RESPONSE_MINUTES['high']),
-                        resolution_due_at=resolution_deadline(now, 'high'))
-        db.session.add(ticket)
-        changes = 'Мониторинг создал заявку'
-    else:
-        changes = 'Повторная потеря связи. ' + reason
-    ticket.updated_at = now
-    record_event(ticket, TicketEvent(source='monitoring', changes=changes))
+    ticket = Ticket(organization_id=device.organization_id, device_id=device.id, site=active_site(device),
+                    title=f'Нет связи · {device.name}'[:200], description=reason,
+                    priority='high', created_at=now, updated_at=now,
+                    response_due_at=now + timedelta(minutes=RESPONSE_MINUTES['high']),
+                    resolution_due_at=resolution_deadline(now, 'high'))
+    db.session.add(ticket)
+    changes = 'Заявка создана из Центра аварий' if actor_id else 'Мониторинг создал заявку'
+    record_event(ticket, TicketEvent(source='monitoring', changes=changes, author_id=actor_id))
     outage.ticket_id = ticket.id
+    return ticket
 
 
 def finish_outage(device, now, *, stopped=False):
-    outage = history(device).filter_by(ended_at=None).one()
+    # Lock the episode as well as the monitor because an operator may create
+    # its ticket while a device reports recovery.
+    outage = history(device).filter_by(ended_at=None).with_for_update().one()
     outage.ended_at = now
     outage.stopped = stopped
-    if outage.ticket_id and is_module_enabled('helpdesk'):
+    if outage.ticket_id:
         ticket = Ticket.query.filter_by(id=outage.ticket_id, organization_id=device.organization_id,
                                         device_id=device.id).with_for_update().first()
-        if ticket and ticket.status in OPEN:
-            ticket.updated_at = now
+        if ticket:
+            # Keep the recovery history even after manual resolution, but never
+            # claim a stopped monitor recovered and never change ticket status.
+            ticket.updated_at = max(ticket.updated_at, now)
             message = 'Мониторинг отключён' if stopped else 'Связь восстановлена'
-            record_event(ticket, TicketEvent(source='monitoring', changes=message))
+            record_event(ticket, TicketEvent(source='monitoring', changes=message),
+                         notifications=is_module_enabled('helpdesk'))
+
+
+# Stable event descriptions are durable deduplication keys. No separate schema,
+# transient flags or process-local cache: the ticket row serializes all writers.
+SLA_ESCALATIONS = {
+    'response': 'SLA: просрочен первый ответ по аварии',
+    'resolution': 'SLA: просрочено решение аварии',
+}
+
+
+def escalation_exists(message):
+    return exists().where(TicketEvent.ticket_id == Ticket.id,
+                          TicketEvent.source == 'monitoring', TicketEvent.changes == message)
+
+
+def check_escalations(now=None):
+    """Escalate each overdue SLA once to eligible organization support staff."""
+    if not enabled() or not is_module_enabled('helpdesk'):
+        return 0
+    now = now or utcnow()
+    count = 0
+    linked = exists().where(DeviceOutage.ticket_id == Ticket.id,
+                            DeviceOutage.organization_id == Ticket.organization_id,
+                            DeviceOutage.device_id == Ticket.device_id,
+                            Device.id == DeviceOutage.device_id,
+                            Device.organization_id == DeviceOutage.organization_id)
+    thresholds = ((overdue_response, SLA_ESCALATIONS['response']),
+                  (overdue_resolution, SLA_ESCALATIONS['resolution']))
+    while enabled() and is_module_enabled('helpdesk'):
+        rows = Ticket.query.filter(linked, or_(*(
+            and_(overdue(now), ~escalation_exists(message))
+            for overdue, message in thresholds
+        ))).order_by(Ticket.id).limit(100).with_for_update(skip_locked=True).all()
+        for ticket in rows:
+            # Recheck after the lock: concurrent staff may have resolved the
+            # ticket, or another watchdog may already have written the event.
+            for overdue, message in thresholds:
+                due = Ticket.query.filter(Ticket.id == ticket.id, overdue(now),
+                                          ~escalation_exists(message)).first()
+                if due is None:
+                    continue
+                ticket.updated_at = max(ticket.updated_at, now)
+                record_event(ticket, TicketEvent(source='monitoring', changes=message), notify_staff=True)
+                count += 1
+        db.session.commit()
+        if len(rows) < 100:
+            break
+    return count
 
 
 def receive(monitor, device, state, now, *, timeout=False):
@@ -124,6 +190,7 @@ def start_watchdog(app):
                 try:
                     availability_worker.begin()
                     check_timeouts()
+                    check_escalations()
                     availability_worker.finish(True)
                 except Exception:
                     availability_worker.finish(False)

@@ -347,10 +347,14 @@ def import_from_excel(file, data_type, column_mapping=None):
     model, allowed_ids, selected, _ = excel_scope(data_type, write=True)
     cube_global_admin = model is SoftwareCube and _is_provider_superadmin()
     columns_by_name = {c.name: c for c in model.__table__.columns}
+    if model is SoftwareCube:
+        # Import licenses through the encrypting property, never export them.
+        columns_by_name["license_key"] = SoftwareCube.__table__.c.license_key_encrypted
     skip_fields = {'id', 'created_at', 'updated_at', 'lk_password_encrypted'}
 
     try:
-        df = pd.read_excel(file)
+        from templates.base.excel_limits import read_excel_bounded
+        df = read_excel_bounded(file)
 
         if model is ChecklistTask and not column_mapping:
             column_mapping = {'№': 'task_number', 'Этап': 'stage', 'Категория': 'category', 'Описание': 'task_description',
@@ -360,6 +364,8 @@ def import_from_excel(file, data_type, column_mapping=None):
             df = df.rename(columns=column_mapping)
 
         import_fields = set(EXPORT_COLUMNS.get(model, ()))
+        if model is SoftwareCube:
+            import_fields.add("license_key")
         if model is ChecklistTask:
             import_fields.update({'task_number', 'stage', 'category', 'task_description', 'comment',
                                   'status', 'planned_date', 'actual_date', 'responsible'})
@@ -427,7 +433,10 @@ def import_from_excel(file, data_type, column_mapping=None):
                 raw = row[col_name]
                 column = columns_by_name[col_name]
 
-                cleaned = _clean_value(raw, column)
+                if model is SoftwareCube and col_name == 'license_key':
+                    cleaned = None if _is_na(raw) or raw == '' else str(raw)
+                else:
+                    cleaned = _clean_value(raw, column)
 
                 try:
                     was_present = (
@@ -533,7 +542,7 @@ EXPORT_COLUMNS = {
         'lk_login', 'lk_email',
     ],
     SoftwareCube: [
-        'name', 'software_type', 'license_type', 'license_key',
+        'name', 'software_type', 'license_type',
         'contract_number', 'contract_date', 'price', 'users_count',
         'support_contact', 'phone', 'email', 'object_location',
         'city', 'status', 'renewal_date', 'notes',

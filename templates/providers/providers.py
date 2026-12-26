@@ -1,9 +1,12 @@
 from datetime import datetime
 
 from flask import render_template, request, redirect, url_for, flash, Blueprint, abort
-from sqlalchemy import or_
+from sqlalchemy import func, or_
+from sqlalchemy.orm import joinedload, load_only
 
 from templates.base.database_helper import db
+from templates.base.list_pagination import list_page
+from templates.base.module_registry import is_module_enabled
 from templates.base.requirements import (
     permissions_required,
     get_current_user,
@@ -174,14 +177,58 @@ def _require_provider_organization():
 # СПИСОК
 # ============================================================
 
+def _providers_page():
+    visible = _visible_providers_query()
+    term = request.args.get('q', '').strip()[:100]
+    city = request.args.get('city', '').strip()[:100]
+    status = request.args.get('status', '').strip()[:50]
+    org = request.args.get('org', '').strip()[:12]
+    query = visible
+    if term:
+        fields = (Provider.name, Provider.service_type, Provider.contract_number,
+                  Provider.object_location, Provider.city, Provider.contact_person,
+                  Provider.site, Provider.address)
+        query = query.filter(or_(*(field.icontains(term, autoescape=True) for field in fields)))
+    if city:
+        query = query.filter(Provider.city == city)
+    if status:
+        query = query.filter(Provider.status == status)
+    if org == 'none':
+        query = query.filter(Provider.organization_id.is_(None))
+    elif org:
+        if org.isascii() and org.isdecimal() and len(org) <= 10 and int(org) <= 2147483647:
+            query = query.filter(Provider.organization_id == int(org))
+        else:
+            query = query.filter(Provider.id == -1)
+    page = list_page(query.options(
+        load_only(Provider.id, Provider.name, Provider.notes, Provider.service_type, Provider.contract_number,
+                  Provider.contract_date, Provider.speed, Provider.price, Provider.object_location,
+                  Provider.city, Provider.status, Provider.contact_person, Provider.phone, Provider.email,
+                  Provider.organization_id), joinedload(Provider.organization).load_only(Organization.id, Organization.name)
+    ).order_by(Provider.created_at.desc(), Provider.id.desc()))
+    stats = query.with_entities(func.count(Provider.id),
+        func.count(Provider.id).filter(Provider.status == 'Активен'),
+        func.count(func.distinct(Provider.city)), func.coalesce(func.sum(Provider.price), 0)).one()
+    city_rows = query.with_entities(Provider.city, func.count(Provider.id)).group_by(Provider.city).order_by(
+        func.count(Provider.id).desc(), Provider.city).limit(101).all()
+    cities = [row[0] for row in visible.with_entities(Provider.city).distinct().order_by(Provider.city).all() if row[0]]
+    statuses = [row[0] for row in visible.with_entities(Provider.status).distinct().order_by(Provider.status).all() if row[0]]
+    organizations = Organization.query.with_entities(Organization.id, Organization.name).filter(
+        Organization.id.in_(visible.with_entities(Provider.organization_id).statement)).order_by(Organization.name, Organization.id).all()
+    return render_template('providers/providers.html', providers=page.items, pagination=page,
+                           stats=stats, city_rows=city_rows[:100], city_rows_more=len(city_rows)>100,
+                           cities=cities, statuses=statuses, provider_organizations=organizations,
+                           has_unassigned=visible.with_entities(Provider.id).filter(Provider.organization_id.is_(None)).first() is not None,
+                           search_query=term, city_filter=city, status_filter=status, org_filter=org,
+                           can_manage_providers=Permissions.providers_manage in get_current_user_permissions(),
+                           can_reconcile_providers=can_reconcile(),
+                           can_read_provider_outages=Permissions.sites_read in get_current_user_permissions() and is_module_enabled('sites'))
+
+
 @bluprint_provider_routes.route('/providers')
 @permissions_required([Permissions.providers_read])
 def providers():
-    providers_list = _visible_providers_query().order_by(Provider.created_at.desc()).all()
-    logger.info(f'Открыт список провайдеров, найдено {len(providers_list)}')
-    return render_template('providers/providers.html', providers=providers_list,
-                           can_manage_providers=Permissions.providers_manage in get_current_user_permissions(),
-                           can_reconcile_providers=can_reconcile())
+    return _providers_page()
 
 
 # ============================================================
@@ -196,7 +243,6 @@ def add_provider():
 
     if request.method == 'POST':
         data = _read_provider_form(request.form)
-        logger.debug(f"Данные формы: {data}")
 
         # Валидация
         if not data['name'] or not data['service_type'] \
@@ -394,26 +440,7 @@ def delete_provider(provider_id):
 @bluprint_provider_routes.route('/provider_search')
 @permissions_required([Permissions.providers_read])
 def provider_search():
-    query = request.args.get('q', '')
-    search_value = f'%{query}%'
-    providers_list = _visible_providers_query().filter(
-        or_(
-            Provider.name.ilike(search_value),
-            Provider.service_type.ilike(search_value),
-            Provider.contract_number.ilike(search_value),
-            Provider.object_location.ilike(search_value),
-            Provider.city.ilike(search_value),
-            Provider.contact_person.ilike(search_value),
-            Provider.site.ilike(search_value),
-            Provider.address.ilike(search_value),
-            Provider.lk_login.ilike(search_value),
-        )
-    ).order_by(Provider.created_at.desc()).all()
-    return render_template('providers/providers.html',
-                           providers=providers_list,
-                           search_query=query,
-                           can_manage_providers=Permissions.providers_manage in get_current_user_permissions(),
-                           can_reconcile_providers=can_reconcile())
+    return _providers_page()
 
 @bluprint_provider_routes.get('/providers/organization-sync')
 def organization_sync_preview():

@@ -70,6 +70,8 @@ def _validate_objects(objects):
         if not 1 <= port <= 65535:
             raise RegistryError('Некорректный порт в реестре ККМ.')
         obj['port'] = port
+        if obj.get('scheme', 'http') not in ('http', 'https'):
+            raise RegistryError('Некорректный транспорт в реестре ККМ.')
         for key in ('user', 'password'):
             if key in obj and not isinstance(obj[key], str):
                 raise RegistryError('Некорректные учетные данные в реестре ККМ.')
@@ -194,9 +196,28 @@ def registry_location_metadata(session, *, lock=False):
         raise RegistryError('Не удалось открыть реестр ККМ в базе данных.') from None
 
 
-def load_objects():
+def _read_selected(conn, ids):
+    statement = select(KKMRegistryObject.__table__)
+    if ids is not None:
+        statement = statement.where(KKMRegistryObject.object_id.in_(ids))
+    rows = conn.execute(statement.order_by(KKMRegistryObject.position, KKMRegistryObject.object_id))
+    return _validate_objects([_decrypted(row) for row in rows])
+
+
+def load_objects(ids=None):
+    """Ready registry reads are ordinary SELECTs, not serialized writers."""
+    if ids is not None and not ids:
+        return []
+    try:
+        with db.engine.connect() as conn:
+            ready = conn.execute(select(KKMRegistryState.initialized).where(KKMRegistryState.id == 1)).scalar()
+            if ready:
+                return _read_selected(conn, ids)
+    except SQLAlchemyError:
+        raise RegistryError('Не удалось открыть реестр ККМ в базе данных.') from None
+    # Only a missing/uninitialized registry needs the migration transaction.
     with _locked_registry() as (conn, initialized):
-        return _read_objects(conn) if initialized else []
+        return _read_selected(conn, ids) if initialized else []
 
 
 @contextmanager
@@ -211,10 +232,8 @@ def edit_objects():
 
 
 def get_object_by_id(obj_id: str):
-    for obj in load_objects():
-        if obj["id"] == obj_id:
-            return obj
-    return None
+    objects = load_objects([obj_id])
+    return objects[0] if objects else None
 
 
 def load_server_settings():
@@ -236,6 +255,14 @@ def load_server_settings():
         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
             default_settings.update(data)
+            if default_settings.get('repair_method') != 'reboot_server':
+                default_settings['repair_method'] = 'reboot_server'
+                default_settings['auto_repair'] = False
+                default_settings.pop('auto_repair_actor_id', None)
+            # Old deployments may have auto_repair=true without explicit authorization.
+            if not isinstance(default_settings.get("auto_repair_actor_id"), int) or isinstance(default_settings.get("auto_repair_actor_id"), bool):
+                default_settings["auto_repair"] = False
+                default_settings.pop("auto_repair_actor_id", None)
             return default_settings
     except Exception:
         return default_settings

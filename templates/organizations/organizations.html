@@ -1,18 +1,19 @@
 {% extends "base/base.html" %}
 
+{% from 'base/list_pagination.html' import controls, size_selector %}
 {% block content %}
 <div class="container-fluid">
     <div class="row">
         <div class="col-md-12">
             <!-- Заголовок и кнопки -->
-            <div class="d-flex justify-content-between align-items-center mb-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
                 <div>
                     <h1 class="h3 mb-1">Управление организациями</h1>
                     <p class="text-muted">ООО, ИП и самозанятые</p>
                 </div>
-                <a href="{{ url_for('organizations.add_organization') }}" class="btn btn-primary">
+                {% if can_manage %}<a href="{{ url_for('organizations.add_organization') }}" class="btn btn-primary">
                     <i class="bi bi-plus-circle"></i> Добавить организацию
-                </a>
+                </a>{% endif %}
             </div>
 
             <!-- Кнопки для дополнительных функций -->
@@ -29,12 +30,18 @@
                 <a href="{{ url_for('export_data', data_type='organizations.organizations') }}" class="btn btn-success">
                     <i class="bi bi-download"></i> Экспорт в Excel
                 </a>
-                <a href="{{ url_for('import_data', data_type='organizations.organizations') }}" class="btn btn-primary">
+                {% if can_manage %}<a href="{{ url_for('import_data', data_type='organizations.organizations') }}" class="btn btn-primary">
                     <i class="bi bi-upload"></i> Импорт из Excel
-                </a>
+                </a>{% endif %}
             </div>
 
-            <!-- Статистика -->
+            <form method="get" action="{{ url_for('organizations.organizations') }}" class="row g-2 mb-4">
+                <div class="col-12 col-md-5"><label class="visually-hidden" for="org-search">Организации</label><input id="org-search" name="q" type="search" maxlength="100" class="form-control" value="{{ search_query }}" placeholder="Название, ИНН или адрес"></div>
+                <div class="col-6 col-md-2"><label class="visually-hidden" for="org-type">Тип</label><select class="form-select" id="org-type" name="type"><option value="">Все типы</option>{% for kind in types %}<option value="{{ kind }}" {% if type_filter == kind %}selected{% endif %}>{{ kind }}</option>{% endfor %}</select></div>
+                <div class="col-6 col-md-2">{{ size_selector(pagination.per_page) }}</div>
+                <div class="col-12 col-md-auto d-flex gap-2"><button class="btn btn-outline-primary">Применить</button><a class="btn btn-outline-secondary" href="{{ url_for('organizations.organizations') }}">Сбросить</a></div>
+            </form>
+            <!-- Статистика по отфильтрованным организациям -->
             <div class="row mb-4">
                 <div class="col-xl-3 col-md-6 mb-4">
                     <div class="card border-left-primary shadow h-100 py-2">
@@ -43,7 +50,7 @@
                                 <div class="col mr-2">
                                     <div class="text-xs font-weight-bold text-primary text-uppercase mb-1">
                                         Всего организаций</div>
-                                    <div class="h5 mb-0 font-weight-bold text-gray-800">{{ organizations|length }}</div>
+                                    <div class="h5 mb-0 font-weight-bold text-gray-800">{{ pagination.total }}</div>
                                 </div>
                                 <div class="col-auto">
                                     <i class="bi bi-building fa-2x text-gray-300"></i>
@@ -61,7 +68,7 @@
                                     <div class="text-xs font-weight-bold text-success text-uppercase mb-1">
                                         ООО</div>
                                     <div class="h5 mb-0 font-weight-bold text-gray-800">
-                                        {{ organizations|selectattr("type", "equalto", "ООО")|list|length }}
+                                        {{ counts.get('ООО', 0) }}
                                     </div>
                                 </div>
                                 <div class="col-auto">
@@ -80,7 +87,7 @@
                                     <div class="text-xs font-weight-bold text-warning text-uppercase mb-1">
                                         ИП</div>
                                     <div class="h5 mb-0 font-weight-bold text-gray-800">
-                                        {{ organizations|selectattr("type", "equalto", "ИП")|list|length }}
+                                        {{ counts.get('ИП', 0) }}
                                     </div>
                                 </div>
                                 <div class="col-auto">
@@ -99,7 +106,7 @@
                                     <div class="text-xs font-weight-bold text-info text-uppercase mb-1">
                                         Самозанятые</div>
                                     <div class="h5 mb-0 font-weight-bold text-gray-800">
-                                        {{ organizations|selectattr("type", "equalto", "Самозанятый")|list|length }}
+                                        {{ counts.get('Самозанятый', 0) }}
                                     </div>
                                 </div>
                                 <div class="col-auto">
@@ -116,7 +123,7 @@
                 <div class="card-header py-3 d-flex justify-content-between align-items-center">
                     <h6 class="m-0 font-weight-bold text-primary">
                         Список организаций 
-                        <span class="badge bg-primary ms-2">{{ organizations|length }}</span>
+                        <span class="badge bg-primary ms-2">{{ pagination.total }}</span>
                     </h6>
                 </div>
                 <div class="card-body">
@@ -193,7 +200,7 @@
                                                     data-bs-target="#requisitesModal{{ org.id }}">
                                                 <i class="bi bi-card-text"></i>
                                             </button>
-                                            <a href="{{ url_for('organizations.edit_organization', org_id=org.id) }}" 
+                                            {% if can_manage %}<a href="{{ url_for('organizations.edit_organization', org_id=org.id) }}"
                                                class="btn btn-outline-primary" 
                                                title="Редактировать">
                                                 <i class="bi bi-pencil"></i>
@@ -202,7 +209,7 @@
                                                   data-confirm="Удалить организацию «{{ org.name }}»?" onsubmit="return confirm(this.dataset.confirm)">
                                                 {% include 'base/browser_csrf_input.html' %}
                                                 <button type="submit" class="btn btn-outline-danger" title="Удалить"><i class="bi bi-trash"></i></button>
-                                            </form>
+                                            </form>{% endif %}
                                         </div>
                                     </td>
                                 </tr>
@@ -211,6 +218,7 @@
                         </table>
                     </div>
 
+                    {{ controls(pagination, 'organizations.organizations', {'q': search_query, 'type': type_filter, 'per_page': pagination.per_page}, 'Организации') }}
                     <!-- Модальные окна с реквизитами -->
                     {% for org in organizations %}
                     <div class="modal fade" id="requisitesModal{{ org.id }}" tabindex="-1" aria-hidden="true">
@@ -309,9 +317,9 @@
                                     <button type="button" class="btn btn-outline-secondary" onclick="copyRequisites({{ org.id }})">
                                         <i class="bi bi-clipboard"></i> Копировать реквизиты
                                     </button>
-                                    <a href="{{ url_for('organizations.edit_organization', org_id=org.id) }}" class="btn btn-primary">
+                                    {% if can_manage %}<a href="{{ url_for('organizations.edit_organization', org_id=org.id) }}" class="btn btn-primary">
                                         <i class="bi bi-pencil"></i> Редактировать
-                                    </a>
+                                    </a>{% endif %}
                                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Закрыть</button>
                                 </div>
                             </div>
@@ -324,9 +332,9 @@
                         <i class="bi bi-building display-1 text-muted"></i>
                         <h4 class="text-muted mt-3">Организации не найдены</h4>
                         <p class="text-muted">Добавьте первую организацию для начала работы</p>
-                        <a href="{{ url_for('organizations.add_organization') }}" class="btn btn-primary mt-3">
+                        {% if can_manage %}<a href="{{ url_for('organizations.add_organization') }}" class="btn btn-primary mt-3">
                             <i class="bi bi-plus-circle"></i> Добавить организацию
-                        </a>
+                        </a>{% endif %}
                     </div>
                     {% endif %}
                 </div>

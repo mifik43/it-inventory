@@ -1,6 +1,7 @@
 from datetime import date
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, make_response, redirect, render_template, request, session, url_for
+from itsdangerous import BadData
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
@@ -16,6 +17,12 @@ from templates.sites.resources import (SECTIONS, available, candidates, checked_
                                        linked_rows, site_connections)
 from templates.sites.scope import search_sites, visible_sites
 from templates.todo.todo import task_form
+from templates.auth.admin_scope import admin_csrf
+from templates.auth.session_security import browser_csrf_token
+from templates.kkm.kkm_config import registry_location_metadata, RegistryError
+from templates.sites.matching import hints, signer, MODELS
+from templates.sites.manager_report import report_values, financial_summary, money
+from templates.sites import provider_outages as circuit_outages
 
 sites_bp = Blueprint('sites', __name__, url_prefix='/sites')
 
@@ -127,6 +134,8 @@ def detail(site_id):
     if can_access():
         query = visible_tickets().filter_by(site_id=site.id).filter(Ticket.status.in_(OPEN))
         tickets = query.order_by(Ticket.updated_at.desc()).paginate(page=1, per_page=5)
+    month = date.today().replace(day=1)
+    costs = financial_summary({site.organization_id}, month)
     return render_template(
         'sites/detail.html', site=site, sections=sections, today=date.today(),
         connections=site_connections(site, sections),
@@ -136,6 +145,7 @@ def detail(site_id):
         tracked_ids=tracked_ids(sections.get('devices', {}).get('rows', [])),
         open_tasks=sum(not task.is_completed for task in tasks),
         can_manage=P.sites_manage in permissions, can_task=P.todo_manage in permissions,
+        site_cost=costs.get(site.organization_id) if costs else None, cost_month=month.strftime('%Y-%m'), money=money,
     )
 
 
@@ -187,3 +197,78 @@ def change_link(site_id, kind):
     else:
         flash('Запись привязана.' if action == 'link' else 'Связь удалена. Исходная запись сохранена.', 'success')
     return redirect(url_for('sites.detail', site_id=site.id, _anchor=kind))
+
+
+@sites_bp.get('/manager-report')
+def manager_report():
+    values = report_values(request.args.get('period', '7d'),
+                           request.args.get('month', date.today().strftime('%Y-%m')))
+    response = make_response(render_template('sites/manager_report.html', **values))
+    response.cache_control.no_store = True
+    return response
+
+
+@sites_bp.get('/<int:site_id>/matching')
+@permissions_required(P.sites_manage)
+def matching(site_id):
+    site = _site(site_id, active=True)
+    rows, duplicates, omitted = hints(site)
+    response = make_response(render_template('sites/matching.html', site=site, rows=rows,
+                              duplicates=duplicates, omitted=omitted, sections=SECTIONS, csrf=browser_csrf_token()))
+    response.cache_control.no_store = True
+    return response
+
+
+@sites_bp.post('/<int:site_id>/matching')
+@permissions_required(P.sites_manage)
+def apply_matching(site_id):
+    admin_csrf()
+    tokens = request.form.getlist('selection')
+    if request.form.get('confirmed') != 'yes' or len(tokens) != 1:
+        abort(400, description='Подтвердите выбранную привязку.')
+    try:
+        row = signer().loads(tokens[0], max_age=900)
+        if (row['actor'] != get_current_user().id or row['site'] != site_id
+                or row['kind'] not in (*MODELS, 'kkm')):
+            raise ValueError
+    except (BadData, ValueError, TypeError, KeyError):
+        abort(409, description='Предпросмотр устарел. Откройте его заново.')
+    kind = row['kind']
+    if not available(kind):
+        abort(403)
+    # Lock registry first (same order as provider reconciliation), then the
+    # source resource and passport. Recheck all matching evidence on submit.
+    if kind == 'kkm':
+        try:
+            if registry_location_metadata(db.session, lock=True) is None:
+                abort(409)
+        except RegistryError:
+            abort(503)
+    site = _site(site_id, active=True)
+    resource_id = str(row['id']) if kind == 'kkm' else checked_resource_id(site, kind, str(row['id']))
+    if kind in MODELS:
+        MODELS[kind].query.filter_by(id=resource_id, organization_id=site.organization_id).with_for_update().first_or_404()
+    site = visible_sites().filter_by(id=site_id, archived=False).with_for_update().first_or_404()
+    rows, _, _ = hints(site, kind_filter=kind)
+    match = next((candidate for candidate in rows if candidate['id'] == resource_id and candidate['kind'] == kind), None)
+    if not match or match['conflict'] or match['fingerprint'] != row['fingerprint']:
+        abort(409, description='Данные изменились или совпадение неоднозначно. Повторите предпросмотр.')
+    if kind == 'devices' and is_tracked(resource_id):
+        abort(409, description='Для перемещения устройства используйте склад.')
+    try:
+        db.session.execute(SITE_LINKS[kind].insert().values(site_id=site.id, resource_id=resource_id))
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        abort(409, description='Связь уже существует. Обновите страницу.')
+    flash('Подтверждённая привязка сохранена. Исходная запись не изменена.', 'success')
+    return redirect(url_for('sites.matching', site_id=site.id), code=303)
+
+
+# Circuit evidence is a separate workflow, never inferred from KKM/device outages.
+
+sites_bp.add_url_rule('/provider-outages', endpoint='provider_outages', view_func=circuit_outages.journal)
+sites_bp.add_url_rule('/provider-outages/<int:provider_id>/open', endpoint='open_provider_outage',
+                       view_func=circuit_outages.open_outage, methods=['POST'])
+sites_bp.add_url_rule('/provider-outages/<int:outage_id>/close', endpoint='close_provider_outage',
+                       view_func=circuit_outages.close_outage, methods=['POST'])

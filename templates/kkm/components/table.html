@@ -53,7 +53,7 @@
                                target="_blank"
                                rel="noopener noreferrer"
                                class="text-indigo-300 hover:text-indigo-200 hover:underline flex items-center gap-0.5 transition"
-                               title="Открыть веб-интерфейс KKM Server (с авто-авторизацией логин/пароль)">
+                               title="Открыть веб-интерфейс без передачи пароля">
                                 <span x-text="obj.host + ':' + obj.port"></span>
                                 <span class="text-[9px] text-gray-500 font-sans">↗</span>
                             </a>
@@ -70,7 +70,8 @@
                     <div class="flex items-center gap-1.5 flex-wrap flex-shrink-0 xl:w-64 xl:justify-end">
 
                         <!-- Сервер выключен -->
-                        <template x-if="!obj.online">
+                        <p x-show="obj.online === null || obj.blocked" class="text-amber-300 text-xs" x-text="obj.error || obj.connection_error || 'Опрос не выполнен'"></p>
+                        <template x-if="obj.online === false">
                             <div class="px-2 py-0.5 bg-red-950/90 border border-red-800 rounded-lg text-[10px] sm:text-[11px] font-semibold text-red-300 flex items-center gap-1"
                                  :title="'Хост недоступен по сети (' + obj.host + ':' + obj.port + ')\nПроверьте питание ПК кассы или интернет'">
                                 <span>🚨</span>
@@ -111,7 +112,7 @@
                 <div class="flex items-center gap-1 sm:gap-1.5 overflow-x-auto pb-0.5 xl:pb-0 flex-shrink-0 border-t border-gray-800/60 xl:border-t-0 pt-1.5 xl:pt-0">
 
                     <!-- Откл все -->
-                    {% if can_manage_kkm %}<button @click="toggleAll(obj, false)"
+                    {% if can_operate_kkm %}<button @click="toggleAll(obj, false)"
                             :disabled="obj.loading || !obj.online"
                             class="px-2 py-0.5 sm:py-1 bg-gray-800/90 hover:bg-gray-700 text-gray-300 hover:text-red-300 border border-gray-700 rounded-lg text-[10px] sm:text-[11px] font-semibold flex items-center gap-1 transition whitespace-nowrap disabled:opacity-40"
                             title="Выгрузить драйверы всех устройств и освободить COM-порты (/StopUnits)">
@@ -119,7 +120,7 @@
                     </button>{% endif %}
 
                     <!-- Вкл все -->
-                    {% if can_manage_kkm %}<button @click="toggleAll(obj, true)"
+                    {% if can_operate_kkm %}<button @click="toggleAll(obj, true)"
                             :disabled="obj.loading || !obj.online"
                             class="px-2 py-0.5 sm:py-1 bg-gray-800/90 hover:bg-gray-700 text-gray-300 hover:text-emerald-300 border border-gray-700 rounded-lg text-[10px] sm:text-[11px] font-semibold flex items-center gap-1 transition whitespace-nowrap disabled:opacity-40"
                             title="Загрузить драйверы всех устройств обратно в память (/StartUnits)">
@@ -127,7 +128,7 @@
                     </button>{% endif %}
 
                     <!-- Рестарт -->
-                    {% if can_manage_kkm %}<button @click="rebootKkm(obj)"
+                    {% if can_operate_kkm %}<button @click="rebootKkm(obj)"
                             :disabled="obj.loading || !obj.online"
                             class="px-2 py-0.5 sm:py-1 bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border border-amber-800/70 rounded-lg text-[10px] sm:text-[11px] font-bold flex items-center gap-1 transition whitespace-nowrap disabled:opacity-40"
                             title="Перезапустить службу KKM Server в Windows (/RestartKkmservr)">

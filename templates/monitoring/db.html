@@ -23,7 +23,12 @@
     <section id="backup" class="alert alert-{{ backup.level }}" aria-live="polite">
         <h2 class="h5">Резервная копия PostgreSQL · <span id="backupTitle">{{ backup.title }}</span></h2>
         <div id="backupDetail">{{ backup.detail }}</div>
-        <div class="small mt-1">Данные из backup_postgres.sh. Для проверки восстановления разверните копию в отдельной тестовой базе.</div>
+        <div class="small mt-1">Данные из backup_postgres.sh: проверка оглавления, не восстановление.</div>
+    </section>
+    <section id="restore-report" class="alert alert-{{ restore.level }}" aria-live="polite">
+        <h2 class="h5">Пробное восстановление · <span id="restoreTitle">{{ restore.title }}</span></h2>
+        <div id="restoreDetail">{{ restore.detail }}</div>
+        <div class="small mt-1">Задание verify_postgres_restore.sh проверяет архив только в отдельном контейнере; файлы и ключи требуют собственной проверки.</div>
     </section>
     <!-- Быстрые метрики -->
     <div class="row mb-4">
@@ -239,6 +244,9 @@ function refreshSummary() {
             document.getElementById('backup').className = 'alert alert-' + data.backup.level;
             document.getElementById('backupTitle').textContent = data.backup.title;
             document.getElementById('backupDetail').textContent = data.backup.detail;
+            document.getElementById('restore-report').className = 'alert alert-' + data.restore.level;
+            document.getElementById('restoreTitle').textContent = data.restore.title;
+            document.getElementById('restoreDetail').textContent = data.restore.detail;
             document.getElementById('connTotal').textContent = data.connections.total;
             const pct = data.connections.percent;
             document.getElementById('connBar').style.width = pct + '%';

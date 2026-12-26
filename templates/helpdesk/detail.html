@@ -62,7 +62,7 @@
             {% for event in events %}
             <article class="desk-event p-3">
                 <div class="desk-line small">
-                    <strong>{{ 'Мониторинг устройств' if event.source == 'monitoring' else event.author.display_name if event.author else 'Пользователь удалён' }}</strong>
+                    <strong>{{ event.author.display_name if event.author else 'Мониторинг устройств' if event.source == 'monitoring' else 'Пользователь удалён' }}</strong>
                     <span class="text-muted">{{ moscow(event.created_at) }} МСК</span>
                 </div>
                 {% if event.changes %}<div class="desk-text small text-muted mt-1">{{ event.changes }}</div>{% endif %}

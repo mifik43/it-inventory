@@ -20,7 +20,6 @@ def export_guest_wifi_to_excel(query=None):
             'Организация': wifi.organization,
             'Статус': wifi.status,
             'SSID': wifi.ssid,
-            'Пароль': wifi.password,
             'IP диапазон': wifi.ip_range,
             'Скорость': wifi.speed,
             'Номер договора': wifi.contract_number,
@@ -38,7 +37,7 @@ def export_guest_wifi_to_excel(query=None):
     # Преобразуем в DataFrame
     columns = [
         'Город', 'Стоимость', 'Организация', 'Статус', 'SSID',
-        'Пароль', 'IP диапазон', 'Скорость', 'Номер договора',
+        'IP диапазон', 'Скорость', 'Номер договора',
         'Дата договора', 'Контактное лицо', 'Телефон', 'Email',
         'Дата установки', 'Дата продления', 'Примечания',
         'Дата создания', 'Дата обновления'
@@ -57,7 +56,6 @@ def export_guest_wifi_to_excel(query=None):
             'organization': wifi.organization,
             'status': wifi.status,
             'ssid': wifi.ssid,
-            'password': wifi.password,
             'ip_range': wifi.ip_range,
             'speed': wifi.speed,
             'contract_number': wifi.contract_number,
@@ -108,7 +106,7 @@ def generate_wifi_stats(wifi_data):
     
     df = pd.DataFrame(wifi_data, columns=[
         'city', 'price', 'organization', 'status', 'ssid', 
-        'password', 'ip_range', 'speed', 'contract_number',
+        'ip_range', 'speed', 'contract_number',
         'contract_date', 'contact_person', 'phone', 'email',
         'installation_date', 'renewal_date', 'notes',
         'created_at', 'updated_at'
@@ -132,7 +130,8 @@ def import_guest_wifi_from_excel(file, organization_id=None):
     """Импорт данных гостевого WiFi из Excel файла"""
     try:
         logger.info('Импорт гостевого WiFi из Excel')
-        df = pd.read_excel(file)
+        from templates.base.excel_limits import read_excel_bounded
+        df = read_excel_bounded(file)
         
         column_mapping = {
             'Город': 'city',
@@ -189,9 +188,9 @@ def import_guest_wifi_from_excel(file, organization_id=None):
                 wifi_record = GuestWifi(**row_data)
                 db.session.add(wifi_record)
                 imported_count += 1
-            except Exception as e:
-                logger.error(f'Ошибка при обработке строки {index + 2} импорта гостевого WiFi: {e}', exc_info=True)
-                errors.append(f"Строка {index + 2}: {str(e)}")
+            except Exception:
+                logger.warning('Ошибка при обработке строки %s импорта гостевого WiFi', index + 2)
+                errors.append(f"Строка {index + 2}: запись не сохранена")
                 continue
         
         db.session.commit()
@@ -199,10 +198,10 @@ def import_guest_wifi_from_excel(file, organization_id=None):
         if errors:
             return False, f"Успешно импортировано {imported_count} записей. Ошибки: {'; '.join(errors)}"
         return True, f"Успешно импортировано {imported_count} записей"
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        logger.error(f'Ошибка при импорте гостевого WiFi из Excel: {e}', exc_info=True)
-        return False, f"Ошибка при импорте файла: {str(e)}"
+        logger.warning('Ошибка при импорте гостевого WiFi из Excel')
+        return False, 'Не удалось прочитать файл или сохранить записи.'
 
 def create_wifi_template():
     """Создает шаблон Excel файла для импорта гостевого WiFi"""

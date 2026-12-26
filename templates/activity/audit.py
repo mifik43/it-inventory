@@ -31,9 +31,11 @@ RESOURCES = {model.__tablename__: label for model, label in DIRECT.items()}
 RESOURCES.update({model.__tablename__: data[0] for model, data in RELATED.items()})
 RESOURCES.update(accounts='Вход и выход', connections='Удалённые подключения', vault='Выдача пароля',
                  organizations='Организации', roles='Роли', user_permissions='Права и учётные записи',
-                 remote_networks='Разрешённые подсети удалённого доступа')
+                 remote_networks='Разрешённые подсети удалённого доступа', provider_outage='Простои интернет-каналов')
 ACTIONS = {'create': 'Создание', 'update': 'Изменение', 'delete': 'Удаление',
-           'login': 'Вход', 'logout': 'Выход', 'connect': 'Выдана ссылка Guacamole', 'reveal': 'Выдан пароль'}
+           'login': 'Вход', 'logout': 'Выход', 'mfa_enabled': 'MFA включена', 'mfa_disabled': 'MFA отключена',
+           'mfa_verified': 'Второй фактор подтверждён', 'mfa_failed': 'Неудачная проверка MFA',
+           'mfa_recovery_replaced': 'Заменены резервные коды', 'open': 'Открытие события', 'close': 'Закрытие события', 'connect': 'Выдана ссылка Guacamole', 'reveal': 'Выдан пароль'}
 
 
 def account_event(user, action):

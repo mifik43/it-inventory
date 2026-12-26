@@ -2,10 +2,10 @@
 from datetime import datetime
 import time
 
-from flask import abort, session
+from flask import abort, current_app, session
 from sqlalchemy import or_, select
 
-from models import (SITE_LINKS, Device, DeviceEquipment, GuestWifi, PasswordEntry, PasswordFolder,
+from models import (SITE_LINKS, Device, DeviceEquipment, Document, GuestWifi, PasswordEntry, PasswordFolder,
                     Provider, SoftwareCube, Todo, db)
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import ALL_ORGANIZATIONS
@@ -31,6 +31,7 @@ SECTIONS = {
     'kkm': ('Кассы', 'bi-receipt', P.kkm_read),
     'cubes': ('Программы и лицензии', 'bi-box', P.cubes_read),
     'password_manager': ('Пароли', 'bi-key', P.password_manager_read),
+    'documents': ('Документы и договоры', 'bi-file-earmark-text', P.documents_read),
 }
 
 # Only these fields are fetched for the passport and the picker. In particular,
@@ -46,6 +47,7 @@ FIELDS = {
               SoftwareCube.status, SoftwareCube.renewal_date),
     'todo': (Todo.id, Todo.title, Todo.status, Todo.priority, Todo.due_date, Todo.is_completed),
     'password_manager': (PasswordEntry.id, PasswordEntry.name, PasswordFolder.name.label('folder_name')),
+    'documents': (Document.id, Document.title, Document.document_number, Document.status, Document.valid_until),
 }
 
 
@@ -53,6 +55,10 @@ def available(kind):
     if kind not in SECTIONS:
         return False
     permissions = get_current_user_permissions()
+    if kind == 'documents':
+        from templates.documents.documents import DOCUMENT_ACCESS
+        return ('documents' in current_app.blueprints and is_module_enabled(kind)
+                and bool(set(DOCUMENT_ACCESS).intersection(permissions)))
     if SECTIONS[kind][2] not in permissions or not is_module_enabled(kind):
         return False
     if kind == 'kkm':
@@ -63,7 +69,10 @@ def available(kind):
 
 
 def source_query(site, kind):
-    if kind == 'password_manager':
+    if kind == 'documents':
+        from templates.documents.documents import visible_documents
+        query = visible_documents(get_current_user()).filter(Document.organization_id == site.organization_id)
+    elif kind == 'password_manager':
         query = visible_entries(get_current_user()).filter(PasswordFolder.organization_id == site.organization_id)
     else:
         source, model = {
@@ -180,6 +189,7 @@ def candidates(site, kind, term, page, per_page=30):
                 'guest_wifi': (GuestWifi.ssid, GuestWifi.city, GuestWifi.organization),
                 'todo': (Todo.title, Todo.description),
                 'password_manager': (PasswordEntry.name, PasswordFolder.name),
+                'documents': (Document.title, Document.document_number),
             }[kind]
             query = query.filter(or_(*(field.ilike(f'%{term}%') for field in fields)))
     rows = query.order_by(name, key).offset(offset).limit(per_page + 1).all()

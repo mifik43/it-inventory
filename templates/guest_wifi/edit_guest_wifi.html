@@ -59,7 +59,8 @@
                     
                     <div class="mb-3">
                         <label for="password" class="form-label">Пароль</label>
-                        <input type="text" class="form-control" id="password" name="password" value="{{ wifi.password or '' }}">
+                        <input type="password" class="form-control" id="password" name="password" autocomplete="new-password" placeholder="Оставьте пустым, чтобы сохранить">
+                        {% if wifi.password_encrypted %}<label><input type="checkbox" name="clear_password" value="1"> Удалить сохранённый пароль</label>{% endif %}
                     </div>
                     
                     <div class="mb-3">

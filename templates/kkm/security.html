@@ -1,0 +1,45 @@
+{% extends 'kkm/base.html' %}
+{% block content %}
+<main class="max-w-[102rem] mx-auto p-4 space-y-4">
+<header class="flex flex-wrap gap-3 justify-between items-center"><h1 class="text-xl font-bold">Разрешённые подключения ККМ</h1><a href="{{ url_for('kkm.index') }}" class="bg-slate-700 px-3 py-2 rounded">К мониторингу</a></header>
+<p class="rounded-lg p-3 border border-amber-600 text-amber-300">Без явного правила оборудование не опрашивается. Существующий реестр не удалён; проверьте каждый адрес и порт перед разрешением. Поддерживаются частные IPv4 /16–/32 и отдельные публичные IPv4 (/32). HTTPS требует доверенного сертификата на IP. DNS, прокси и перенаправления не используются. Старый HTTP передаёт пароль без TLS. Для публичного HTTP нужен отдельный осознанный выбор; лучше HTTPS или VPN. Авторемонт публичного HTTP запрещён.</p>
+{% if error %}<p role="alert" class="text-rose-300">{{ error }}</p>{% endif %}
+<section class="p-4 rounded-lg border border-slate-600 space-y-3">
+<h2 class="font-bold">Разрешить новый адрес или подсеть</h2>
+<form method="post" action="{{ url_for('kkm.add_destination') }}" class="flex flex-wrap items-end gap-3">
+<input type="hidden" name="csrf_token" value="{{ kkm_csrf }}">
+<label>IPv4 / CIDR <input name="network" required maxlength="32" placeholder="192.168.10.5 или 192.168.10.0/24" class="block rounded bg-slate-800 border border-slate-500 p-2"></label>
+<label>Порт <input name="port" required type="number" min="1" max="65535" class="block rounded bg-slate-800 border border-slate-500 p-2"></label>
+<label><input name="legacy_http" type="checkbox" value="1"> Legacy HTTP (пароль без TLS)</label>
+{% if can_operate_kkm %}<label><input name="auto_repair" type="checkbox" value="1"> Разрешить автоматический перезапуск</label>{% endif %}
+<label class="text-amber-300"><input name="confirmed_public_http" type="checkbox" value="1"> Для публичного HTTP принимаю передачу пароля без шифрования</label>
+<label><input name="confirmed" type="checkbox" value="1" required> Я проверил назначение адреса и порта</label>
+<button class="bg-indigo-600 px-4 py-2 rounded" type="submit">Разрешить</button>
+</form>
+</section>
+<section class="p-4 rounded-lg border border-slate-600 space-y-3"><h2 class="font-bold">Текущие правила ({{ rules|length }})</h2>
+{% for rule in rules %}
+<div class="flex gap-3 items-center border-b border-slate-700 py-2"><code>{{ rule.network }}:{{ rule.port }}</code><span>HTTP: {{ 'да' if rule.legacy_http else 'нет' }} · Авторемонт: {{ 'да' if rule.auto_repair else 'нет' }}</span>
+<form method="post" action="{{ url_for('kkm.revoke_destination', rule_id=rule.id) }}" class="ml-auto"><input type="hidden" name="csrf_token" value="{{ kkm_csrf }}"><button class="bg-rose-800 px-3 py-2 rounded">Отозвать</button></form></div>
+{% else %}<p class="text-amber-300">Нет разрешённых адресов.</p>{% endfor %}
+</section>
+<section class="p-4 rounded-lg border border-slate-600"><h2 class="font-bold mb-2">Адреса уже сохранённых объектов ({{ preview|length }}) · без опроса</h2>
+<form method="post" id="kkm-approve-form" action="{{ url_for('kkm.approve_selected_destinations') }}">
+<input type="hidden" name="csrf_token" value="{{ kkm_csrf }}">
+<div class="flex flex-wrap gap-2 my-3"><button type="button" id="kkm-select-targets" class="bg-slate-700 px-3 py-2 rounded">Отметить все предложенные адреса</button><button type="button" id="kkm-clear-targets" class="bg-slate-700 px-3 py-2 rounded">Снять отметки</button></div>
+<div class="overflow-auto"><table class="w-full text-left text-sm"><thead><tr><th>Выбор</th><th>Объект</th><th>Адрес</th><th>Статус</th></tr></thead><tbody>
+{% for obj in preview %}
+<tr class="border-t border-slate-700"><td class="p-2">{% if obj.reason and obj.approvable %}<input type="checkbox" name="object_id" value="{{ obj.approval_token }}" aria-label="Разрешить {{ obj.name }}">{% endif %}</td><td class="p-2">{{ obj.city }} · {{ obj.name }}</td><td><code>{{ obj.scheme }}://{{ obj.host }}:{{ obj.port }}</code></td><td class="{{ 'text-amber-300' if obj.reason else 'text-emerald-300' }}">{{ obj.reason or 'Разрешено политикой' }}</td></tr>
+{% else %}<tr><td class="p-2">Нет объектов.</td></tr>{% endfor %}</tbody></table></div>
+<div class="flex flex-col gap-2 mt-3">
+<label><input type="checkbox" name="confirmed" required value="1"> Проверил выбранные адреса и порты; разрешить только отмеченные IPv4/32, без авторемонта</label>
+<label class="text-amber-300"><input type="checkbox" name="confirmed_http" value="1"> Разрешаю HTTP для выбранных объектов с таким транспортом; пароль не шифруется</label>
+<label class="text-amber-300"><input type="checkbox" name="confirmed_public_http" value="1"> Осознанно разрешаю публичный HTTP для выбранных IPv4/32 и портов, понимаю риск перехвата пароля</label>
+<button class="bg-indigo-600 px-4 py-2 rounded self-start" type="submit">Разрешить выбранные адреса</button>
+</div></form></section>
+<section class="p-4 rounded-lg border border-slate-600"><h2 class="font-bold mb-2">Журнал разрешений и команд · последние 100</h2><p class="text-xs">Отправленная команда не означает подтверждённое выполнение. Не содержит паролей; очистка системных логов его не удаляет.</p>
+<div class="overflow-auto"><table class="w-full text-left text-sm"><thead><tr><th>Время (UTC)</th><th>ID администратора</th><th>Объект</th><th>Операция</th><th>Результат</th><th>Адрес</th></tr></thead><tbody>
+{% for event in events %}<tr class="border-t border-slate-700"><td>{{ event.created_at }}</td><td>{{ event.actor_id or '—' }}</td><td>{{ event.object_id or '—' }}</td><td>{{ event.action }}</td><td>{{ event.result }}</td><td>{{ event.destination or '—' }}</td></tr>{% else %}<tr><td>Нет операций.</td></tr>{% endfor %}</tbody></table></div></section>
+</main>
+<script defer src="{{ url_for('static', filename='kkm/js/security.js') }}"></script>
+{% endblock %}

@@ -60,6 +60,10 @@ def test_system_health_permissions_and_module_switch(health_app):
     assert report['Реестр ККМ']['state'] == 'unchecked'
     assert report['Guacamole']['state'] == 'disabled'
     assert report['Резервная копия PostgreSQL']['level'] == 'warning'
+    assert report['Пробное восстановление PostgreSQL']['state'] == 'unchecked'
+    assert report['Хранилище резервных копий']['state'] == 'unchecked'
+    assert report['Том PostgreSQL']['state'] == 'unchecked'
+    assert 'Пользовательские вложения' in result.text
     with health_app.app_context():
         db.session.add(ModuleSettings(module_key='monitoring', display_name='Monitoring', is_enabled=False))
         db.session.commit()

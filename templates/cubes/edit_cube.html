@@ -47,7 +47,8 @@
                     
                     <div class="mb-3">
                         <label for="license_key" class="form-label">Ключ лицензии</label>
-                        <input type="text" class="form-control" id="license_key" name="license_key" value="{{ cube.license_key or '' }}">
+                        <input type="password" class="form-control" id="license_key" name="license_key" autocomplete="new-password" placeholder="Оставьте пустым, чтобы сохранить">
+                        {% if cube.license_key_encrypted %}<label><input type="checkbox" name="clear_license_key" value="1"> Удалить сохранённый ключ</label>{% endif %}
                     </div>
                 </div>
                 

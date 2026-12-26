@@ -123,6 +123,8 @@ class Permissions(enum.Enum):
     # ККМ мониторинг
     kkm_read = 'kkm_read'
     kkm_manage = 'kkm_manage'
+    kkm_operate = 'kkm_operate'
+    kkm_networks_manage = 'kkm_networks_manage'
 
     # Сканирование сети
     network_scan_read = 'network_scan_read'
@@ -250,6 +252,8 @@ class Permissions(enum.Enum):
 
             Permissions.kkm_read: "Просмотр ККМ мониторинга",
             Permissions.kkm_manage: "Управление ККМ мониторингом",
+            Permissions.kkm_operate: "Перезапуск и авторемонт ККМ",
+            Permissions.kkm_networks_manage: "Разрешённые адреса ККМ",
 
             Permissions.network_scan_read: "Просмотр сканирования сети",
             Permissions.network_scan_manage: "Управление сканированием сети",

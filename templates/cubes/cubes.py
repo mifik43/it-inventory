@@ -1,9 +1,10 @@
 from flask import render_template, request, redirect, url_for, flash, Blueprint, session, abort
 from datetime import datetime
 from werkzeug.exceptions import HTTPException
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from templates.base.database_helper import db
+from templates.base.list_pagination import list_page
 from templates.base.requirements import permissions_required, get_current_user, get_current_user_permissions
 from templates.base.organization_utils import ALL_ORGANIZATIONS, get_user_visible_organizations, selected_organization_key
 from templates.roles.permissions import Permissions
@@ -67,18 +68,35 @@ def require_cube_org(raw_value=None):
         abort(400, description='Выберите доступную организацию')
     return org_id
 
-def get_cubes():
-    logger.debug('Запрос списка кубиков')
-    cbs = selected_cubes().order_by(SoftwareCube.created_at.desc()).all()
-    logger.debug('Запрос списка кубиков done')
-    return cbs
+def _cubes_page():
+    visible = selected_cubes()
+    query = visible
+    term = request.args.get('q', '').strip()[:100]
+    status = request.args.get('status', '').strip()[:50]
+    city = request.args.get('city', '').strip()[:100]
+    if term:
+        query = query.filter(or_(*(column.icontains(term, autoescape=True) for column in
+                                   (SoftwareCube.name, SoftwareCube.software_type, SoftwareCube.license_type,
+                                    SoftwareCube.contract_number, SoftwareCube.object_location, SoftwareCube.support_contact))))
+    if status:
+        query = query.filter(SoftwareCube.status == status)
+    if city:
+        query = query.filter(SoftwareCube.city == city)
+    stats = query.with_entities(func.count(SoftwareCube.id),
+        func.count(SoftwareCube.id).filter(SoftwareCube.status == 'Активен'),
+        func.coalesce(func.sum(SoftwareCube.price), 0)).one()
+    pagination = list_page(query.order_by(SoftwareCube.created_at.desc(), SoftwareCube.id.desc()))
+    return render_template('cubes/cubes.html', cubes=pagination.items, pagination=pagination, stats=stats,
+                           search_query=term, city_filter=city, status_filter=status,
+                           cities=[r[0] for r in visible.with_entities(SoftwareCube.city).distinct().order_by(SoftwareCube.city).all() if r[0]],
+                           statuses=[r[0] for r in visible.with_entities(SoftwareCube.status).distinct().order_by(SoftwareCube.status).all() if r[0]],
+                           can_manage=Permissions.cubes_manage in get_current_user_permissions())
+
 
 @bluprint_cubes_routes.route('/cubes')
 @permissions_required([Permissions.cubes_read])
 def cubes():
-    logger.info('Открыт список кубиков')
-    cubes_list = get_cubes()
-    return render_template('cubes/cubes.html', cubes=cubes_list)
+    return _cubes_page()
 
 @bluprint_cubes_routes.route('/add_cube', methods=['GET', 'POST'])
 @permissions_required([Permissions.cubes_manage])
@@ -142,8 +160,8 @@ def add_cube():
             db.session.rollback()
             if isinstance(e, HTTPException):
                 raise
-            logger.error(f'Ошибка при добавлении кубика: {e}', exc_info=True)
-            flash(f'Ошибка при добавлении кубика: {str(e)}', 'error')
+            logger.warning('Ошибка при добавлении кубика')
+            flash('Не удалось сохранить запись. Проверьте поля и ключ хранилища.', 'error')
     
     return render_template('cubes/add_cube.html', organizations=cube_organizations(),
                            current_org_id=session.get('current_org_id', get_current_user().organization_id),
@@ -187,7 +205,10 @@ def edit_cube(cube_id):
             cube.name = name
             cube.software_type = software_type
             cube.license_type = license_type
-            cube.license_key = license_key
+            if request.form.get("clear_license_key") == "1":
+                cube.license_key = None
+            elif license_key:
+                cube.license_key = license_key
             cube.contract_number = contract_number
             cube.contract_date = contract_date
             cube.price = price
@@ -208,8 +229,8 @@ def edit_cube(cube_id):
             db.session.rollback()
             if isinstance(e, HTTPException):
                 raise
-            logger.error(f'Ошибка при обновлении кубика id={cube_id}: {e}', exc_info=True)
-            flash(f'Ошибка при обновлении кубика: {str(e)}', 'error')
+            logger.warning('Ошибка при обновлении кубика id=%s', cube_id)
+            flash('Не удалось сохранить запись. Проверьте поля и ключ хранилища.', 'error')
     
     cube = selected_cubes().filter_by(id=cube_id).first_or_404()
     return render_template('cubes/edit_cube.html', cube=cube, organizations=cube_organizations(),
@@ -237,17 +258,12 @@ def delete_cube(cube_id):
 @bluprint_cubes_routes.route('/cube_search')
 @permissions_required([Permissions.cubes_read])
 def cube_search():
-    query = request.args.get('q', '').strip()[:100]
-    logger.info(f'Поиск кубиков: query="{query}"')
-    search_pattern = f'%{query}%'
-    cubes_list = selected_cubes().filter(
-        or_(
-            SoftwareCube.name.ilike(search_pattern),
-            SoftwareCube.license_key.ilike(search_pattern),
-            SoftwareCube.contract_number.ilike(search_pattern),
-            SoftwareCube.object_location.ilike(search_pattern),
-            SoftwareCube.support_contact.ilike(search_pattern)
-        )
-    ).order_by(SoftwareCube.created_at.desc()).all()
-    logger.debug(f'Найдено кубиков: {len(cubes_list)}')
-    return render_template('cubes/cubes.html', cubes=cubes_list, search_query=query)
+    return _cubes_page()
+
+
+@bluprint_cubes_routes.post('/cube/<int:cube_id>/reveal-license')
+@permissions_required(Permissions.cubes_read)
+def reveal_license(cube_id):
+    from templates.password_manager.operational_disclosure import reveal_operational_secret
+    cube = selected_cubes().filter_by(id=cube_id).first_or_404()
+    return reveal_operational_secret(cube, 'license_key', 'software_cubes')

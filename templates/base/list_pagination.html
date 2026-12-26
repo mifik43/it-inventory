@@ -1,0 +1,18 @@
+{% macro controls(pagination, endpoint, params, label='Записи') -%}
+{% if pagination.total %}
+<nav aria-label="Страницы списка" class="d-flex justify-content-between align-items-center flex-wrap gap-2 my-3">
+    <span class="small text-muted">{{ label }}: {{ pagination.first }}–{{ pagination.last }} из {{ pagination.total }} · Страница {{ pagination.page }} из {{ pagination.pages }}</span>
+    <ul class="pagination mb-0">
+        <li class="page-item {% if not pagination.has_prev %}disabled{% endif %}"><a class="page-link" {% if pagination.has_prev %}href="{{ url_for(endpoint, page=pagination.prev_num, **params) }}"{% else %}aria-disabled="true"{% endif %}>Назад</a></li>
+        <li class="page-item {% if not pagination.has_next %}disabled{% endif %}"><a class="page-link" {% if pagination.has_next %}href="{{ url_for(endpoint, page=pagination.next_num, **params) }}"{% else %}aria-disabled="true"{% endif %}>Дальше</a></li>
+    </ul>
+</nav>
+{% endif %}
+{%- endmacro %}
+
+{% macro size_selector(size) -%}
+<label for="list-page-size" class="visually-hidden">Записей на странице</label>
+<select name="per_page" id="list-page-size" class="form-select" aria-label="Записей на странице">
+{% for value in (25, 50, 100) %}<option value="{{ value }}" {% if size == value %}selected{% endif %}>{{ value }} на странице</option>{% endfor %}
+</select>
+{%- endmacro %}

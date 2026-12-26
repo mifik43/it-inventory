@@ -170,6 +170,11 @@
                                 <i class="bi bi-key"></i> Сменить пароль
                             </a>
                         </div>
+                        <div class="col-sm-6">
+                            <a href="{{ url_for('users.mfa_manage') }}" class="btn btn-outline-primary w-100 mb-2">
+                                <i class="bi bi-shield-lock"></i> MFA: {{ 'включена' if mfa_enabled else 'настроить' }}
+                            </a>
+                        </div>
                         <div class="col-12 mb-3">
                             <details>
                                 <summary>Завершить другие сеансы</summary>
@@ -177,6 +182,11 @@
                                 <form method="post" action="{{ url_for('users.revoke_other_sessions') }}">
                                     <label for="session-password" class="form-label">Текущий пароль</label>
                                     <input type="password" id="session-password" name="current_password" class="form-control mb-2" autocomplete="current-password" required>
+                                    {% if mfa_enabled %}
+                                    {% include 'base/browser_csrf_input.html' %}
+                                    <label for="session-factor" class="form-label">Код MFA</label>
+                                    <input id="session-factor" name="mfa_code" class="form-control mb-2" autocomplete="one-time-code" maxlength="40" required>
+                                    {% endif %}
                                     <button type="submit" class="btn btn-outline-danger">Завершить другие сеансы</button>
                                 </form>
                             </details>

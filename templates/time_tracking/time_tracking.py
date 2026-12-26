@@ -5,7 +5,9 @@ from datetime import datetime, date, timedelta
 from flask import (Blueprint, render_template, request, redirect, url_for,
                    flash, jsonify, current_app, session, send_file, abort)
 from sqlalchemy import desc, func, or_
+from sqlalchemy.orm import joinedload, load_only
 from templates.base.database_helper import db
+from templates.base.list_pagination import list_page
 from templates.base.requirements import login_required, permissions_required, permissions_required_all, get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
 from templates.base.legacy_scope import organization_predicate
@@ -65,7 +67,7 @@ def employee_form_values(current=None):
         'phone': (request.form.get('phone') or '').strip(),
         'site_name': (request.form.get('site_name') or '').strip(),
         'pin_code': (
-            request.form.get('pin_code', current.pin_code if current else '') or ''
+            request.form.get('pin_code', '') or ''
         ).strip() or None,
     }
     limits = {
@@ -352,17 +354,19 @@ def records():
     if emp_filter:
         query = query.filter(TimeRecord.employee_id == emp_filter)
 
-    records_list = query.order_by(desc(TimeRecord.work_date), desc(TimeRecord.check_in_at)).limit(500).all()
+    pagination = list_page(query.options(joinedload(TimeRecord.employee).load_only(TimeTrackingEmployee.id, TimeTrackingEmployee.full_name)).order_by(
+        desc(TimeRecord.work_date), desc(TimeRecord.check_in_at), desc(TimeRecord.id)), default_size=50)
 
     # Список площадок и сотрудников для фильтров
     sites = [row[0] for row in db.session.query(TimeRecord.site_name).filter(organization_predicate(TimeRecord),
         TimeRecord.employee_id.in_(scoped_employee_ids)
     ).distinct().all() if row[0]]
     employees = employee_scope_query(organizations, all_access).filter_by(is_active=True)\
-        .order_by(TimeTrackingEmployee.full_name).all()
+        .options(load_only(TimeTrackingEmployee.id, TimeTrackingEmployee.full_name))\
+        .order_by(TimeTrackingEmployee.full_name, TimeTrackingEmployee.id).all()
 
     return render_template('time_tracking/records.html',
-                           records=records_list,
+                           records=pagination.items, pagination=pagination,
                            sites=sites,
                            employees=employees,
                            date_from=date_from, date_to=date_to,
@@ -647,7 +651,8 @@ def edit_employee(emp_id):
         return redirect(url_for('time_tracking.employees_list'))
     emp.department_id = department.id if department else None
     emp.site_name = values['site_name']
-    emp.pin_code = values['pin_code']
+    if 'pin_code' in request.form:
+        emp.pin_code = values['pin_code']
     emp.is_active = request.form.get('is_active') == 'on'
     db.session.commit()
     flash('Сотрудник обновлён', 'success')

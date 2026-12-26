@@ -13,6 +13,8 @@ from templates.roles.database_roles import read_roles_for_user
 from templates.roles.catalog import LEGACY, LEGACY_NAMES
 from .throttle import reserve_attempt
 from . import admin_scope as access
+from . import mfa
+from .mfa_routes import register_mfa_routes
 from .policy import PASSWORD_HINT, valid_password, hash_password
 from .session_security import credential_stamp
 from .login_sessions import issue_session, revoke_session as revoke_login_session, revoke_user_sessions
@@ -30,6 +32,35 @@ def update_effective_permissions():
         effective_permissions = PermRole.get_effective_permissions(user_roles) - LEGACY
         session['permissions'] = [p.value for p in effective_permissions]
 
+def _revoke_browser_login():
+    mfa.discard_browser_challenges()
+    if session.get('chat_push_session'):
+        from templates.chat.push import revoke_session
+        revoke_session()
+    revoke_login_session()
+
+
+def _finish_login(user, inventory_device=None):
+    """Only call after password validation and, if enrolled, consumed MFA."""
+    mfa.event(user, 'login')
+    session.clear()
+    issue_session(user.id)
+    db.session.commit()
+    session['user_id'] = user.id
+    session['credential_stamp'] = credential_stamp(user)
+    session['username'] = user.username
+    if user.organization_id:
+        session['current_org_id'] = user.organization_id
+    update_effective_permissions()
+    flash('Вход выполнен успешно!', 'success')
+    logger.info("Вход пользователя id=%s выполнен успешно", user.id)
+    if set(session['permissions']) == {Permissions.helpdesk_submit.value}:
+        return redirect(url_for('index'))
+    if inventory_device and 'inventory' in current_app.blueprints:
+        return redirect(url_for('inventory.device', device_id=inventory_device))
+    return redirect(url_for('index'))
+
+
 @bluprint_user_routes.route('/login', methods=['GET', 'POST'])
 def login():
     if request.method == 'POST':
@@ -40,49 +71,29 @@ def login():
             flash('Слишком много попыток входа. Повторите позднее.', 'warning')
             return render_template('auth/login.html', registration_enabled=is_registration_enabled()), 429, {'Retry-After': str(retry)}
         user = User.query.filter_by(username=username).first()
-        
-        if check_password_hash(user.password_hash if user else _DUMMY_HASH, password) and user:
-            if user.is_active:
-                verified_hash = user.password_hash
-                verified_id = user.id
-                from templates.activity.audit import account_event
-                account_event(user, 'login')
-                inventory_device = session.get('inventory_device')
-                if session.get('chat_push_session'):
-                    from templates.chat.push import revoke_session
-                    revoke_session()
-                revoke_login_session()
-                # Revalidate under the same row lock used by account revocation.
-                user = User.query.filter_by(id=verified_id).populate_existing().with_for_update().first()
-                if not user or not user.is_active or user.password_hash != verified_hash:
-                    db.session.commit()
-                    session.clear()
-                    flash('Данные входа изменились. Войдите снова.', 'warning')
-                    return redirect(url_for('users.login'))
-                session.clear()
-                issue_session(user.id)
+        if check_password_hash(user.password_hash if user else _DUMMY_HASH, password) and user and user.is_active:
+            verified_hash, verified_id = user.password_hash, user.id
+            inventory_device = session.get('inventory_device')
+            _revoke_browser_login()
+            user = mfa.lock_user(verified_id)
+            if not user or not user.is_active or user.password_hash != verified_hash:
                 db.session.commit()
-                session['user_id'] = user.id
-                session['credential_stamp'] = credential_stamp(user)
-                session['username'] = user.username
-                # Устанавливаем организацию пользователя, если она есть
-                if user.organization_id:
-                    session['current_org_id'] = user.organization_id
-                update_effective_permissions()
-                flash('Вход выполнен успешно!', 'success')
-                logger.info(f"Вход пользователя {username} выполнен успешно")
-                if set(session['permissions']) == {Permissions.helpdesk_submit.value}:
-                    return redirect(url_for('index'))
-                if inventory_device and 'inventory' in current_app.blueprints:
-                    return redirect(url_for('inventory.device', device_id=inventory_device))
-                return redirect(url_for('index'))
-            else:
-                flash('Неверное имя пользователя или пароль', 'error')
-                logger.warning(f"Попытка входа на неактивный аккаунт: {username}")
-        else:
-            flash('Неверное имя пользователя или пароль', 'error')
-            logger.error(f"Неудачная попытка входа: {username}")
+                session.clear()
+                flash('Данные входа изменились. Войдите снова.', 'warning')
+                return redirect(url_for('users.login'))
+            if mfa.credential_for(user.id):
+                token = mfa.create_challenge(user, 'login')
+                db.session.commit()
+                session.clear()
+                session['mfa_login'] = token
+                if inventory_device:
+                    session['inventory_device'] = inventory_device
+                return redirect(url_for('users.mfa_login'))
+            return _finish_login(user, inventory_device)
+        flash('Неверное имя пользователя или пароль', 'error')
+        logger.warning("Неудачная попытка входа")
     return render_template('auth/login.html', registration_enabled=is_registration_enabled())
+
 
 @bluprint_user_routes.route('/logout', methods=['POST'])
 def logout():
@@ -94,6 +105,7 @@ def logout():
         from templates.chat.push import revoke_session
         revoke_session()
     revoke_login_session()
+    mfa.discard_browser_challenges()
     db.session.commit()
     session.clear()
     flash('Выход выполнен успешно!', 'success')
@@ -104,7 +116,7 @@ def logout():
 @login_required
 def profile():
     user = get_current_user()
-    return render_template('auth/profile.html', user=user)
+    return render_template('auth/profile.html', user=user, mfa_enabled=bool(mfa.credential_for(user.id)))
 
 
 @bluprint_user_routes.route('/profile/full-name', methods=['POST'])
@@ -222,6 +234,11 @@ def _reauth_limit(username):
         return ('Слишком много попыток. Повторите позднее.', 429, {'Retry-After': str(retry)})
 
 
+def _reauth_factor(user):
+    access.admin_csrf()
+    return mfa.consume_factor(user.id, request.form.get('mfa_code', ''))
+
+
 def _rotate_password(user, previous_hash, password):
     # A concurrent password reset or session revocation must win over stale credentials.
     updated = User.query.filter_by(id=user.id, password_hash=previous_hash, is_active=True).update(
@@ -233,6 +250,7 @@ def _rotate_password(user, previous_hash, password):
     db.session.refresh(user)
     stamp = credential_stamp(user)
     revoke_user_sessions(user.id)
+    mfa.clear_challenges(user.id)
     issue_session(user.id)
     db.session.commit()
     session['credential_stamp'] = stamp
@@ -247,9 +265,12 @@ def revoke_other_sessions():
     limited = _reauth_limit(user.username)
     if limited:
         return limited
+    user = mfa.lock_current(user)
     password = request.form.get('current_password', '')
     if not check_password_hash(previous_hash, password):
         flash('Неверный текущий пароль. Другие сеансы не изменены.', 'error')
+    elif mfa.credential_for(user.id) and not _reauth_factor(user):
+        flash('Неверный или уже использованный код MFA.', 'error')
     elif not _rotate_password(user, previous_hash, password):
         flash('Данные входа изменились. Войдите снова.', 'warning')
         return redirect(url_for('users.login'))
@@ -268,6 +289,7 @@ def change_password():
         limited = _reauth_limit(user.username)
         if limited:
             return limited
+        user = mfa.lock_current(user)
         old_password = request.form.get('old_password', '')
         new_password = request.form.get('new_password')
         confirm_password = request.form.get('confirm_password')
@@ -281,6 +303,8 @@ def change_password():
         elif not valid_password(new_password):
             flash(PASSWORD_HINT, 'error')
             logger.error("Пароль слишком короткий для пользователя %s", user.username)
+        elif mfa.credential_for(user.id) and not _reauth_factor(user):
+            flash('Неверный или уже использованный код MFA.', 'error')
         elif not _rotate_password(user, previous_hash, new_password):
             flash('Данные входа изменились. Войдите снова.', 'warning')
             return redirect(url_for('users.login'))
@@ -289,7 +313,7 @@ def change_password():
             logger.info("Пароль обновлен для пользователя %s", user.username)
             from templates.helpdesk.applicant import applicant_only
             return redirect(url_for('index' if applicant_only() else 'users.profile'))
-    return render_template('auth/change_password.html')
+    return render_template('auth/change_password.html', mfa_enabled=bool(mfa.credential_for(user.id)))
 
 # User administration is scoped server-side, independently of menu visibility.
 def _user_admin_page():
@@ -485,3 +509,7 @@ def register():
                 return redirect(url_for('users.login'))
 
     return render_template('auth/register.html')
+
+# All MFA endpoints live on the existing users blueprint. There are no other
+# routes that grant an authenticated session after password-only verification.
+register_mfa_routes(bluprint_user_routes, _finish_login)

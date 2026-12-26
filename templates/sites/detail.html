@@ -16,7 +16,8 @@
             <a class="btn btn-outline-primary" href="{{ url_for('inventory.index', site_id=site.id) }}"><i class="bi bi-qr-code-scan"></i> Инвентаризация</a>
             {% endif %}
             {% if qr_access %}<a class="btn btn-outline-secondary" href="{{ url_for('inventory.labels', site_id=site.id) }}">Наклейки</a>{% endif %}
-            {% if can_manage %}<a class="btn btn-outline-secondary" href="{{ url_for('sites.edit', site_id=site.id) }}">Изменить</a>{% endif %}
+            {% if can_manage %}<a class="btn btn-outline-secondary" href="{{ url_for('sites.edit', site_id=site.id) }}">Изменить</a>
+            <a class="btn btn-outline-primary" href="{{ url_for('sites.matching', site_id=site.id) }}">Сверить привязки</a>{% endif %}
             {% if 'todo' in sections and can_task %}
             <a class="btn btn-outline-primary" href="{{ url_for('sites.new_task', site_id=site.id) }}">Создать задачу</a>
             {% endif %}
@@ -33,6 +34,13 @@
     </div>
     {% if site.notes %}<p class="site-notes border-top pt-3 mt-3 mb-0">{{ site.notes }}</p>{% endif %}
 </header>
+{% if site_cost is not none %}
+<section class="card p-3 mb-3">
+    <h2 class="h6">ИТ-расходы организации · {{ cost_month }}</h2>
+    <p class="mb-1">{% if site_cost.total is not none %}{{ money(site_cost.total) }} ₽ · проводок {{ site_cost.records }}{% else %}Нет данных за месяц{% endif %}</p>
+    <p class="text-muted small mb-0">Это общие расходы организации, не отдельного объекта. <a href="{{ url_for('sites.manager_report', month=cost_month) }}">Отчёт руководителя</a></p>
+</section>
+{% endif %}
 {% if not site.archived %}{% include 'deadlines/linked.html' %}{% endif %}
 <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Разделы паспорта">
     {% if tickets is not none %}<a class="site-chip" href="#helpdesk">Открытые заявки <strong>{{ tickets.total }}</strong></a>{% endif %}

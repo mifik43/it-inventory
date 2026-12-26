@@ -7,6 +7,26 @@ from sqlalchemy.orm import relationship, backref
 # ОСНОВНЫЕ МОДЕЛИ
 # ============================================================
 
+def encrypted_secret_property(storage, maximum=None):
+    """Only explicitly requested secret values are decrypted; raw columns hold v2 tokens."""
+    def get(instance):
+        from templates.password_manager.crypto import decrypt_password
+        token = getattr(instance, storage)
+        return decrypt_password(token) if token is not None else None
+
+    def set_value(instance, value):
+        from templates.password_manager.crypto import encrypt_password
+        if value is None or value == '':
+            setattr(instance, storage, None)
+            return
+        value = str(value)
+        if maximum is not None and len(value) > maximum:
+            raise ValueError('Секрет превышает допустимую длину.')
+        setattr(instance, storage, encrypt_password(value))
+
+    return property(get, set_value)
+
+
 class LoginWindow(db.Model):
     __tablename__ = 'login_windows'
     bucket = Column(String(64), primary_key=True)
@@ -19,6 +39,32 @@ class LoginSession(db.Model):
     token_hash = Column(String(64), primary_key=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     expires_at = Column(DateTime, nullable=False, index=True)
+
+
+class MfaCredential(db.Model):
+    __tablename__ = 'mfa_credentials'
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    secret_encrypted = Column(Text, nullable=False)
+    last_counter = Column(db.BigInteger, nullable=False)
+    enabled_at = Column(DateTime, nullable=False)
+
+
+class MfaRecoveryCode(db.Model):
+    __tablename__ = 'mfa_recovery_codes'
+    user_id = Column(Integer, ForeignKey('mfa_credentials.user_id', ondelete='CASCADE'), primary_key=True)
+    digest = Column(String(64), primary_key=True)
+
+
+class MfaChallenge(db.Model):
+    __tablename__ = 'mfa_challenges'
+    token_hash = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    purpose = Column(String(12), nullable=False)
+    credential_stamp = Column(String(64), nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    # Enrollment secrets are encrypted even in the short-lived challenge.
+    secret_encrypted = Column(Text)
 
 
 class InternalExpense(db.Model):
@@ -312,6 +358,28 @@ class Provider(db.Model):
     organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     organization = relationship('Organization', backref='providers')
 
+class ProviderOutage(db.Model):
+    """Manually observed circuit outage; historical organization and name snapshots."""
+    __tablename__ = 'provider_outages'
+    __table_args__ = (
+        db.Index('uq_open_provider_outage', 'provider_id', unique=True,
+                 postgresql_where=db.text('ended_at IS NULL'), sqlite_where=db.text('ended_at IS NULL')),
+        db.Index('ix_provider_outage_org_time', 'organization_id', 'started_at'),
+        db.CheckConstraint('ended_at IS NULL OR ended_at >= started_at', name='ck_provider_outage_interval'),
+        db.CheckConstraint("cause IN ('unknown', 'provider_confirmed')", name='ck_provider_outage_cause'),
+    )
+    id = Column(Integer, primary_key=True)
+    provider_id = Column(Integer, nullable=False)
+    organization_id = Column(Integer, nullable=False)
+    provider_name = Column(String(200), nullable=False)
+    started_at = Column(DateTime, nullable=False)
+    ended_at = Column(DateTime)
+    cause = Column(String(24), nullable=False, default='unknown')
+    opened_by = Column(Integer, nullable=False)
+    closed_by = Column(Integer)
+    request_key = Column(String(36), nullable=False, unique=True)
+
+
 class SoftwareCube(db.Model):
     __tablename__ = 'software_cubes'
     
@@ -319,7 +387,9 @@ class SoftwareCube(db.Model):
     name = Column(String(200), nullable=False)
     software_type = Column(String(100), nullable=False)
     license_type = Column(String(100), nullable=False)
-    license_key = Column(String(200))
+    _legacy_license_key = Column("license_key", String(200))  # rollback schema only; always NULL
+    license_key_encrypted = Column(Text)
+    license_key = encrypted_secret_property("license_key_encrypted", 200)
     contract_number = Column(String(100))
     contract_date = Column(Date)
     price = Column(DECIMAL(10, 2))
@@ -545,7 +615,9 @@ class GuestWifi(db.Model):
     organization = Column(String(200))  # название организации (текстовое поле)
     status = Column(String(50), default='Активен')
     ssid = Column(String(100))
-    password = Column(String(100))
+    _legacy_password = Column("password", String(100))  # rollback schema only; always NULL
+    password_encrypted = Column(Text)
+    password = encrypted_secret_property("password_encrypted", 100)
     ip_range = Column(String(100))
     speed = Column(String(50))
     contract_number = Column(String(100))
@@ -785,10 +857,18 @@ class SocialPlatform(db.Model):
     id = Column(Integer, primary_key=True)
     platform_name = Column(String(100), nullable=False)
     platform_type = Column(String(50), nullable=False)
-    api_key = Column(Text)
-    api_secret = Column(Text)
-    access_token = Column(Text)
-    token_secret = Column(Text)
+    _legacy_api_key = Column("api_key", Text)  # rollback schema only; always NULL
+    api_key_encrypted = Column(Text)
+    api_key = encrypted_secret_property("api_key_encrypted")
+    _legacy_api_secret = Column("api_secret", Text)  # rollback schema only; always NULL
+    api_secret_encrypted = Column(Text)
+    api_secret = encrypted_secret_property("api_secret_encrypted")
+    _legacy_access_token = Column("access_token", Text)  # rollback schema only; always NULL
+    access_token_encrypted = Column(Text)
+    access_token = encrypted_secret_property("access_token_encrypted")
+    _legacy_token_secret = Column("token_secret", Text)  # rollback schema only; always NULL
+    token_secret_encrypted = Column(Text)
+    token_secret = encrypted_secret_property("token_secret_encrypted")
     group_id = Column(String(100))
     channel_id = Column(String(100))
     is_active = Column(Boolean, default=True)
@@ -1005,7 +1085,9 @@ class BruteForceResult(db.Model):
     service = Column(String(50))
     target = Column(String(200))
     username = Column(String(100))
-    password = Column(String(200))
+    _legacy_password = Column("password", String(200))  # rollback schema only; always NULL
+    password_encrypted = Column(Text)
+    password = encrypted_secret_property("password_encrypted", 200)
     source = Column(String(50))                   # 'hydra', 'medusa'
     timestamp = Column(DateTime, default=datetime.utcnow)
 
@@ -1101,6 +1183,31 @@ class KKMRegistryState(db.Model):
     initialized = Column(Boolean, nullable=False, default=False, server_default=db.false())
 
 
+class KKMAllowedDestination(db.Model):
+    __tablename__ = 'kkm_allowed_destinations'
+    __table_args__ = (
+        db.UniqueConstraint('network', 'port', name='uq_kkm_destination'),
+        db.CheckConstraint('port BETWEEN 1 AND 65535', name='ck_kkm_destination_port'),
+    )
+    id = Column(Integer, primary_key=True)
+    network = Column(String(18), nullable=False)
+    port = Column(Integer, nullable=False)
+    legacy_http = Column(Boolean, nullable=False, default=False, server_default=db.false())
+    auto_repair = Column(Boolean, nullable=False, default=False, server_default=db.false())
+
+
+class KKMSecurityEvent(db.Model):
+    """Security journal separate from clearable monitoring logs; never contains credentials."""
+    __tablename__ = 'kkm_security_events'
+    id = Column(Integer, primary_key=True)
+    actor_id = Column(Integer)
+    object_id = Column(String(128))
+    action = Column(String(32), nullable=False)
+    result = Column(String(32), nullable=False)
+    destination = Column(String(128))
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
 class KKMRegistryObject(db.Model):
     """Persistent KKM configuration. Full payload, including credentials, is encrypted."""
     __tablename__ = 'kkm_registry_objects'
@@ -1131,7 +1238,9 @@ class TimeTrackingEmployee(db.Model):
     site_name = Column(String(200))                   # Площадка (если отличается от организации)
     is_active = Column(Boolean, default=True)
     avatar = Column(String(300))                      # Путь к фото (опционально)
-    pin_code = Column(String(10))                     # Опционально: PIN-код для отметки
+    _legacy_pin_code = Column("pin_code", String(10))  # rollback schema only; always NULL
+    pin_code_encrypted = Column(Text)
+    pin_code = encrypted_secret_property("pin_code_encrypted", 10)
     user_id = Column(Integer, ForeignKey('users.id'), nullable=True, unique=True, index=True)
     department_id = Column(Integer, ForeignKey('tt_departments.id'), nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -1472,6 +1581,7 @@ SITE_LINKS = {
     for key, model in {
         'devices': Device, 'providers': Provider, 'guest_wifi': GuestWifi,
         'cubes': SoftwareCube, 'todo': Todo, 'password_manager': PasswordEntry, 'kkm': None,
+        'documents': Document,
     }.items()
 }
 

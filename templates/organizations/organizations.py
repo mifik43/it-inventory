@@ -2,9 +2,11 @@ from flask import render_template, request, redirect, url_for, flash, session, B
 from datetime import datetime, timedelta
 from hmac import compare_digest
 from urllib.parse import urlsplit, unquote
-from sqlalchemy import select, func, distinct
+from sqlalchemy import select, func, distinct, or_
+from sqlalchemy.orm import joinedload
 from logger import logger
 from templates.base.database_helper import db
+from templates.base.list_pagination import list_page
 from templates.base.requirements import permissions_required, login_required, get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
 from models import Organization, User, AuditEvent
@@ -97,17 +99,29 @@ def _organization_is_referenced(org_id):
 @bluprint_organizations_routes.route('/organizations')
 @permissions_required([Permissions.organizations_read])
 def organizations():
-    organizations_list = _visible_organization_query().order_by(
-        db.case(
-            (Organization.type == 'ООО', 1),
-            (Organization.type == 'ИП', 2),
-            (Organization.type == 'Самозанятый', 3),
-            else_=4
-        ),
-        Organization.name
-    ).all()
-    return render_template('organizations/organizations.html', organizations=organizations_list,
-                           visible_ids={org.id for org in organizations_list})
+    visible = _visible_organization_query()
+    visible_ids = {row[0] for row in visible.with_entities(Organization.id).all()}
+    term = request.args.get('q', '').strip()[:100]
+    type_filter = request.args.get('type', '').strip()[:50]
+    query = visible
+    if term:
+        query = query.filter(or_(*(column.icontains(term, autoescape=True) for column in
+                                    (Organization.name, Organization.full_name, Organization.inn, Organization.address))))
+    if type_filter:
+        query = query.filter(Organization.type == type_filter)
+    types = [row[0] for row in visible.with_entities(Organization.type).distinct().order_by(Organization.type).all() if row[0]]
+    counts = dict(query.with_entities(Organization.type, func.count(Organization.id)).group_by(Organization.type).all())
+    pagination = list_page(query.options(joinedload(Organization.parent)).order_by(
+        db.case((Organization.type == 'ООО', 1), (Organization.type == 'ИП', 2),
+                (Organization.type == 'Самозанятый', 3), else_=4),
+        Organization.name, Organization.id))
+    rights = set(get_current_user_permissions())
+    can_manage = Permissions.organizations_manage in rights and bool(rights & {
+        Permissions.organizations_manage_all, Permissions.organizations_manage_children})
+    return render_template('organizations/organizations.html', organizations=pagination.items,
+                           pagination=pagination, visible_ids=visible_ids, counts=counts,
+                           search_query=term, type_filter=type_filter, types=types, can_manage=can_manage)
+
 
 @bluprint_organizations_routes.route('/add_organization', methods=['GET', 'POST'])
 @permissions_required([Permissions.organizations_manage])

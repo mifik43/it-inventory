@@ -11,6 +11,7 @@ from templates.roles.database_roles import create_roles_tables
 def test_env(monkeypatch, tmp_path):
     """Keep both background and on-demand KKM queries away from the real registry."""
     monkeypatch.setenv('KKM_POLLER_ENABLED', 'false')
+    monkeypatch.setenv('PASSWORD_VAULT_KEY', 'cZsPpJ4lb0Y15W_xzCMx8kCDg_99lGv66UGYb8M9zGQ=')
     from templates.kkm import kkm_config
     monkeypatch.setattr(kkm_config, 'OBJECTS_FILE', tmp_path / 'test-objects.json')
     monkeypatch.setenv("INITIAL_ADMIN_PASSWORD", "test-admin-password")

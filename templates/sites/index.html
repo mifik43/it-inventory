@@ -6,9 +6,10 @@
         <h1 class="h3 mb-1">Объекты</h1>
         <span class="text-muted">Площадки и филиалы обслуживаемых организаций</span>
     </div>
+    <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-primary" href="{{ url_for('sites.manager_report') }}">Отчёт руководителя</a>
     {% if can_manage %}
     <a class="btn btn-primary" href="{{ url_for('sites.create') }}"><i class="bi bi-plus-lg me-1"></i> Добавить объект</a>
-    {% endif %}
+    {% endif %}</div>
 </header>
 <form class="site-line mb-3" method="get">
     <div class="btn-group">

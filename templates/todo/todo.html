@@ -1,5 +1,6 @@
 {% extends "base/base.html" %}
 
+{% from 'base/list_pagination.html' import controls, size_selector %}
 {% block content %}
 <div class="container-fluid">
     <div class="row">
@@ -13,7 +14,7 @@
                         <i class="bi bi-plus-circle"></i> Добавить задачу
                     </a>
                     {% endif %}
-                    <a href="{{ url_for('todo.todo', show_completed='false' if show_completed else 'true', q=search_query) }}"
+                    <a href="{{ url_for('todo.todo', show_completed='false' if show_completed else 'true', q=search_query, status=status_filter, priority=priority_filter, per_page=pagination.per_page) }}"
                        class="btn btn-outline-secondary">
                         <i class="bi {{ 'bi-eye-slash' if show_completed else 'bi-eye' }}"></i>
                         {{ 'Скрыть выполненные' if show_completed else 'Показать выполненные' }}
@@ -28,10 +29,13 @@
                            maxlength="100" value="{{ search_query or '' }}"
                            placeholder="Поиск по названию, описанию или организации">
                 </div>
+                <div class="col-6 col-lg-2"><label class="visually-hidden" for="todo-status">Статус</label><select class="form-select" name="status" id="todo-status"><option value="">Все статусы</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></div>
+                <div class="col-6 col-lg-2"><label class="visually-hidden" for="todo-priority">Приоритет</label><select class="form-select" name="priority" id="todo-priority"><option value="">Все приоритеты</option>{% for priority in priorities %}<option value="{{ priority }}" {% if priority_filter == priority %}selected{% endif %}>{{ priority }}</option>{% endfor %}</select></div>
+                <div class="col-6 col-lg-2">{{ size_selector(pagination.per_page) }}</div>
                 <input type="hidden" name="show_completed" value="{{ 'true' if show_completed else 'false' }}">
                 <div class="col-12 col-md-auto d-flex gap-2">
                     <button class="btn btn-outline-primary" type="submit">Найти</button>
-                    {% if search_query %}<a class="btn btn-outline-secondary" href="{{ url_for('todo.todo', show_completed='true' if show_completed else 'false') }}">Сбросить</a>{% endif %}
+                    {% if search_query or status_filter or priority_filter %}<a class="btn btn-outline-secondary" href="{{ url_for('todo.todo', show_completed='true' if show_completed else 'false') }}">Сбросить</a>{% endif %}
                 </div>
             </form>
 
@@ -250,12 +254,13 @@
                     </div>
                     {% endif %}
                     
+                    {{ controls(pagination, 'todo.todo', {'q': search_query, 'show_completed': 'true' if show_completed else 'false', 'status': status_filter, 'priority': priority_filter, 'per_page': pagination.per_page}, 'Задачи') }}
                     <!-- Информация о выполненных задачах -->
                     {% if not show_completed and all_tasks_completed > 0 %}
                     <div class="alert alert-info mt-3">
                         <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
                             <span>Скрыто выполненных задач · {{ all_tasks_completed }}</span>
-                            <a href="{{ url_for('todo.todo', show_completed='true', q=search_query) }}" class="btn btn-sm btn-info">
+                            <a href="{{ url_for('todo.todo', show_completed='true', q=search_query, status=status_filter, priority=priority_filter, per_page=pagination.per_page) }}" class="btn btn-sm btn-info">
                                 Показать все задачи
                             </a>
                         </div>

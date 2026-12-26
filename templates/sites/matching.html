@@ -1,0 +1,31 @@
+{% extends 'sites/base.html' %}
+{% block title %}Сверка привязок · {{ site.name }}{% endblock %}
+{% block site_content %}
+<a href="{{ url_for('sites.detail', site_id=site.id) }}">← Паспорт объекта</a>
+<h1 class="h3 my-3">Сверка привязок · {{ site.name }}</h1>
+<p class="text-muted">Предпросмотр: точные совпадения местоположения внутри организации. Каждую связь необходимо подтвердить отдельно. Никаких переносов, удаления или объединения записей.</p>
+{% if duplicates %}
+<section class="alert alert-warning">
+    <h2 class="h6">Возможные дубли паспортов</h2>
+    <p class="small">Совпали название или город и адрес. Проверьте вручную; объединение не выполняется.</p>
+    {% for item in duplicates %}<div><a href="{{ url_for('sites.detail', site_id=item.id) }}">{{ item.name }}</a> · {{ item.city or '—' }} · {{ item.address or '—' }}{% if item.archived %} · архив{% endif %}</div>{% endfor %}
+</section>
+{% endif %}
+{% if omitted %}<p class="alert alert-warning">Часть источников не обработана (слишком большой список или недоступен реестр): {{ omitted|join(', ') }}. Используйте ручной выбор.</p>{% endif %}
+<div class="card p-3">
+{% for row in rows %}
+    <div class="site-line site-item py-3">
+        <div><strong>{{ row.name }}</strong> · {{ sections[row.kind][0] }}<div class="small text-muted">{{ row.reason }}</div></div>
+        {% if row.conflict %}<span class="badge text-bg-warning">Неоднозначно или уже привязано — ручная проверка</span>
+        {% else %}
+        <form method="post" class="d-flex flex-wrap gap-2 align-items-center" action="{{ url_for('sites.apply_matching', site_id=site.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <input type="hidden" name="selection" value="{{ row.token }}">
+            <label class="form-check-label"><input type="checkbox" class="form-check-input" name="confirmed" value="yes" required> Подтверждаю</label>
+            <button type="submit" class="btn btn-sm btn-primary">Привязать</button>
+        </form>
+        {% endif %}
+    </div>
+{% else %}<p class="text-muted mb-0">Однозначных совпадений не найдено. Ручная привязка остаётся доступной.</p>{% endfor %}
+</div>
+{% endblock %}

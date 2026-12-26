@@ -5,7 +5,7 @@
     <div>
         <a href="{{ url_for('availability.index') }}">← Доступность устройств</a>
         <h1 class="h3 mt-2 mb-1"><i class="bi bi-activity me-2"></i>Центр аварий</h1>
-        <p class="text-muted mb-0">Все открытые аварии и завершённые за выбранный период · МСК</p>
+        <p class="text-muted mb-0">Все открытые аварии и завершённые за выбранный период · МСК. Восстановление связи не закрывает заявку автоматически.</p>
     </div>
     <a class="btn btn-outline-secondary" href="{{ url_for('availability.incidents', days=days, view=view, q=term) }}"><i class="bi bi-arrow-clockwise"></i> Обновить</a>
 </header>
@@ -59,6 +59,17 @@
                 <div class="col-lg-2 text-lg-end">
                     {% if ticket and ticket.device_id == device.id and ticket.organization_id == device.organization_id %}
                     <a class="btn btn-outline-primary btn-sm" href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">Заявка №{{ ticket.id }}</a>
+                    <div class="small mt-1">{{ statuses[ticket.status] }} · {{ ticket.assignee.display_name if ticket.assignee else 'Исполнитель не назначен' }}</div>
+                    {% if ticket.status in active_statuses %}
+                    {% if not ticket.first_response_at and ticket.response_due_at < now %}<div class="small text-danger">Просрочен первый ответ</div>{% endif %}
+                    {% if resolution_state(ticket, now) == 'overdue' %}<div class="small text-danger">Решение просрочено</div>{% endif %}
+                    {% endif %}
+                    {% elif can_automate and not outage.ticket_id and not outage.ended_at %}
+                    <form method="post" action="{{ url_for('availability.incident_ticket', outage_id=outage.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                        <button class="btn btn-outline-primary btn-sm">Создать заявку</button>
+                    </form>
+                    <div class="small text-muted mt-1">SLA начнётся с создания заявки</div>
                     {% endif %}
                 </div>
             </div>

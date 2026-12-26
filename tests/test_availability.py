@@ -1,13 +1,22 @@
 import re
 from datetime import timedelta
 
-from models import (Device, DeviceMonitor, DeviceOutage, ModuleSettings, Ticket, TicketEvent,
-                    TicketNotification, db)
+import pytest
+
+from models import (
+    Device,
+    DeviceMonitor,
+    DeviceOutage,
+    ModuleSettings,
+    Ticket,
+    TicketEvent,
+    TicketNotification,
+    db,
+)
 from templates.availability.routes import availability_bp, down_count
 from templates.availability.service import check_timeouts, utcnow
-from tests.test_sites import app, login
-
-import pytest
+from tests.test_sites import app as app  # shared isolated fixture
+from tests.test_sites import login
 
 ROOT = '/monitoring/devices/'
 PATH = ROOT + '1'
@@ -87,6 +96,7 @@ def test_monitor_outage_helpdesk_recovery_and_deduplication(app, admin):
     assert 'Заявка №1' not in login(app, 3).get(PATH).text
     with app.test_request_context('/'):
         from flask import g
+
         from templates.roles.permissions import Permissions as P
         g._cached_permissions = [P.devices_read, P.monitoring_read]
         assert down_count([1]) == 1 and down_count([2]) == 0
@@ -101,8 +111,8 @@ def test_monitor_outage_helpdesk_recovery_and_deduplication(app, admin):
     assert signal(app, token, 'down').status_code == 204
     assert configure(admin, 'stop').status_code == 302
     with app.app_context():
-        assert Ticket.query.count() == 1 and DeviceOutage.query.count() == 2
-        ticket = Ticket.query.one()
+        assert Ticket.query.count() == 2 and DeviceOutage.query.count() == 2
+        ticket = Ticket.query.order_by(Ticket.id.desc()).first()
         assert ticket.resolution_due_at == ticket.created_at + timedelta(hours=8)
         assert DeviceOutage.query.filter_by(stopped=True).one().ended_at
 
@@ -137,6 +147,7 @@ def test_timeout_and_module_gates(app, admin):
 def test_sender_uses_https_and_does_not_follow_redirects(tmp_path, monkeypatch):
     from http.client import HTTPException
     from unittest.mock import Mock
+
     from scripts import device_signal
 
     token_file = tmp_path / 'token'
@@ -185,6 +196,7 @@ def test_incident_center_scope_filter_ticket_and_duration(app, admin):
 
 def test_office_tcp_agent_uses_one_local_target_no_credentials(monkeypatch):
     from unittest.mock import MagicMock
+
     from scripts import device_signal
 
     sock = MagicMock()
@@ -238,3 +250,95 @@ def test_postgres_incident_center_full_app(logged_in_admin):
         state['current_org_id'] = 'all'
     response = client.get(ROOT + 'incidents?view=active')
     assert response.status_code == 200 and 'Synthetic incident B' in response.text
+
+
+def test_manual_incident_ticket_is_scoped_idempotent_and_requires_open_outage(app, admin):
+    token = key(configure(admin, minutes=0))
+    assert signal(app, token, 'down').status_code == 204
+    with app.app_context():
+        now = utcnow()
+        local = DeviceOutage.query.one()
+        local_id = local.id
+        db.session.add(DeviceOutage(device_id=2, organization_id=2, started_at=now, reason='reported'))
+        db.session.commit()
+        foreign_id = DeviceOutage.query.filter_by(device_id=2).one().id
+    assert 'Создать заявку' in admin.get(ROOT + 'incidents').text
+    assert 'Создать заявку' not in login(app, 3).get(ROOT + 'incidents').text
+    with admin.session_transaction() as state:
+        csrf = state['browser_csrf_token']
+    path = ROOT + f'incidents/{local_id}/ticket'
+    assert admin.post(path).status_code == 400
+    assert login(app, 3).post(path, data={'csrf_token': csrf}).status_code == 403
+    assert admin.post(ROOT + f'incidents/{foreign_id}/ticket', data={'csrf_token': csrf}).status_code == 404
+    first = admin.post(path, data={'csrf_token': csrf})
+    second = admin.post(path, data={'csrf_token': csrf})
+    assert first.status_code == second.status_code == 302 and first.location == second.location
+    with app.app_context():
+        assert Ticket.query.count() == TicketEvent.query.count() == 1
+        assert TicketEvent.query.one().author_id == 1
+    assert signal(app, token).status_code == 204
+    assert admin.post(path, data={'csrf_token': csrf}).location == first.location
+    # A recovered episode that was never linked cannot produce a retrospective ticket.
+    assert signal(app, token, 'down').status_code == signal(app, token, 'up').status_code == 204
+    with app.app_context():
+        ended_id = DeviceOutage.query.filter_by(device_id=1, ticket_id=None).one().id
+    assert admin.post(ROOT + f'incidents/{ended_id}/ticket', data={'csrf_token': csrf}).status_code == 409
+
+
+def test_incident_escalations_are_internal_once_and_recovery_history_preserved(app, admin):
+    from models import Permission, Role, User, UserRole
+    from templates.availability.service import SLA_ESCALATIONS, check_escalations
+
+    token = key(configure(admin, auto_ticket='1', minutes=0))
+    assert signal(app, token, 'down').status_code == 204
+    with app.app_context():
+        # Add eligible support in the same organization and an unrelated tenant.
+        role = Role(name='incident-handler', permissions=Permission.query.filter_by(name='helpdesk_manage').all())
+        db.session.add(role)
+        db.session.flush()
+        db.session.add_all([User(id=20, username='LocalHandler', password_hash='unused', organization_id=1),
+                            User(id=21, username='OtherHandler', password_hash='unused', organization_id=2)])
+        db.session.flush()
+        db.session.add_all([UserRole(user_id=20, role_id=role.id), UserRole(user_id=21, role_id=role.id)])
+        ticket = Ticket.query.one()
+        ticket.assignee_id = 20
+        now = utcnow()
+        ticket.response_due_at = now - timedelta(minutes=1)
+        ticket.resolution_due_at = now - timedelta(minutes=1)
+        # Ordinary helpdesk tickets must not be escalated by the availability worker.
+        db.session.add(Ticket(organization_id=1, title='Unrelated ticket', description='Fixture', priority='high',
+                              created_at=now, updated_at=now, response_due_at=now-timedelta(minutes=1),
+                              resolution_due_at=now-timedelta(minutes=1)))
+        db.session.commit()
+        assert check_escalations(now) == 2
+        assert check_escalations(now) == 0
+        events = TicketEvent.query.filter(TicketEvent.changes.in_(SLA_ESCALATIONS.values())).all()
+        assert len(events) == 2 and {event.ticket_id for event in events} == {ticket.id}
+        for event in events:
+            assert {n.user_id for n in TicketNotification.query.filter_by(event_id=event.id)} == {1, 20}
+        ticket.status = 'closed'
+        ticket.resolved_at = ticket.closed_at = now
+        db.session.commit()
+        ticket_id = ticket.id
+    # Recovery after a manual close remains in the audit trail without reopening.
+    assert signal(app, token).status_code == 204
+    assert signal(app, token).status_code == 204
+    with app.app_context():
+        recovery = TicketEvent.query.filter_by(ticket_id=ticket_id, changes='Связь восстановлена').one()
+        assert db.session.get(Ticket, ticket_id).status == 'closed'
+        assert {n.user_id for n in TicketNotification.query.filter_by(event_id=recovery.id)} == {20}
+        assert check_escalations() == 0
+    assert 'SLA: просрочен первый ответ' in admin.get(f'/helpdesk/{ticket_id}').text
+
+
+def test_recovery_history_survives_disabled_helpdesk(app, admin):
+    token = key(configure(admin, auto_ticket='1', minutes=0))
+    assert signal(app, token, 'down').status_code == 204
+    with app.app_context():
+        db.session.add(ModuleSettings(module_key='helpdesk', display_name='H', is_enabled=False))
+        db.session.commit()
+    assert signal(app, token).status_code == 204
+    with app.app_context():
+        recovery = TicketEvent.query.filter_by(changes='Связь восстановлена').one()
+        assert TicketNotification.query.filter_by(event_id=recovery.id).count() == 0
+        assert DeviceOutage.query.one().ended_at is not None

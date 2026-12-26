@@ -5,7 +5,7 @@ from sqlalchemy import text
 from templates.base.database_helper import db
 from templates.base.requirements import get_current_user_permissions, permissions_required_all
 from templates.base.module_registry import is_module_enabled
-from templates.monitoring.backups import backup_status
+from templates.monitoring.backups import backup_status, restore_status
 from templates.roles.permissions import Permissions
 
 bluprint_db_monitoring = Blueprint('db_monitoring', __name__, url_prefix='/monitoring/db')
@@ -209,7 +209,7 @@ def dashboard_backup_status():
 @bluprint_db_monitoring.route('/')
 @permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def index():
-    return render_template('monitoring/db.html', backup=backup_status())
+    return render_template('monitoring/db.html', backup=backup_status(), restore=restore_status())
 
 
 @bluprint_db_monitoring.route('/api/summary')
@@ -217,6 +217,7 @@ def index():
 def api_summary():
     return jsonify({
         'backup': backup_status(),
+        'restore': restore_status(),
         'size': get_db_size(),
         'connections': get_connections(),
         'cache': get_cache_hit_ratio(),

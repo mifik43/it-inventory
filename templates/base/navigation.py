@@ -555,7 +555,7 @@ def create_main_menu():
         menu.add_item(group)
 
     equipment.add_item(link("bi-geo-alt", "Объекты", "sites.index",
-                            ["sites.index", "sites.detail", "sites.create", "sites.edit", "sites.new_task", "sites.choose"],
+                            ["sites.index", "sites.detail", "sites.create", "sites.edit", "sites.new_task", "sites.choose", "sites.matching"],
                             [Permissions.sites_read], "sites"))
     transfer(operations, equipment, ("devices.devices", "cubes.cubes"))
     equipment.add_item(link("bi-box-seam", "Склад", "warehouse.index",
@@ -615,6 +615,8 @@ def create_main_menu():
                           ["expenses.report", "expenses.budget_history", "expenses.purchases",
                            "expenses.purchase_detail", "expenses.purchase_receipt"],
                           [Permissions.expenses_view, Permissions.expenses_manage], "expenses"))
+    finance.add_item(link("bi-bar-chart-line", "Отчёт руководителя", "sites.manager_report",
+                          ["sites.manager_report"], [Permissions.sites_read], "sites"))
     management.add_item(create_organizations_menu())
     management.add_item(link("bi-journal-text", "Журнал действий", "audit.index",
                              ["audit.index"], [Permissions.audit_view]))

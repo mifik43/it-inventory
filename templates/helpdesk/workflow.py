@@ -134,15 +134,17 @@ def mark_read(ticket, through_id):
     ).update({'read_at': datetime.utcnow()}, synchronize_session=False)  # noqa: DTZ003
 
 
-def record_event(ticket, event):
+def record_event(ticket, event, *, notify_staff=False, notifications=True):
     """Persist the event and notifications in the caller's transaction."""
     db.session.flush()
     event.ticket_id = ticket.id
     event.created_at = ticket.updated_at
     db.session.add(event)
     db.session.flush()
+    if not notifications:
+        return
     staff_ids = {row.id for row in staff_for(ticket.organization).with_entities(User.id)}
-    recipients = {ticket.assignee_id} if ticket.assignee_id in staff_ids else staff_ids
+    recipients = staff_ids if notify_staff or ticket.assignee_id not in staff_ids else {ticket.assignee_id}
     if ticket.requester_id:
         recipients.add(ticket.requester_id)
     for uid in recipients - {event.author_id}:
