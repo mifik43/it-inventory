@@ -266,3 +266,87 @@ def test_chat_preferences_and_read_cursors_on_postgresql(migration_database):
     assert client.delete(target+'?revision=2').json['ok']
     assert client.get('/chat/api/folders').json == []
     assert db.session.get(ChatRoom, 1) is not None
+
+
+def test_finance_migrations_and_concurrent_posting(migration_database):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import date
+    from threading import Barrier
+    from uuid import uuid4
+
+    from models import (
+        InternalExpense,
+        ITBudgetRevision,
+        ITPurchase,
+        ITPurchaseEvent,
+        UserRole,
+    )
+    from templates.auth.session_security import (
+        credential_stamp,
+        enforce_browser_security,
+    )
+    from templates.expenses.routes import expenses_bp
+    from templates.roles.database_roles import save_role
+    from templates.roles.permissions import Permissions as P
+    from templates.roles.permissions import Role
+
+    app = migration_database
+    app.config['SECRET_KEY'] = 'isolated-finance-test'
+    app.register_blueprint(expenses_bp)
+    app.before_request(enforce_browser_security)
+    apply_sql_migrations(app)
+    # Older installs may have no expense ledger; migration creates it before its FK.
+    db.session.execute(text('DROP TABLE it_purchase_events, it_purchases, it_budget_revisions, internal_expenses'))
+    db.session.commit()
+    apply_sql_migrations(app)
+    db.session.add(Organization(id=1, name='Finance test'))
+    db.session.flush()
+    role = Role(None, 'finance-pg', permissions={P.expenses_manage})
+    save_role(role, db=db.session)
+    user = User(id=1, username='finance-test', password_hash='unused', organization_id=1)
+    db.session.add_all([user, UserRole(user_id=1, role_id=role.id)])
+    db.session.add(InternalExpense(organization_id=1, month=date(2026, 10, 1), category='hardware',
+                                   amount_kopecks=100, description='Legacy', created_by=1, request_key=str(uuid4())))
+    db.session.commit()
+    apply_sql_migrations(app)
+    assert InternalExpense.query.one().description == 'Legacy'
+    token = 'isolated-csrf-token'
+    stamp = credential_stamp(db.session.get(User, 1))
+
+    def client():
+        c = app.test_client()
+        c.environ_base['HTTP_ORIGIN'] = 'http://localhost'
+        with c.session_transaction() as state:
+            state.update(user_id=1, credential_stamp=stamp, browser_csrf_token=token)
+        return c
+
+    c = client()
+    assert c.post('/expenses/1/budget', data={'month': '2026-10', 'category': 'hardware', 'amount': '1000.01',
+                                             'version': '0', 'reason': 'PG', 'csrf_token': token}).status_code == 303
+    form = {'month': '2026-10', 'category': 'hardware', 'amount': '500.01', 'title': 'PG synthetic purchase',
+            'supplier': '', 'reason': 'PG', 'key': str(uuid4()), 'csrf_token': token}
+    path = c.post('/expenses/1/purchases/add', data=form).location
+    assert path
+    for version, status in enumerate(('approved', 'ordered', 'received'), 1):
+        assert c.post(path + '/transition', data={'version': str(version), 'status': status, 'reason': 'PG',
+                                                 'csrf_token': token}).status_code == 303
+    db.session.remove()
+    barrier = Barrier(2)
+
+    def post():
+        with app.app_context():
+            c = client()
+            barrier.wait(timeout=10)
+            result = c.post(path + '/transition', data={'version': '4', 'status': 'posted', 'reason': 'PG',
+                            'actual_month': '2026-10', 'actual_amount': '550.11', 'csrf_token': token})
+            return result.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: post(), range(2)))
+    assert sorted(results) == [303, 409]
+    db.session.remove()
+    assert InternalExpense.query.count() == 2
+    assert ITPurchase.query.one().status == 'posted' and ITPurchaseEvent.query.count() == 5
+    assert ITBudgetRevision.query.one().limit_kopecks == 100001
+    apply_sql_migrations(app)
+    assert InternalExpense.query.count() == 2 and ITPurchaseEvent.query.count() == 5

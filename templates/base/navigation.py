@@ -552,7 +552,7 @@ def create_main_menu():
     management.add_item(MenuItem('bi-journal-text', 'Журнал действий', 'audit.index',
                                  ['audit.index'], [Permissions.audit_view]))
     management.add_item(MenuItem('bi-receipt', 'Внутренние расходы', 'expenses.report',
-                           ['expenses.report'], [Permissions.expenses_view, Permissions.expenses_manage],
+                           ['expenses.report', 'expenses.budget_history', 'expenses.purchases', 'expenses.purchase_detail'], [Permissions.expenses_view, Permissions.expenses_manage],
                            module_key='expenses'))
     resources.add_item(create_knowledge_base_menu())
     # Документооборот

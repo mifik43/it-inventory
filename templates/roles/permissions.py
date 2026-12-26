@@ -150,7 +150,7 @@ class Permissions(enum.Enum):
         names = {
             Permissions.audit_view: 'Просмотр журнала действий пользователей',
             Permissions.expenses_view: 'Просмотр внутренних расходов',
-            Permissions.expenses_manage: 'Учёт и сторнирование внутренних расходов',
+            Permissions.expenses_manage: 'Учёт расходов, лимитов и закупок',
             Permissions.VIEW_DASHBOARD: "Просмотр дашборда",
             Permissions.EDIT_USERS: "Редактирование пользователей",
 

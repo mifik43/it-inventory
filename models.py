@@ -29,6 +29,61 @@ class InternalExpense(db.Model):
     reversal_of = Column(Integer, ForeignKey('internal_expenses.id'), unique=True)
 
 
+class ITBudgetRevision(db.Model):
+    """Append-only monthly spending limits; a zero limit is distinct from no limit."""
+    __tablename__ = 'it_budget_revisions'
+    __table_args__ = (
+        db.UniqueConstraint('organization_id', 'month', 'category', 'version', name='uq_it_budget_revision'),
+        db.CheckConstraint('limit_kopecks >= 0 AND version >= 1', name='ck_it_budget_limit'),
+        db.CheckConstraint("category IN ('telecom', 'software', 'hardware')", name='ck_it_budget_category'),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    month = Column(Date, nullable=False)
+    category = Column(String(20), nullable=False)
+    version = Column(Integer, nullable=False)
+    limit_kopecks = Column(db.BigInteger, nullable=False)
+    reason = Column(String(250), nullable=False)
+    actor_id = Column(Integer, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class ITPurchase(db.Model):
+    __tablename__ = 'it_purchases'
+    __table_args__ = (
+        db.Index('ix_it_purchase_org_month_status', 'organization_id', 'month', 'status'),
+        db.CheckConstraint('planned_kopecks > 0 AND version >= 1', name='ck_it_purchase_amount'),
+        db.CheckConstraint("category IN ('telecom', 'software', 'hardware')", name='ck_it_purchase_category'),
+        db.CheckConstraint("status IN ('planned', 'approved', 'ordered', 'received', 'posted', 'cancelled')", name='ck_it_purchase_status'),
+        db.CheckConstraint("(status = 'posted') = (expense_id IS NOT NULL)", name='ck_it_purchase_expense'),
+    )
+    id = Column(Integer, primary_key=True)
+    organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=False)
+    month = Column(Date, nullable=False)
+    category = Column(String(20), nullable=False)
+    title = Column(String(200), nullable=False)
+    supplier = Column(String(200), nullable=False, default='')
+    planned_kopecks = Column(db.BigInteger, nullable=False)
+    status = Column(String(16), nullable=False, default='planned')
+    version = Column(Integer, nullable=False, default=1)
+    request_key = Column(String(36), nullable=False, unique=True)
+    expense_id = Column(Integer, ForeignKey('internal_expenses.id'), unique=True)
+    created_by = Column(Integer, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class ITPurchaseEvent(db.Model):
+    __tablename__ = 'it_purchase_events'
+    __table_args__ = (db.UniqueConstraint('purchase_id', 'version', name='uq_it_purchase_event_version'),)
+    id = Column(Integer, primary_key=True)
+    purchase_id = Column(Integer, ForeignKey('it_purchases.id'), nullable=False)
+    version = Column(Integer, nullable=False)
+    status = Column(String(16), nullable=False)
+    reason = Column(String(250), nullable=False)
+    actor_id = Column(Integer, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class VaultReadEvent(db.Model):
     __tablename__ = 'vault_read_events'
     id = Column(Integer, primary_key=True)
