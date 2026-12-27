@@ -13,7 +13,5 @@ def selected_tasks():
 
 
 def search_tasks(query, term):
-    pattern = f'%{term}%'
-    return query.outerjoin(Todo.organization).filter(or_(
-        Todo.title.ilike(pattern), Todo.description.ilike(pattern), Organization.name.ilike(pattern),
-    ))
+    return query.outerjoin(Todo.organization).filter(or_(*(column.icontains(term, autoescape=True) for column in
+        (Todo.title, Todo.description, Organization.name))))

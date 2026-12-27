@@ -8,6 +8,7 @@ from pathlib import Path
 import platform
 import re
 import socket
+import time
 from urllib.parse import urlsplit
 
 
@@ -130,6 +131,14 @@ def tcp_state(host, port, network):
         return 'down'
 
 
+def confirmed_tcp_state(host, port, network):
+    """Report a TCP failure only after two independent local attempts."""
+    if tcp_state(host, port, network) == 'up':
+        return 'up'
+    time.sleep(5)
+    return tcp_state(host, port, network)
+
+
 def send_signal(origin, token_file, state, *, inventory=False):
     url = urlsplit(origin)
     if (url.scheme != 'https' or not url.hostname or url.username is not None or url.port == 0
@@ -169,7 +178,7 @@ if __name__ == '__main__':
         if any(value is not None for value in probe):
             if any(value is None for value in probe) or args.inventory or args.state != 'up':
                 raise ValueError('TCP: задайте все три параметра, без --inventory и состояния down.')
-            state = tcp_state(*probe)
+            state = confirmed_tcp_state(*probe)
         else:
             state = args.state
         send_signal(args.origin, args.token_file, state, inventory=args.inventory)

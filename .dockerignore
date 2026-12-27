@@ -24,6 +24,7 @@ frontend/**
 !scripts/
 scripts/**
 !scripts/device_signal.py
+!scripts/provision_postgres_roles.py
 !templates/
 templates/**
 !templates/**/*.py

@@ -205,17 +205,28 @@ def incidents():
     ids = {outage.ticket_id for outage, _ in rows if outage.ticket_id}
     tickets = {t.id: t for t in visible_tickets().filter(Ticket.id.in_(ids)).options(joinedload(Ticket.assignee)).all()} if ids else {}
 
+    repetitions = {(device_id, organization_id): count for device_id, organization_id, count in
+        db.session.query(DeviceOutage.device_id, DeviceOutage.organization_id, func.count()).filter(
+            DeviceOutage.organization_id.in_([org.id for org in orgs]), DeviceOutage.device_id.in_([d.id for _, d in rows]),
+            or_(DeviceOutage.ended_at.is_(None), DeviceOutage.ended_at >= now - timedelta(days=days)),
+        ).group_by(DeviceOutage.device_id, DeviceOutage.organization_id)}
+    from templates.availability.incident_tickets import duration_text
+
     def duration(outage):
-        minutes = max(0, int(((outage.ended_at or now) - outage.started_at).total_seconds() // 60))
-        days, remainder = divmod(minutes, 1440)
-        hours, mins = divmod(remainder, 60)
-        return (f'{days} д ' if days else '') + (f'{hours} ч ' if hours or days else '') + (
-            f'{mins} мин' if minutes else '< 1 мин')
+        return duration_text(outage.started_at, outage.ended_at or now)
+
+    perms = set(get_current_user_permissions())
+    kkm_access = (bool({P.kkm_read, P.kkm_manage}.intersection(perms))
+                  and {P.organizations_manage_all, P.sites_read}.issubset(perms)
+                  and is_module_enabled('kkm') and is_module_enabled('sites') and 'kkm' in current_app.blueprints)
+    provider_access = ({P.providers_read, P.sites_read}.issubset(perms) and is_module_enabled('providers')
+                       and is_module_enabled('sites') and 'sites' in current_app.blueprints)
 
     return render_template('availability/incidents.html', rows=rows, counts=counts, view=view,
                            term=term, days=days, page_number=page_number, pages=pages,
                            tickets=tickets, duration=duration, statuses=STATUSES, active_statuses=OPEN,
-                           resolution_state=resolution_state, now=now, csrf=browser_csrf_token())
+                           resolution_state=resolution_state, now=now, csrf=browser_csrf_token(),
+                           repetitions=repetitions, kkm_access=kkm_access, provider_access=provider_access)
 
 
 @availability_bp.post('/incidents/<int:outage_id>/ticket')
@@ -310,7 +321,10 @@ def configure(device_id):
             abort(403)
         if monitor.timeout_minutes != minutes:
             monitor.timeout_minutes = minutes
-            monitor.deadline = now + timedelta(minutes=minutes) if minutes and monitor.state != 'down' else None
+            # A newly enrolled source has not yet sent a real observation.
+            # Do not open a false outage while its agent is still being set up.
+            monitor.deadline = (now + timedelta(minutes=minutes)
+                                if minutes and monitor.state == 'up' and monitor.last_signal else None)
     if action in ('create', 'rotate'):
         secret = secrets.token_urlsafe(32)
         monitor.token_hash = digest(secret)

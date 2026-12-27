@@ -39,7 +39,11 @@ trap finish_backup EXIT
 
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 DB_NAME="${POSTGRES_DB:-it_inventory}"
-DB_USER="${POSTGRES_USER:-}"
+DB_USER="${BACKUP_POSTGRES_USER:-}"
+if [[ -z "$DB_USER" && -f "$ROOT/.env" ]]; then
+    DB_USER="$(sed -n 's/^BACKUP_POSTGRES_USER[[:space:]]*=[[:space:]]*//p' "$ROOT/.env" | tail -n 1 | tr -d "\"'" | xargs)"
+fi
+DB_USER="${DB_USER:-${POSTGRES_USER:-}}"
 BACKUP_MODE="${BACKUP_MODE:-compose}"
 if [[ -z "$DB_USER" && -f "$ROOT/.env" ]]; then
     DB_USER="$(sed -n 's/^POSTGRES_USER[[:space:]]*=[[:space:]]*//p' "$ROOT/.env" | tail -n 1 | tr -d "\"'" | xargs)"
@@ -59,7 +63,7 @@ if [[ ! -r "$ROOT/.env" ]]; then
     exit 1
 fi
 if [[ ! "$DB_USER" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-    echo "POSTGRES_USER must be a simple PostgreSQL role name" >&2
+    echo "Backup PostgreSQL role must be a simple role name" >&2
     exit 2
 fi
 

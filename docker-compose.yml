@@ -17,6 +17,34 @@ services:
     networks:
       - postgres_network
 
+  # This one-shot service receives the bootstrap password; the web app never does.
+  postgres-role-init:
+    image: it-inventory:local
+    pull_policy: never
+    entrypoint: ["python", "/app/scripts/provision_postgres_roles.py"]
+    command: ["--initialize"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: it_inventory
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD:"REDACTED_FROM_HISTORY"
+      APP_POSTGRES_USER: ${APP_POSTGRES_USER:-inventory_app}
+      APP_POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set a distinct persistent application PostgreSQL password}
+      BACKUP_POSTGRES_USER: ${BACKUP_POSTGRES_USER:-inventory_backup}
+      BACKUP_POSTGRES_PASSWORD: ${BACKUP_POSTGRES_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - postgres_network
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    restart: "no"
+
   # Existing installations may have root-owned files from the old image.
   # Only the two named application volumes are prepared; the DB and host bind
   # mounts are deliberately not touched. This service never joins a network.
@@ -90,7 +118,7 @@ services:
       SECRET_KEY: ${SECRET_KEY:?Set a random persistent SECRET_KEY before starting the app}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_USER: ${APP_POSTGRES_USER:-inventory_app}
       POSTGRES_PASSWORD:"REDACTED_FROM_HISTORY"
       POSTGRES_DB: it_inventory
     volumes:
@@ -100,6 +128,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      postgres-role-init:
+        condition: service_completed_successfully
       app-data-init:
         condition: service_completed_successfully
     networks:

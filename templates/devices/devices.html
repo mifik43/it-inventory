@@ -42,10 +42,28 @@
 
 <p class="text-muted small" aria-live="polite">Найдено устройств: {{ pagination.total }}</p>
 
+{% if bulk %}
+<form id="device-bulk-form" method="post" action="{{ url_for('devices.bulk_preview') }}" class="card card-body mb-3" data-max="{{ bulk.maximum }}">
+    <input type="hidden" name="csrf_token" value="{{ bulk.csrf }}">
+    <h3 class="h6">Массовое изменение</h3>
+    <p class="small text-muted">Отметьте до {{ bulk.maximum }} устройств на этой странице, выберите новое значение и откройте предпросмотр. Списание и складские перемещения выполняются отдельно.</p>
+    <div class="d-none flex-wrap gap-2 align-items-center mb-3" data-bulk-controls hidden>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-bulk-select>Отметить до {{ bulk.maximum }}</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-bulk-clear>Снять отметки</button>
+        <span class="small text-muted" role="status" data-bulk-count></span>
+    </div>
+    <div class="row g-2 align-items-end">
+        <div class="col-12 col-md-4"><label for="bulk-status">Новый статус</label><div class="input-group"><select id="bulk-status" name="status" class="form-select"><option value="">Выберите статус</option>{% for status in bulk.statuses %}<option value="{{ status }}">{{ status }}</option>{% endfor %}</select><button name="operation" value="status" class="btn btn-outline-primary">Предпросмотр</button></div></div>
+        <div class="col-12 col-md-4"><label for="bulk-type">Новый тип</label><div class="input-group"><select id="bulk-type" name="type" class="form-select"><option value="">Выберите тип</option>{% for type in bulk.types %}<option value="{{ type }}">{{ type }}</option>{% endfor %}</select><button name="operation" value="type" class="btn btn-outline-primary">Предпросмотр</button></div></div>
+        {% if bulk.sites %}<div class="col-12 col-md-4"><label for="bulk-site">Добавить привязку к площадке</label><div class="input-group"><select id="bulk-site" name="site" class="form-select"><option value="">Выберите площадку</option>{% for site in bulk.sites %}<option value="{{ site.id }}">{{ site.name }} ({{ site.organization.name }})</option>{% endfor %}</select><button name="operation" value="site" class="btn btn-outline-primary">Предпросмотр</button></div><small class="text-muted">Только устройства одной организации. Остальные привязки сохраняются.{% if bulk.sites_limited %} Показаны первые 200 площадок; для остальных воспользуйтесь паспортом объекта.{% endif %}</small></div>{% endif %}
+    </div>
+</form>
+{% endif %}
 <div class="table-responsive">
     <table class="table table-striped">
         <thead>
             <tr>
+                {% if bulk %}<th scope="col">Выбор</th>{% endif %}
                 <th>Название</th>
                 <th>Модель</th>
                 <th>Тип</th>
@@ -61,6 +79,7 @@
         <tbody>
             {% for device in devices %}
             <tr>
+                {% if bulk %}<td>{% if device.id in bulk.eligible %}<input class="form-check-input" type="checkbox" form="device-bulk-form" name="device_id" value="{{ device.id }}" aria-label="Выбрать {{ device.name }}">{% endif %}</td>{% endif %}
                 <td>
                     <a href="{{ url_for('devices.card', device_id=device.id) }}"><strong>{{ device.name }}</strong></a>
                     {% if qr_access and device.organization_id %}<a href="{{ url_for('inventory.device', device_id=device.id, _anchor='device-labels') }}" aria-label="Наклейки {{ device.name }}"><i class="bi bi-qr-code"></i></a>{% endif %}
@@ -102,11 +121,12 @@
             </tr>
             {% else %}
             <tr>
-                <td colspan="10" class="text-center text-muted py-4">{% if search_query or status_filter or type_filter %}Устройств по выбранным условиям не найдено. Проверьте запрос или сбросьте фильтры.{% else %}Пока нет доступных устройств.{% endif %}</td>
+                <td colspan="{{ 11 if bulk else 10 }}" class="text-center text-muted py-4">{% if search_query or status_filter or type_filter %}Устройств по выбранным условиям не найдено. Проверьте запрос или сбросьте фильтры.{% else %}Пока нет доступных устройств.{% endif %}</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
+{% if bulk %}<script defer src="{{ url_for('static', filename='js/device-bulk.js') }}"></script>{% endif %}
 {{ controls(pagination, 'devices.devices', {'q': search_query, 'status': status_filter, 'type': type_filter, 'per_page': pagination.per_page}, 'Устройства') }}
 {% endblock %}

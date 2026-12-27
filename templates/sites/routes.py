@@ -2,10 +2,11 @@ from datetime import date
 
 from flask import Blueprint, abort, flash, make_response, redirect, render_template, request, session, url_for
 from itsdangerous import BadData
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
-from models import SITE_LINKS, Device, Site, Ticket, db
+from models import SITE_LINKS, Device, KKMIncidentWatch, KKMRegistryState, Site, Ticket, db
 from templates.availability.routes import can_read as can_read_monitoring, site_states
 from templates.warehouse.scope import is_tracked, tracked_ids
 from templates.helpdesk.scope import OPEN, STATUSES, can_access, visible_tickets
@@ -115,6 +116,11 @@ def archive(site_id):
     value = request.form.get('archived')
     if value not in ('0', '1'):
         abort(400)
+    # Registry -> site lock order matches KKM incident recording and matching.
+    db.session.execute(select(KKMRegistryState.id).where(KKMRegistryState.id == 1).with_for_update()).all()
+    site = visible_sites().filter_by(id=site_id).with_for_update().first_or_404()
+    if value == '1' and KKMIncidentWatch.query.filter_by(site_id=site.id).first():
+        abort(409, description='Перед архивированием остановите автоматические заявки ККМ.')
     site.archived = value == '1'
     db.session.commit()
     flash('Объект перенесён в архив.' if site.archived else 'Объект восстановлен.', 'success')
@@ -184,6 +190,11 @@ def change_link(site_id, kind):
         Device.query.filter_by(id=resource_id, organization_id=site.organization_id).with_for_update().first_or_404()
         if is_tracked(resource_id):
             abort(409, description='Для перемещения устройства используйте склад.')
+    if kind == 'kkm':
+        db.session.execute(select(KKMRegistryState.id).where(KKMRegistryState.id == 1).with_for_update()).all()
+        site = visible_sites().filter_by(id=site_id, archived=False).with_for_update().first_or_404()
+        if KKMIncidentWatch.query.filter_by(object_id=resource_id).first():
+            abort(409, description='Перед изменением привязки остановите автоматические заявки ККМ.')
     table = SITE_LINKS[kind]
     try:
         if action == 'link':
@@ -246,6 +257,8 @@ def apply_matching(site_id):
             abort(503)
     site = _site(site_id, active=True)
     resource_id = str(row['id']) if kind == 'kkm' else checked_resource_id(site, kind, str(row['id']))
+    if kind == 'kkm' and KKMIncidentWatch.query.filter_by(object_id=resource_id).first():
+        abort(409, description='Перед изменением привязки остановите автоматические заявки ККМ.')
     if kind in MODELS:
         MODELS[kind].query.filter_by(id=resource_id, organization_id=site.organization_id).with_for_update().first_or_404()
     site = visible_sites().filter_by(id=site_id, archived=False).with_for_update().first_or_404()
@@ -272,3 +285,8 @@ sites_bp.add_url_rule('/provider-outages/<int:provider_id>/open', endpoint='open
                        view_func=circuit_outages.open_outage, methods=['POST'])
 sites_bp.add_url_rule('/provider-outages/<int:outage_id>/close', endpoint='close_provider_outage',
                        view_func=circuit_outages.close_outage, methods=['POST'])
+
+sites_bp.add_url_rule('/provider-outages/<int:provider_id>/automation', endpoint='provider_automation',
+                       view_func=circuit_outages.configure, methods=['POST'])
+sites_bp.add_url_rule('/provider-outages/<int:outage_id>/confirm', endpoint='confirm_provider_outage',
+                       view_func=circuit_outages.confirm_outage, methods=['POST'])

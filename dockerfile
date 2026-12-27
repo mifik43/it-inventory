@@ -43,7 +43,7 @@ COPY static/ ./static/
 COPY --from=browser-assets /build/static/vendor ./static/vendor/
 COPY templates/ ./templates/
 COPY ./migrations/ ./migrations/
-COPY scripts/device_signal.py ./scripts/device_signal.py
+COPY scripts/device_signal.py scripts/provision_postgres_roles.py ./scripts/
 
 RUN groupadd -g 10001 inventory \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin inventory \

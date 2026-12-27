@@ -2,7 +2,10 @@
 {% from 'warehouse/fields.html' import pagination %}
 {% block title %}Журнал действий{% endblock %}
 {% block content %}
-<h1 class="h3">Журнал действий</h1>
+<div class="d-flex align-items-center gap-2 flex-wrap">
+    <h1 class="h3">Журнал действий</h1>
+    <a class="btn btn-sm btn-outline-secondary ms-auto" href="{{ url_for('audit.security') }}">Центр событий безопасности</a>
+</div>
 <p class="text-muted">События выбранной организации с момента включения журнала. Время московское.</p>
 <form class="card p-3 mb-3">
     <div class="row g-2">

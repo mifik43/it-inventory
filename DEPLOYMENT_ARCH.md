@@ -123,6 +123,9 @@ else
     printf 'POSTGRES_USER=postgres\n'
     printf 'POSTGRES_DB=it_inventory\n'
     printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
+    printf 'APP_POSTGRES_USER=inventory_app\n'
+    printf 'APP_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+    printf 'BACKUP_POSTGRES_USER=inventory_backup\n'
     printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 32)"
     printf 'INITIAL_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 16)"
     printf 'PASSWORD_VAULT_KEY=%s\n' "$(openssl rand -base64 32 | tr '+/' '-_')"
@@ -349,6 +352,10 @@ fi
 
 ```bash
 sudo docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml build app
+# В целевую БД только что восстановлен официальный dump под администратором. Переносим
+# только известные таблицы и последовательности новой копии, до старта приложения.
+sudo docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml run --rm --no-deps -T postgres-role-init --check
+sudo docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml run --rm --no-deps -T postgres-role-init --apply-existing
 sudo docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml run --rm --no-deps app-data-init
 ```
 
@@ -380,6 +387,8 @@ sudo docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f doc
 ```
 
 Последний запуск одноразового сервиса приводит владельца **именованных томов приложения** к UID/GID 10001. Не запускайте рекурсивный chown по старому каталогу на Arch. Следите за правами: приложение работает непривилегированным пользователем; `backup-status` содержит только метаданные состояния резервного копирования и монтируется read-only. Конфигурацию KKM сначала проверьте без фонового опроса (`KKM_POLLER_ENABLED=false`), включайте опрос только после подтверждения нужных адресов и настроек.
+
+Подробности проверки и отдельной процедуры смены роли уже работающего сервера см. в [раздельных ролях PostgreSQL](docs/POSTGRES_ROLES.md). При любой ошибке на этапе подготовки ролей не запускайте приложение.
 
 Теперь выполните безопасный первый запуск Guacamole из раздела 4 и полный запуск раздела 5. Inventory применит штатные SQL-миграции при старте к **восстановленной копии**. Проверьте учётные записи, доступные организации, знакомые записи и вложения, расшифровку доступных вам данных и удалённое соединение с тестовым узлом. Не переводите пользователей на новый адрес до проверки. Старая установка и её данные остаются доступными для согласованного отката; не запускайте старые и новые писатели одновременно на одной БД.
 

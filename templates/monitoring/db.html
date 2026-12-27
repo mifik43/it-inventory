@@ -106,6 +106,7 @@
                     <small class="text-muted" id="activeTimestamp"></small>
                 </div>
                 <div class="card-body">
+                    <p class="small text-muted">До 100 видимых активных соединений. Текст SQL и параметры скрыты, поскольку могут содержать конфиденциальные данные.</p>
                     <div class="table-responsive">
                         <table class="table table-sm table-hover mb-0">
                             <thead>
@@ -115,7 +116,7 @@
                                     <th>Клиент</th>
                                     <th>Состояние</th>
                                     <th>Длительность</th>
-                                    <th>Запрос</th>
+                                    <th>Тип ожидания</th>
                                 </tr>
                             </thead>
                             <tbody id="activeBody">
@@ -214,7 +215,7 @@
                         <tbody><tr><td class="text-muted text-center">Загрузка...</td></tr></tbody>
                     </table>
                     <small class="text-muted d-block mt-2">
-                        Индексы, к которым ни разу не обращались. Их можно удалить для экономии места.
+                        Индексы без обращений за период статистики. Перед удалением проверьте историю, ограничения и рабочие запросы.
                     </small>
                 </div>
             </div>
@@ -294,17 +295,22 @@ function refreshQueries() {
                         <td><small>${escapeHtml(q.client_addr || '—')}</small></td>
                         <td><span class="badge bg-secondary">${escapeHtml(q.state)}</span></td>
                         <td class="${durCls}">${dur.toFixed(2)} с</td>
-                        <td><small class="text-muted">${escapeHtml(q.query)}</small></td>
+                        <td><small class="text-muted">${escapeHtml(q.wait_type)}</small></td>
                     </tr>`;
             });
-            document.getElementById('activeBody').innerHTML = html ||
-                '<tr><td colspan="6" class="text-muted text-center">Нет активных запросов</td></tr>';
+            document.getElementById('activeBody').innerHTML = html || (data.active_unavailable ?
+                '<tr><td colspan="6" class="text-muted text-center">Статистика недоступна</td></tr>' :
+                '<tr><td colspan="6" class="text-muted text-center">Нет видимых активных запросов</td></tr>');
             document.getElementById('activeTimestamp').textContent =
                 'Обновлено: ' + new Date().toLocaleTimeString();
 
             // Медленные
             const slow = data.slow || {};
             const slowContainer = document.getElementById('slowContainer');
+            if (slow.unavailable) {
+                slowContainer.textContent = 'Статистика медленных запросов недоступна';
+                return;
+            }
             if (!slow.installed) {
                 slowContainer.innerHTML = `
                     <div class="alert alert-info mb-0">
@@ -330,7 +336,7 @@ function refreshQueries() {
                     <th>Максимум</th>
                     <th>Всего</th>
                     <th>Строк</th>
-                    <th>Запрос</th>
+                    <th>Идентификатор запроса</th>
                 </tr></thead><tbody>`;
             slowQueries.forEach(q => {
                 sHtml += `
@@ -340,7 +346,7 @@ function refreshQueries() {
                         <td>${q.max_time_ms} мс</td>
                         <td>${q.total_time_ms} мс</td>
                         <td>${q.rows}</td>
-                        <td><small class="text-muted">${escapeHtml(q.query)}</small></td>
+                        <td><small class="text-muted">${escapeHtml(q.queryid)}</small></td>
                     </tr>`;
             });
             sHtml += '</tbody></table></div>';

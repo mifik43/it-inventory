@@ -27,6 +27,8 @@ def reserve_attempt(username, *, purpose="password"):
             set_={'attempts': LoginWindow.attempts + 1}, where=LoginWindow.attempts < limit))
         if not result.rowcount:
             db.session.commit()
+            from templates.activity.security_signals import record_signal
+            record_signal('auth_throttled')
             return expires - now
     db.session.commit()
     return 0

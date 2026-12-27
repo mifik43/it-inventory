@@ -13,11 +13,8 @@ def visible_sites():
 
 
 def search_sites(query, term):
-    pattern = f'%{term}%'
-    return query.join(Site.organization).filter(or_(
-        Site.name.ilike(pattern), Site.city.ilike(pattern), Site.address.ilike(pattern),
-        Site.contact_person.ilike(pattern), Site.phone.ilike(pattern), Organization.name.ilike(pattern),
-    ))
+    return query.join(Site.organization).filter(or_(*(column.icontains(term, autoescape=True) for column in
+        (Site.name, Site.city, Site.address, Site.contact_person, Site.phone, Organization.name))))
 
 
 def sites_for_records(kind, records):

@@ -3,26 +3,51 @@
 {% block content %}
 <section class="container-fluid">
   <h1 class="h3 mb-3">Общий поиск</h1>
-  <form action="{{ url_for('global_search.index') }}" method="get" class="mb-4">
-    <label for="global-search-query" class="form-label">Поиск по доступным разделам</label>
-    <div class="input-group">
+  <form action="{{ url_for('global_search.index') }}" method="get" class="row g-2 align-items-end mb-4">
+    <div class="col-12 col-md">
+      <label for="global-search-query" class="form-label">Поиск по доступным разделам</label>
       <input id="global-search-query" class="form-control" type="search" name="q" maxlength="100" value="{{ query }}" required autofocus>
-      <button class="btn btn-primary" type="submit">Найти</button>
     </div>
+    <div class="col-9 col-md-4">
+      <label for="global-search-section" class="form-label">Раздел</label>
+      <select class="form-select" name="section" id="global-search-section">
+        <option value="">Все доступные</option>
+        {% for key, label in sections.items() %}
+        <option value="{{ key }}"{% if key == section %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-auto"><button class="btn btn-primary" type="submit">Найти</button></div>
   </form>
   {% if query %}
-    <p class="text-muted" role="status">Найдено: {{ results|length }}{% if truncated %} (показаны первые 30 результатов в соответствующем разделе){% endif %}</p>
-    {% if results %}
-      <div class="list-group">
-        {% for result in results %}
-          <a class="list-group-item list-group-item-action" href="{{ result.url }}">
-            <span class="badge bg-secondary me-2">{{ result.kind }}</span><strong>{{ result.title }}</strong>
-            {% if result.detail %}<div class="small text-muted mt-1">{{ result.detail }}</div>{% endif %}
-          </a>
-        {% endfor %}
-      </div>
-    {% else %}
-      <p>Совпадений в доступных разделах не найдено.</p>
+    <p class="text-muted" role="status">Показано совпадений: {{ result_count }}{% if section %} · страница {{ page }}{% else %} (до 30 по каждому разделу){% endif %}</p>
+    {% for group in groups if group.results %}
+      <section class="card mb-3" aria-label="{{ group.label }}">
+        <header class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
+          <h2 class="h6 mb-0">{{ group.label }} · {{ group.results|length }}{{ '+' if group.more else '' }}</h2>
+          {% if group.list_url %}<a href="{{ group.list_url }}">Открыть список</a>{% endif %}
+        </header>
+        <div class="list-group list-group-flush">
+          {% for result in group.results %}
+            <a class="list-group-item list-group-item-action" href="{{ result.url }}">
+              <span class="badge bg-secondary me-2">{{ result.kind }}</span><strong>{{ result.title }}</strong>
+              {% if result.detail %}<div class="small text-muted mt-1">{{ result.detail }}</div>{% endif %}
+            </a>
+          {% endfor %}
+        </div>
+        {% if group.more and not section %}
+        <div class="card-footer"><a href="{{ url_for('global_search.index', q=query, section=group.key, page=2) }}">Следующая страница раздела →</a></div>
+        {% endif %}
+      </section>
+    {% endfor %}
+    {% if not result_count %}<p>Совпадений в доступных разделах не найдено.</p>{% endif %}
+    {% if section %}
+      <nav class="d-flex flex-wrap gap-2" aria-label="Страницы поиска">
+        {% if page > 1 %}<a class="btn btn-outline-secondary" href="{{ url_for('global_search.index', q=query, section=section, page=page-1) }}">← Назад</a>{% endif %}
+        {% if groups and groups[0].more and page < max_page %}<a class="btn btn-outline-primary" href="{{ url_for('global_search.index', q=query, section=section, page=page+1) }}">Далее →</a>{% endif %}
+        <a class="btn btn-outline-secondary" href="{{ url_for('global_search.index', q=query) }}">Все разделы</a>
+      </nav>
+      {% if groups and groups[0].more and page == max_page %}<p class="text-muted mt-2">Уточните запрос: достигнут предел страниц.</p>{% endif %}
     {% endif %}
   {% endif %}
 </section>

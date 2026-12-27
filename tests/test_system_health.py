@@ -61,6 +61,7 @@ def test_system_health_permissions_and_module_switch(health_app):
     assert report['Guacamole']['state'] == 'disabled'
     assert report['Резервная копия PostgreSQL']['level'] == 'warning'
     assert report['Пробное восстановление PostgreSQL']['state'] == 'unchecked'
+    assert report['Восстановление файлов и ключей']['state'] == 'unchecked'
     assert report['Хранилище резервных копий']['state'] == 'unchecked'
     assert report['Том PostgreSQL']['state'] == 'unchecked'
     assert 'Пользовательские вложения' in result.text

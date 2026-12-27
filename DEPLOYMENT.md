@@ -237,10 +237,14 @@ $env:PYTHONPATH = (Get-Location).Path
 Создайте `.env` рядом с `docker-compose.yml`, задав как минимум:
 
 ```dotenv
-POSTGRES_PASSWORD=ЗАМЕНИТЕ_СИЛЬНЫМ_ПАРОЛЕМ
+POSTGRES_PASSWORD=ЗАМЕНИТЕ_СИЛЬНЫМ_ПАРОЛЕМ_АДМИНИСТРАТОРА
+APP_POSTGRES_USER=inventory_app
+APP_POSTGRES_PASSWORD=ЗАДАЙТЕ_ДРУГОЙ_СЛУЧАЙНЫЙ_ПАРОЛЬ_24_СИМВОЛА_ИЛИ_БОЛЬШЕ
+BACKUP_POSTGRES_USER=inventory_backup
 SECRET_KEY=ЗАДАЙТЕ_ПОСТОЯННЫЙ_СЛУЧАЙНЫЙ_СЕКРЕТ
 INITIAL_ADMIN_PASSWORD=ЗАДАЙТЕ_ПАРОЛЬ_НАЧАЛЬНОГО_АДМИНИСТРАТОРА
 PASSWORD_VAULT_KEY=ЗАДАЙТЕ_ПОСТОЯННЫЙ_FERNET_KEY
+CHAT_KEY_ENCRYPTION_KEY=ЗАДАЙТЕ_ДРУГОЙ_ПОСТОЯННЫЙ_FERNET_KEY
 PUBLIC_ORIGIN=https://inventory.example.com
 SESSION_COOKIE_SECURE=true
 ```
@@ -248,10 +252,13 @@ SESSION_COOKIE_SECURE=true
 Первый запуск:
 
 ```bash
-docker compose up -d --build --wait
+docker compose build app
+docker compose up -d --wait
 docker compose ps
 docker compose logs -f app
 ```
+
+На чистой установке `postgres-role-init` создаёт отдельную ограниченную роль приложения и SELECT-роль для бэкапа; bootstrap-пароль в `app` не попадает. Существующие рабочие БД требуют явного переноса владельцев после репетиции, без замены локальных Compose-файлов: [раздельные роли PostgreSQL](docs/POSTGRES_ROLES.md).
 
 В текущем Compose порт приложения привязан только к `127.0.0.1:8000`. PostgreSQL, `instance/` (включая данные/журналы KKM в Docker) и `static/uploads/` хранятся в именованных volumes `postgres_data`, `inventory_instance` и `inventory_uploads`. Одноразовый `app-data-init` приводит права только двух томов приложения к UID/GID 10001, затем непривилегированное приложение запускается после готовности PostgreSQL. `/healthz` проверяет готовность БД. Python-образ включает библиотеки PDF, шрифты, ffmpeg и существующие сетевые утилиты; не требует Windows или Python на Arch-хосте. Это удобно для reverse proxy на том же хосте; внешний прокси должен обращаться к localhost:8000. Не открывайте порт БД наружу. Если прокси находится на другом хосте, нужно осознанно изменить bind/сетевую конфигурацию и ограничить firewall, а не публиковать порт всем интерфейсам.
 

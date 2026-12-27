@@ -50,6 +50,7 @@ from templates.monitoring.monitoring import bluprint_monitoring_routes
 from templates.monitoring.db_monitoring import bluprint_db_monitoring
 from templates.availability.routes import availability_bp
 from templates.dashboard.summary import dashboard_summary
+from templates.dashboard.preferences import available_widgets, apply_preferences, hidden_widgets, save_preferences
 from templates.deadlines.service import today as moscow_today
 from templates.ipam.routes import ipam_bp
 from templates.deadlines.routes import deadlines_bp
@@ -469,6 +470,23 @@ def healthz():
     return {'status': 'ok'}
 
 
+@app.post('/dashboard/preferences')
+@login_required
+def dashboard_preferences():
+    from flask import abort
+    from templates.dashboard.scope import dashboard_module_access, dashboard_quick_actions
+    from templates.base.requirements import get_current_user_permissions
+    from templates.providers.providers import is_provider_superadmin
+
+    if applicant_only():
+        abort(403)
+    rights = set(get_current_user_permissions())
+    available = available_widgets(dashboard_module_access(rights), dashboard_quick_actions(rights),
+                                  is_provider_superadmin(get_current_user()))
+    save_preferences(get_current_user().id, available)
+    return redirect(url_for('index'), code=303)
+
+
 @app.route('/')
 def index():
     user = get_current_user()
@@ -492,10 +510,13 @@ def index():
 
     user_permissions = set(get_current_user_permissions())
     quick_actions = dashboard_quick_actions(user_permissions)
-    dashboard_access = dashboard_module_access(user_permissions)
+    authorized_access = dashboard_module_access(user_permissions)
     today = moscow_today()
     tomorrow = today + timedelta(days=1)
     global_admin = is_provider_superadmin(user)
+    dashboard_widgets = available_widgets(authorized_access, quick_actions, global_admin)
+    dashboard_hidden = hidden_widgets(user.id)
+    dashboard_access = apply_preferences(authorized_access, dashboard_hidden)
     # A broad organization permission alone does not grant global provider access.
     visible_ids = ({org.id for org in get_user_visible_organizations(user) if isinstance(org, Organization)}
                    if global_admin else provider_organization_ids(user))
@@ -522,7 +543,7 @@ def index():
 
         return render_template(
             'dashboard/ip_index.html',
-            **dashboard_summary(dashboard_access, dashboard_org_ids, today),
+            **dashboard_summary(authorized_access, dashboard_org_ids, today),
             organization=db.session.get(Organization, dashboard_org_ids[0]) if len(dashboard_org_ids) == 1 else None,
             devices_count=devices_count,
             recent_devices=recent_devices,
@@ -537,6 +558,7 @@ def index():
             tomorrow=tomorrow,
             quick_actions=quick_actions,
             dashboard_access=dashboard_access,
+            dashboard_widgets=dashboard_widgets, dashboard_hidden=dashboard_hidden,
         )
 
     devices_count = devices_query.count()
@@ -564,27 +586,31 @@ def index():
 
     devices_by_type = devices_query.with_entities(
         Device.type, func.count(Device.id).label('count')
-    ).group_by(Device.type).order_by(func.count(Device.id).desc()).all() if dashboard_access['devices'] else []
+    ).group_by(Device.type).order_by(func.count(Device.id).desc(), Device.type).limit(20).all() if dashboard_access['devices'] else []
 
     devices_by_status = devices_query.with_entities(
         Device.status, func.count(Device.id).label('count')
-    ).group_by(Device.status).order_by(func.count(Device.id).desc()).all() if dashboard_access['devices'] else []
+    ).group_by(Device.status).order_by(func.count(Device.id).desc(), Device.status).limit(20).all() if dashboard_access['devices'] else []
 
     recent_devices = devices_query.order_by(Device.created_at.desc()).limit(5).all()
     active_providers = dashboard_providers.filter_by(status="Активен").order_by(Provider.created_at.desc()).limit(5).all() if dashboard_access['providers'] else []
 
     providers_by_city = providers_query.with_entities(
         Provider.city, func.count(Provider.id).label('count')
-    ).group_by(Provider.city).order_by(func.count(Provider.id).desc()).all() if dashboard_access['providers'] else []
+    ).group_by(Provider.city).order_by(func.count(Provider.id).desc(), Provider.city).limit(20).all() if dashboard_access['providers'] else []
 
     cost_by_service = providers_query.with_entities(
         Provider.service_type,
         func.coalesce(func.sum(Provider.price), 0).label('total_cost')
     ).filter(Provider.status == "Активен").group_by(Provider.service_type)\
-    .order_by(func.coalesce(func.sum(Provider.price), 0).desc()).all() if dashboard_access['providers'] else []
-    total_monthly_cost = sum(row.total_cost for row in cost_by_service)
-    cubes_list = cubes_query.order_by(SoftwareCube.created_at.desc()).all() if dashboard_access['cubes'] else []
-    total_cubes_price = sum(c.price or 0 for c in cubes_list)
+    .order_by(func.coalesce(func.sum(Provider.price), 0).desc(), Provider.service_type).limit(20).all() if dashboard_access['providers'] else []
+    total_monthly_cost = (providers_query.filter(Provider.status == "Активен")
+                          .with_entities(func.coalesce(func.sum(Provider.price), 0)).scalar()
+                          if dashboard_access['providers'] else 0)
+    cubes_list = cubes_query.order_by(SoftwareCube.created_at.desc(), SoftwareCube.id.desc()).limit(20).all() if dashboard_access['cubes'] else []
+    total_cubes_price = (cubes_query.with_entities(func.coalesce(func.sum(SoftwareCube.price), 0)).scalar()
+                         if dashboard_access['cubes'] else 0)
+    cubes_count = cubes_query.count() if dashboard_access['cubes'] else 0
 
     total_wifi_count = wifi_query.count() if dashboard_access['guest_wifi'] else 0
     logger.debug("wifi")
@@ -598,7 +624,7 @@ def index():
         GuestWifi.city,
         func.count(GuestWifi.id).label('count'),
         func.sum(GuestWifi.price).label('total_price')
-    ).group_by(GuestWifi.city).order_by(func.count(GuestWifi.id).desc()).all() if dashboard_access['guest_wifi'] else []
+    ).group_by(GuestWifi.city).order_by(func.count(GuestWifi.id).desc(), GuestWifi.city).limit(20).all() if dashboard_access['guest_wifi'] else []
     logger.debug("city by wif")
 
     # ========== ККМ СТАТИСТИКА (заглушка) ==========
@@ -614,7 +640,7 @@ def index():
     logger.debug("Index doindexen")
     return render_template(
         'dashboard/index.html',
-        **dashboard_summary(dashboard_access, dashboard_org_ids, today),
+        **dashboard_summary(authorized_access, dashboard_org_ids, today),
         devices_count=devices_count,
         active_providers_count=active_providers_count,
         total_monthly_cost=total_monthly_cost,
@@ -628,7 +654,7 @@ def index():
         active_providers=active_providers,
         providers_by_city=providers_by_city,
         cost_by_service=cost_by_service,
-        cubes_list=cubes_list,
+        cubes_list=cubes_list, cubes_count=cubes_count,
         total_cubes_price=total_cubes_price,
         today=today,
         tomorrow=tomorrow,
@@ -641,6 +667,7 @@ def index():
         kkm_stats=kkm_stats,
         quick_actions=quick_actions,
         dashboard_access=dashboard_access,
+        dashboard_widgets=dashboard_widgets, dashboard_hidden=dashboard_hidden,
     )
 
 # ========== МАРШРУТЫ ДЛЯ ЭКСПОРТА/ИМПОРТА EXCEL ==========

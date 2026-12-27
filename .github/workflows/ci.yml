@@ -133,7 +133,30 @@ jobs:
       - name: Check focused lint
         run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py
       - name: Run tests (SQLite + isolated PostgreSQL)
-        run: python -m pytest -q
+        run: |
+          # Docker-smoke also verifies pg_dump with the exact server image. If a
+          # compatible local client is present, exercise it in the role tests too.
+          if command -v pg_dump >/dev/null; then
+            pg_major=$(pg_dump --version | sed -E 's/^.* ([0-9]+)\..*$/\1/')
+            if [[ "$pg_major" =~ ^[0-9]+$ && "$pg_major" -ge 15 ]]; then
+              export TEST_PG_DUMP="$(command -v pg_dump)"
+            fi
+          fi
+          python -m pytest -q
+      - name: Bounded concurrent HTTP load smoke (separate synthetic PostgreSQL)
+        timeout-minutes: 5
+        run: |
+          python - <<'PYLOAD'
+          import os, psycopg2
+          conn = psycopg2.connect(host="127.0.0.1", port=5432, dbname="test_db",
+                                  user=os.environ["POSTGRES_USER"], password=os.environ["POSTGRES_PASSWORD"])
+          conn.autocommit = True
+          with conn.cursor() as cur:
+              cur.execute("CREATE DATABASE inventory_load_test")
+          conn.close()
+          PYLOAD
+          ALLOW_INVENTORY_LOAD_TEST=1 POSTGRES_DB=inventory_load_test \
+            python tests/load_smoke.py --scale 1000 --clients 8 --rounds 2
       - name: Remote profiles browser regression (synthetic mock gateway)
         run: |
           python -m playwright install --with-deps chromium
@@ -144,6 +167,8 @@ jobs:
           python tests/kkm_policy_browser.py
           python tests/kkm_registry_browser.py
           python tests/browser_security_rendering.py
+          python tests/dashboard_preferences_browser.py
+          python tests/device_bulk_browser.py
           python tests/browser_system_health.py
           python tests/org_observer_browser.py
           python tests/provider_kkm_sync_browser.py
@@ -169,6 +194,8 @@ jobs:
       COMPOSE_PROJECT_NAME: it-inventory-ci
       POSTGRES_USER: ci_docker_test
       POSTGRES_PASSWORD: ci-docker-test-only
+      APP_POSTGRES_PASSWORD: ci-docker-application-password-only
+      BACKUP_POSTGRES_PASSWORD: ci-docker-backup-password-only
       SECRET_KEY: ci-docker-only-not-for-deployment
       INITIAL_ADMIN_PASSWORD: ci-docker-admin-test-only
       PASSWORD_VAULT_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
@@ -323,6 +350,17 @@ jobs:
           curl --fail --silent --show-error --cacert "$LAN_TLS_CERT" https://127.0.0.1:8443/guacamole/ -o /dev/null
           docker compose exec -T app sh -ec 'test "$(id -u)" = 10001; test -w /app/instance; test -w /app/static/uploads'
           docker compose exec -T postgres psql -U ci_docker_test -d it_inventory -At -c "SELECT column_name FROM information_schema.columns WHERE table_name='device_equipment' AND column_name='remote_options'" | grep -qx remote_options
+          docker compose exec -T app python - <<'PYROLE'
+          from config import config
+          from sqlalchemy import create_engine, text
+          with create_engine(config.SQLALCHEMY_DATABASE_URI).connect() as conn:
+              row = conn.execute(text("SELECT current_user, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls FROM pg_roles WHERE rolname=current_user")).one()
+              assert tuple(row) == ('inventory_app', False, False, False, False, False)
+          PYROLE
+          docker compose exec -T postgres pg_dump -U inventory_backup -d it_inventory -Fc > /tmp/ci-restricted-backup.dump
+          test -s /tmp/ci-restricted-backup.dump
+          docker compose exec -T postgres pg_restore --list < /tmp/ci-restricted-backup.dump >/dev/null
+          rm -f /tmp/ci-restricted-backup.dump
       - name: Restore synthetic PostgreSQL backup in a networkless disposable container
         shell: bash
         run: |
@@ -340,6 +378,36 @@ jobs:
           assert report['stage'] == 'restored' and report['tables'] == 12
           PYVERIFY
           curl --fail --silent --show-error --cacert "$LAN_TLS_CERT" https://127.0.0.1:8443/healthz | python -c 'import json,sys; assert json.load(sys.stdin)["status"]=="ok"'
+      - name: Rehearse consistent PostgreSQL, files and encryption keys (synthetic)
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$(mktemp -d)"
+          trap 'rm -rf -- "$W"' EXIT
+          umask 077
+          C=(docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml)
+          mkdir -m 700 "$W/full" "$W/status"
+          "${C[@]}" exec -T -e FULL_RECOVERY_FIXTURE=1 app python - < tests/full_recovery_docker_fixture.py
+          cid=$("${C[@]}" ps -q app)
+          "${C[@]}" stop app
+          "${C[@]}" exec -T postgres pg_dump -U "$POSTGRES_USER" -d it_inventory -Fc > "$W/full/production.dump"
+          docker run --rm --pull=never --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --volumes-from "$cid:ro" --entrypoint tar it-inventory:local -czf - -C / app/instance app/static/uploads > "$W/full/app-data.tar.gz"
+          printf 'SECRET_KEY=%s\nPASSWORD_VAULT_KEY=%s\nCHAT_KEY_ENCRYPTION_KEY=%s\n' \
+            "$SECRET_KEY" "$PASSWORD_VAULT_KEY" "$CHAT_KEY_ENCRYPTION_KEY" > "$W/full/original.env"
+          python3 -m venv "$W/venv"
+          "$W/venv/bin/python" -m pip install -c requirements-constraints.txt cryptography
+          BACKUP_DIR="$W" BACKUP_STATUS_DIR="$W/status" RESTORE_POSTGRES_CONTAINER="$("${C[@]}" ps -q postgres)" \
+            RECOVERY_PYTHON="$W/venv/bin/python" RESTORE_FILE_SCRATCH_MIB=64 \
+            bash scripts/verify_postgres_restore.sh --bundle "$W/full" "$W/full/original.env"
+          python3 - "$W/status/full-restore-success.json" <<'PYFULL'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          assert report["stage"]=="restored" and report["tables"]==12
+          assert report["file_refs"]>=3 and report["vault_checks"]>=2 and report["chat_keys"]>=1
+          PYFULL
+          "${C[@]}" up -d --wait --wait-timeout 180 app
       - name: Verify actual Guacamole JSON authentication via TLS (synthetic only)
         shell: bash
         run: |
@@ -402,7 +470,7 @@ jobs:
         if: failure()
         run: |
           docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml ps
-          docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml logs --tail=80 app app-data-init postgres guac-init guac-db guacamole lan-gateway
+          docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml logs --tail=80 app app-data-init postgres-role-init postgres guac-init guac-db guacamole lan-gateway
       - name: Remove disposable CI containers and volumes
         if: always()
         run: docker compose -f docker-compose.yml -f docker-compose.guacamole.yml -f docker-compose.lan.yml down -v --remove-orphans

@@ -1,0 +1,36 @@
+# Optional cutover overlay ONLY for an existing installation with its original Compose files.
+# Read docs/POSTGRES_ROLES.md; rehearse first, run --check, stop only app, then
+# explicitly run --apply-existing before recreating app with this final overlay.
+services:
+  # This one-shot service receives the bootstrap password; the web app never does.
+  postgres-role-init:
+    image: it-inventory:local
+    pull_policy: never
+    entrypoint: ["python", "/app/scripts/provision_postgres_roles.py"]
+    command: ["--initialize"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: it_inventory
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a persistent PostgreSQL administrator password}
+      APP_POSTGRES_USER: ${APP_POSTGRES_USER:-inventory_app}
+      APP_POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set a distinct persistent application PostgreSQL password}
+      BACKUP_POSTGRES_USER: ${BACKUP_POSTGRES_USER:-inventory_backup}
+      BACKUP_POSTGRES_PASSWORD: ${BACKUP_POSTGRES_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - postgres_network
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  app:
+    environment:
+      POSTGRES_USER: ${APP_POSTGRES_USER:-inventory_app}
+      POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set a distinct persistent application PostgreSQL password}

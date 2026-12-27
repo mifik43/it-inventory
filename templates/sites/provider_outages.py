@@ -1,13 +1,20 @@
 """Authenticated, manually observed circuit outages; no probe or inferred ISP cause."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from flask import abort, request, render_template, make_response, redirect, url_for, flash
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 
-from models import AuditEvent, Provider, ProviderOutage, db
+from models import (AuditEvent, Provider, ProviderOutage, ProviderOutageAutomation,
+                    ProviderOutageTicket, Ticket, User, db)
 from templates.auth.admin_scope import admin_csrf
 from templates.auth.session_security import browser_csrf_token
+from templates.availability.incident_tickets import create_ticket, add_observation, unique_site, duration_text
+from templates.base.module_registry import is_module_enabled
+from templates.helpdesk.scope import is_staff, staff_for, visible_tickets
+from templates.roles.database_roles import read_roles_for_user
+from templates.roles.permissions import Role
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.providers.providers import _visible_providers_query, is_provider_superadmin, provider_organization_ids
@@ -66,6 +73,88 @@ def audit(row, action):
                               actor=user.username, resource='provider_outage', record_id=row.id, action=action))
 
 
+def can_automate():
+    return can_manage() and is_staff() and is_module_enabled('helpdesk')
+
+
+def _authorized(rule, provider):
+    if not rule or rule.organization_id != provider.organization_id or not is_module_enabled('helpdesk'):
+        return False
+    if not provider.organization:
+        return False
+    actor = staff_for(provider.organization).filter(User.id == rule.actor_id).first()
+    rights = Role.get_effective_permissions(read_roles_for_user(actor.id, db=db.session)) if actor else set()
+    return ({P.providers_read, P.providers_manage, P.sites_read, P.helpdesk_manage}.issubset(rights)
+            and (is_provider_superadmin(actor) or provider.organization_id in provider_organization_ids(actor)))
+
+
+def _automatic_ticket(provider, row):
+    """Provider is locked before the episode; never infer cause from probe results."""
+    if row.cause != 'provider_confirmed' or row.ended_at is not None or provider.organization_id != row.organization_id:
+        return
+    if db.session.get(ProviderOutageTicket, row.id):
+        return
+    rule = db.session.get(ProviderOutageAutomation, provider.id)
+    if not _authorized(rule, provider):
+        return
+    now = now_utc()
+    site = unique_site('providers', provider.id, provider.organization_id)
+    ticket = create_ticket(provider.organization_id, site, f'Интернет-канал: простой · {row.provider_name}',
+                           'Недоступность канала зарегистрирована ответственным сотрудником. '
+                           'Причина подтверждена провайдером согласно отметке о наличии свидетельства. '
+                           'Это не автоматическое заключение по ККМ или другим устройствам.',
+                           now, 'provider_monitoring')
+    if ticket:
+        db.session.add(ProviderOutageTicket(outage_id=row.id, ticket_id=ticket.id))
+
+
+def configure(provider_id):
+    if not can_automate():
+        abort(403)
+    admin_csrf()
+    op = request.form.get('action')
+    if op not in ('enable', 'disable'):
+        abort(400)
+    provider = _visible_providers_query().filter(
+        Provider.organization_id.in_(scope_ids()), Provider.id == provider_id).with_for_update().first_or_404()
+    rule = db.session.get(ProviderOutageAutomation, provider.id)
+    if op == 'enable':
+        if not rule:
+            rule = ProviderOutageAutomation(provider_id=provider.id)
+            db.session.add(rule)
+        rule.organization_id = provider.organization_id
+        rule.actor_id = get_current_user().id
+    elif rule:
+        db.session.delete(rule)
+    user = get_current_user()
+    db.session.add(AuditEvent(organization_id=provider.organization_id, actor_id=user.id,
+                              actor=user.username, resource='provider_outage_automation',
+                              record_id=provider.id, action=op))
+    db.session.commit()
+    flash('Автоматические заявки интернет-канала настроены.', 'success')
+    return redirect(url_for('sites.provider_outages'), 303)
+
+
+def confirm_outage(outage_id):
+    if not can_manage():
+        abort(403)
+    admin_csrf()
+    if cause() != 'provider_confirmed':
+        abort(400, description='Требуется подтверждение провайдера.')
+    candidate = visible_outages().filter_by(id=outage_id).first_or_404()
+    provider = _visible_providers_query().filter(Provider.organization_id == candidate.organization_id,
+                                                 Provider.id == candidate.provider_id).with_for_update().first_or_404()
+    row = visible_outages().filter_by(id=outage_id).populate_existing().with_for_update().first_or_404()
+    if row.ended_at is not None:
+        abort(409)
+    if row.cause != 'provider_confirmed':
+        row.cause = 'provider_confirmed'
+        audit(row, 'confirm')
+        _automatic_ticket(provider, row)
+    db.session.commit()
+    return redirect(url_for('sites.provider_outages'), 303)
+
+
 def journal():
     ids = scope_ids()
     if ids is None:
@@ -77,9 +166,24 @@ def journal():
     history = visible_outages().filter(ProviderOutage.ended_at.is_not(None)).order_by(
         ProviderOutage.started_at.desc(), ProviderOutage.id.desc()).paginate(page=request.args.get('page', 1, type=int),
                                                                              per_page=50, error_out=False)
+    automation = {rule.provider_id for rule in ProviderOutageAutomation.query.filter(
+        ProviderOutageAutomation.organization_id.in_(ids))}
+    rows = active + history.items
+    links = {link.outage_id: link.ticket_id for link in ProviderOutageTicket.query.filter(
+        ProviderOutageTicket.outage_id.in_([r.id for r in rows]))}
+    tickets = {t.id: t for t in visible_tickets().filter(Ticket.id.in_(
+        [tid for tid in links.values() if tid])).all()} if links else {}
+    now = now_utc()
+    recurrence = {(pid, oid): count for pid, oid, count in visible_outages().filter(
+        ProviderOutage.provider_id.in_([row.provider_id for row in rows]),
+        or_(ProviderOutage.ended_at.is_(None), ProviderOutage.ended_at >= now - timedelta(days=30))
+    ).with_entities(ProviderOutage.provider_id, ProviderOutage.organization_id, func.count()).group_by(
+        ProviderOutage.provider_id, ProviderOutage.organization_id)}
     response = make_response(render_template('sites/provider_outages.html', providers=providers, active=active,
                               history=history, can_manage=can_manage(), csrf=browser_csrf_token(),
-                              now=now_utc(), request_keys={p.id: str(uuid4()) for p in providers}))
+                              can_automate=can_automate(), automation=automation, recurrence=recurrence,
+                              links=links, tickets=tickets, duration=duration_text, now=now,
+                              request_keys={p.id: str(uuid4()) for p in providers}))
     response.cache_control.no_store = True
     return response
 
@@ -111,6 +215,7 @@ def open_outage(provider_id):
     try:
         db.session.flush()
         audit(row, 'open')
+        _automatic_ticket(provider, row)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -129,8 +234,15 @@ def close_outage(outage_id):
     ended = stamp('ended_at')
     if ended < row.started_at:
         abort(400, description='Время окончания раньше начала.')
-    row.ended_at, row.cause, row.closed_by = ended, cause(), get_current_user().id
+    final_cause = cause()
+    revised = row.cause == 'provider_confirmed' and final_cause == 'unknown'
+    row.ended_at, row.cause, row.closed_by = ended, final_cause, get_current_user().id
     audit(row, 'close')
+    link = db.session.get(ProviderOutageTicket, row.id)
+    if link:
+        add_observation(link.ticket_id, row.organization_id, now_utc(), 'provider_monitoring',
+                        'Восстановление интернет-канала зарегистрировано сотрудником; статус заявки не изменён'
+                        + ('; причина пересмотрена и не подтверждена' if revised else ''))
     db.session.commit()
     flash('Восстановление канала зарегистрировано.', 'success')
     return redirect(url_for('sites.provider_outages'), 303)

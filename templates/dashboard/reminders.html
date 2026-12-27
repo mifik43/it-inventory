@@ -25,6 +25,9 @@
         </p>
         {% endif %}
         {% if reminders['items'] %}
+        {% if reminders.view_total > reminders['items']|length %}
+        <p class="small text-muted mt-2 mb-0">Показано первых {{ reminders['items']|length }} из {{ reminders.view_total }} напоминаний. Используйте фильтры выше и соответствующие разделы для остальных записей.</p>
+        {% endif %}
         <div class="list-group list-group-flush mt-2" data-ui="max-height-300px-overflow-y-auto">
             {% for item in reminders['items'] %}
             <a class="list-group-item list-group-item-action px-0 d-flex flex-wrap gap-2 align-items-baseline"

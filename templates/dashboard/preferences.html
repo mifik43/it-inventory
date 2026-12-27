@@ -1,0 +1,19 @@
+<details class="card mb-4">
+    <summary class="card-header"><i class="bi bi-sliders me-2" aria-hidden="true"></i>Настроить дашборд</summary>
+    <form method="post" action="{{ url_for('dashboard_preferences') }}" class="card-body" aria-label="Настройка дашборда">
+        {% include 'base/browser_csrf_input.html' %}
+        <p class="small text-muted">Выберите виджеты для своей учётной записи. Оперативная сводка, проблемы ККМ и предупреждения остаются видимыми. Настройка не меняет права доступа и сохраняется для всех ваших устройств.</p>
+        <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-2">
+            {% for key, label in dashboard_widgets.items() %}
+            <div class="col"><div class="form-check">
+                <input class="form-check-input" type="checkbox" name="widgets" value="{{ key }}" id="widget-{{ key }}" {% if key not in dashboard_hidden %}checked{% endif %}>
+                <label class="form-check-label" for="widget-{{ key }}">{{ label }}</label>
+            </div></div>
+            {% endfor %}
+        </div>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            <button type="submit" name="action" value="save" class="btn btn-primary">Сохранить</button>
+            <button type="submit" name="action" value="reset" class="btn btn-outline-secondary">Вернуть исходный вид</button>
+        </div>
+    </form>
+</details>

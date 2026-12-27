@@ -1,4 +1,5 @@
 {% extends "base/base.html" %}
+{% from "base/list_pagination.html" import controls, size_selector %}
 
 {% block title %}Документооборот{% endblock %}
 
@@ -105,7 +106,8 @@
                         <i class="bi bi-x-circle"></i>
                     </a>
                 </div>
-                <div class="col-12">
+                <div class="col-6 col-md-2">{{ size_selector(pagination.per_page) }}</div>
+                <div class="col-12 col-md-10">
                     <div class="form-check form-check-inline">
                         <input class="form-check-input" type="checkbox" name="my" value="1"
                                id="myOnly" {% if my_only %}checked{% endif %}>
@@ -124,6 +126,7 @@
     <!-- Список документов -->
     <div class="card shadow">
         <div class="card-body">
+            <p class="small text-muted" aria-live="polite">Найдено документов: {{ pagination.total }}</p>
             {% if documents %}
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
@@ -206,6 +209,7 @@
                 </a>{% endif %}
             </div>
             {% endif %}
+            {{ controls(pagination, 'documents.index', {'status': status_filter, 'category_id': category_id, 'org_id': org_id, 'q': search, 'my': '1' if my_only else '', 'for_approval': '1' if for_approval else '', 'per_page': pagination.per_page}, 'Документы') }}
         </div>
     </div>
 </div>

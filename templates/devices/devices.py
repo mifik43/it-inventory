@@ -50,6 +50,7 @@ from templates.base.requirements import (
     get_current_user_permissions,
     permissions_required,
 )
+from templates.devices.bulk import list_values, register_bulk_routes
 from templates.devices.diagnostics import (
     LABELS,
     allowed_networks,
@@ -85,6 +86,7 @@ from templates.warehouse.scope import is_tracked, tracked_ids
 
 bluprint_devices_routes = Blueprint("devices", __name__)
 register_network_routes(bluprint_devices_routes)
+register_bulk_routes(bluprint_devices_routes)
 
 def organizations_for_user():
     return sorted((o for o in get_user_visible_organizations(get_current_user()) if isinstance(o, Organization)), key=lambda o: o.name)
@@ -110,8 +112,7 @@ def require_org(value, organizations):
 
 
 def search_devices(query, term, *, extra_columns=(), extra_filters=()):
-    pattern = f'%{term}%'
-    filters = [column.ilike(pattern) for column in (
+    filters = [column.icontains(term, autoescape=True) for column in (
         Device.name, Device.model, Device.serial_number, Device.assigned_to,
         Device.ip_address, Device.location, Device.type, Device.mac_address, *extra_columns,
     )]
@@ -151,7 +152,7 @@ def devices():
         device_types=[row[0] for row in selected_devices().with_entities(Device.type).distinct().order_by(Device.type).all() if row[0]],
         sites_by_record=sites_for_records('devices', pagination.items),
         tracked_ids=tracked_ids(pagination.items),
-        can_manage=Permissions.devices_manage in perms,
+        can_manage=Permissions.devices_manage in perms, bulk=list_values(pagination.items),
     )
 
 @bluprint_devices_routes.get('/devices/<int:device_id>/card')

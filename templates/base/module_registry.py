@@ -1,3 +1,30 @@
+from flask import has_request_context, request
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+
+_REQUEST_CACHE = 'inventory.module_settings'
+
+
+@event.listens_for(Session, 'before_flush')
+def _invalidate_changed_module_flags(orm_session, _flush_context, _instances):
+    # A rare same-request change (including administrative initialization)
+    # must not leave the snapshot stale. No cache survives the HTTP request.
+    if not has_request_context() or _REQUEST_CACHE not in request.environ:
+        return
+    from models import ModuleSettings
+    if any(isinstance(item, ModuleSettings) for item in
+           (*orm_session.new, *orm_session.dirty, *orm_session.deleted)):
+        request.environ.pop(_REQUEST_CACHE, None)
+        orm_session.info['_module_settings_touched'] = True
+
+
+@event.listens_for(Session, 'after_commit')
+@event.listens_for(Session, 'after_rollback')
+def _clear_changed_module_flags(orm_session):
+    if orm_session.info.pop('_module_settings_touched', False) and has_request_context():
+        request.environ.pop(_REQUEST_CACHE, None)
+
+
 # Список всех модулей системы.
 # Ключ используется как идентификатор, display_name — отображаемое имя.
 MODULES = [
@@ -94,6 +121,17 @@ def is_module_enabled(module_key):
     """Проверяет, включён ли модуль."""
     module_key = MODULE_ALIASES.get(module_key, module_key)
     from models import ModuleSettings
+
+    # Navigation and dashboard call this dozens of times. Use a single snapshot
+    # only for this HTTP read request, never across requests or Socket.IO events.
+    # Mutations/background workers continue to read the current database value.
+    if (has_request_context() and request.method in ('GET', 'HEAD')
+            and not hasattr(request, 'sid') and request.blueprint not in CORE_BLUEPRINTS):
+        if _REQUEST_CACHE not in request.environ:
+            request.environ[_REQUEST_CACHE] = dict(ModuleSettings.query.with_entities(
+                ModuleSettings.module_key, ModuleSettings.is_enabled).all())
+        return request.environ[_REQUEST_CACHE].get(module_key, True)
+
     setting = ModuleSettings.query.filter_by(module_key=module_key).first()
     # Access is permission-gated separately; newly registered modules are enabled.
     return setting.is_enabled if setting else True

@@ -13,8 +13,9 @@ from flask import (
     send_file,
     url_for,
 )
-from sqlalchemy import and_, desc, exists, false, or_
+from sqlalchemy import and_, desc, exists, false, func, or_
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import joinedload
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
@@ -36,6 +37,7 @@ from models import (
     User,
 )
 from templates.base.database_helper import db
+from templates.base.list_pagination import list_page
 from templates.base.organization_utils import (
     ALL_ORGANIZATIONS,
     selected_organization_scope,
@@ -268,7 +270,7 @@ def index():
     status = request.args.get('status', '')
     category_id = request.args.get('category_id', type=int)
     org_id = request.args.get('org_id', type=int)
-    search = request.args.get('q', '').strip()
+    search = request.args.get('q', '').strip()[:100]
     my_only = request.args.get('my') == '1'
     for_approval = request.args.get('for_approval') == '1'
 
@@ -301,20 +303,24 @@ def index():
         query = query.filter(Document.id.in_(current_pending_steps(user).with_entities(
             DocumentApprovalRoute.document_id).statement)) if Permissions.documents_approve in get_current_user_permissions() else query.filter(false())
 
-    documents = query.order_by(desc(Document.updated_at)).all()
+    pagination = list_page(query.options(joinedload(Document.author), joinedload(Document.category))
+                           .order_by(Document.updated_at.desc(), Document.id.desc()))
     organizations, _, ids = organization_scope()
     categories = category_query(ids).order_by(DocumentCategory.name).all()
     base = visible_documents(user)
+    total, on_approval, approved, my_drafts = base.with_entities(
+        func.count(Document.id),
+        func.count(Document.id).filter(Document.status == 'on_approval'),
+        func.count(Document.id).filter(Document.status == 'approved'),
+        func.count(Document.id).filter(and_(Document.author_id == user.id, Document.status == 'draft')),
+    ).one()
     counters = {
-        'total': base.count(),
-        'on_approval': base.filter_by(status='on_approval').count(),
-        'approved': base.filter_by(status='approved').count(),
-        'my_drafts': base.filter_by(author_id=user.id, status='draft').count(),
+        'total': total, 'on_approval': on_approval, 'approved': approved, 'my_drafts': my_drafts,
         'for_me': current_pending_steps(user).count() if Permissions.documents_approve in get_current_user_permissions() else 0,
     }
 
     return render_template('documents/index.html',
-                           documents=documents,
+                           documents=pagination.items, pagination=pagination,
                            categories=categories,
                            organizations=organizations,
                            statuses=DOC_STATUSES,

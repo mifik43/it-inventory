@@ -75,6 +75,9 @@
                                 <button class="btn btn-outline-secondary" type="submit" aria-label="Найти"><i class="bi bi-search"></i></button>
                             </div>
                         </form>
+                        {% if security_center_visible and security_warning %}
+                        <a class="btn btn-sm btn-warning me-2 text-nowrap" href="{{ url_for('audit.security') }}" title="Предупреждения безопасности за сутки" aria-label="Предупреждения безопасности за сутки"><i class="bi bi-shield-exclamation"></i></a>
+                        {% endif %}
                         {% if notification_center %}
                         {% set unread_count = unread_tickets|default(0) + unread_documents|default(0) %}
                         <a class="btn btn-sm btn-outline-primary me-2 text-nowrap" href="{{ url_for('notifications.index') }}"

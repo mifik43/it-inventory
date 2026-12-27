@@ -109,7 +109,7 @@ LINKS = {
                     ('Новый материал — выбор площадки', 'marketing.content_create', ({P.social_manage},))],
     'marketing_media': [('Медиатека', 'marketing_media.index', ())],
     'marketing_analytics': [('Аналитика рекламы', 'marketing_analytics.index', ())],
-    'audit': [('Журнал действий', 'audit.index', ())],
+    'audit': [('Журнал действий', 'audit.index', ()), ('Центр событий безопасности', 'audit.security', ())],
     'admin_modules': [('Настройки модулей', 'admin_modules.modules_list', ())],
     'admin_settings': [('Настройки системы', 'admin_settings.system_settings', ())],
 }

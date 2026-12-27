@@ -74,6 +74,7 @@ def kkm_permissions():
     return {'can_manage_kkm': Permissions.kkm_manage in perms,
             'can_operate_kkm': OPERATE_RIGHTS.issubset(perms),
             'can_manage_kkm_networks': NETWORK_RIGHTS.issubset(perms),
+            'can_view_kkm_incidents': Permissions.sites_read in perms and is_module_enabled('sites'),
             'kkm_csrf': browser_csrf_token()}
 
 
@@ -362,6 +363,20 @@ def handle_close_viewer():
     if viewer_id:
         unregister_viewer(viewer_id)
     return jsonify({"success": True})
+
+
+@bluprint_kkm.get('/incidents')
+@login_required
+def incidents():
+    from .incident_automation import journal
+    return journal()
+
+
+@bluprint_kkm.post('/incidents/configure')
+@login_required
+def configure_incidents():
+    from .incident_automation import configure
+    return configure()
 
 
 # ==================== ОБЪЕКТЫ ====================

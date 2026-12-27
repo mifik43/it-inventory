@@ -2,7 +2,7 @@ from .requirements import get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
 from flask import url_for
 from .module_registry import is_module_enabled
-from templates.search.access import SEARCH_PERMISSIONS, searchable_modules
+from templates.search.access import SEARCH_LINK_PERMISSIONS, searchable_modules
 
 # ========== БАЗОВЫЕ КЛАССЫ ==========
 
@@ -428,7 +428,7 @@ def create_global_search_link():
         icon="bi-search", name="Поиск по сайту",
         url="global_search.index",
         urls_to_be_active=['global_search.index'],
-        permissions=[*SEARCH_PERMISSIONS.values(), Permissions.helpdesk_manage],
+        permissions=list(SEARCH_LINK_PERMISSIONS),
         module_key="search",
     )
 
@@ -620,6 +620,8 @@ def create_main_menu():
     management.add_item(create_organizations_menu())
     management.add_item(link("bi-journal-text", "Журнал действий", "audit.index",
                              ["audit.index"], [Permissions.audit_view]))
+    management.add_item(link("bi-shield-exclamation", "События безопасности", "audit.security",
+                             ["audit.security"], [Permissions.audit_view]))
 
     if searchable_modules(get_current_user_permissions()):
         menu.add_item(create_global_search_link())

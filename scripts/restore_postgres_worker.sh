@@ -4,6 +4,8 @@
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C
+MODE="${1:-}"
+[[ "$#" -le 1 && ( -z "$MODE" || "$MODE" = --manifest ) ]] || exit 21
 # Never inherit the production libpq target, authentication or PGDATA.
 while IFS= read -r name; do
     [[ "$name" != PG* ]] || unset "$name"
@@ -66,3 +68,38 @@ for table in "${tables[@]}"; do
     case "$table" in users|roles|permissions) [[ "$actual" != 0 ]] || exit 23;; esac
 done
 printf 'verified:%s\n' "${#tables[@]}"
+
+# For a full *same-bundle* recovery, return a restricted line-delimited JSON
+# manifest ONLY to the caller's private scratch file. No plaintext secrets,
+# document names, message texts or attachment contents are exported. The
+# restored database is still in the disposable container at this point.
+if [[ "$MODE" = --manifest ]]; then
+    psql "${connect[@]}" --dbname="$database" -XAt -v ON_ERROR_STOP=1 2> "$work/error" <<'SQL' || exit 24
+SELECT json_build_object('kind','document','path',filepath,'size',filesize) FROM public.doc_versions;
+SELECT json_build_object('kind','password_file','path',file_path,'size',file_size) FROM public.password_attachments;
+SELECT json_build_object('kind','helpdesk','path',storage_key,'size',size_bytes) FROM public.helpdesk_attachments;
+SELECT json_build_object('kind','marketing_file','path',storage_key,'size',size_bytes,'sha256',sha256,'media_kind',kind) FROM public.marketing_asset_versions;
+SELECT json_build_object('kind','screenshot','path',filename,'size',file_size) FROM public.article_screenshots;
+SELECT json_build_object('kind','avatar','path',avatar,'id',id) FROM public.users WHERE COALESCE(avatar,'') <> '';
+SELECT json_build_object('kind','time_photo','path',photo) FROM (SELECT check_in_photo AS photo FROM public.tt_records UNION ALL SELECT check_out_photo FROM public.tt_records) AS photos WHERE COALESCE(photo,'') <> '';
+SELECT json_build_object('kind','vault','token',password_encrypted) FROM public.password_entries;
+SELECT json_build_object('kind','vault','token',old_password_encrypted) FROM public.password_history;
+SELECT json_build_object('kind','vault','token',lk_password_encrypted) FROM public.providers WHERE COALESCE(lk_password_encrypted,'') <> '';
+SELECT json_build_object('kind','vault','token',password_encrypted) FROM public.guest_wifi WHERE COALESCE(password_encrypted,'') <> '';
+SELECT json_build_object('kind','vault','token',license_key_encrypted) FROM public.software_cubes WHERE COALESCE(license_key_encrypted,'') <> '';
+SELECT json_build_object('kind','vault','token',password_encrypted) FROM public.bruteforce_results WHERE COALESCE(password_encrypted,'') <> '';
+SELECT json_build_object('kind','vault','token',pin_code_encrypted) FROM public.tt_employees WHERE COALESCE(pin_code_encrypted,'') <> '';
+SELECT json_build_object('kind','vault','token',token) FROM (SELECT api_key_encrypted AS token FROM public.social_platforms UNION ALL SELECT api_secret_encrypted FROM public.social_platforms UNION ALL SELECT access_token_encrypted FROM public.social_platforms UNION ALL SELECT token_secret_encrypted FROM public.social_platforms) AS secrets WHERE COALESCE(token,'') <> '';
+SELECT json_build_object('kind','kkm','token',encrypted_data,'id',object_id) FROM public.kkm_registry_objects;
+SELECT json_build_object('kind','mfa','token',secret_encrypted,'id',user_id) FROM public.mfa_credentials;
+SELECT json_build_object('kind','chat','token',private_key_encrypted,'public_key',public_key,'fingerprint',fingerprint) FROM public.chat_identity;
+SELECT json_build_object('kind','marketing_token','token',encrypted_token) FROM public.marketing_publishers WHERE mode='auto';
+SELECT json_build_object('kind','chat_attachment','valid',
+  a.uploaded_chunks=a.chunk_count AND a.size_bytes>0 AND
+  a.chunk_count=(a.size_bytes+262143)/262144 AND
+  (SELECT count(*)=a.chunk_count AND COALESCE(bool_and(c.chunk_index>=0 AND c.chunk_index<a.chunk_count AND octet_length(c.ciphertext)=LEAST(262144,a.size_bytes-c.chunk_index::bigint*262144)+40),FALSE)
+   FROM public.chat_attachment_chunk c WHERE c.attachment_id=a.id)
+) FROM public.chat_attachment a WHERE a.complete IS TRUE;
+SQL
+    printf '%s\n' manifest-end
+fi

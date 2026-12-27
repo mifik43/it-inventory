@@ -179,3 +179,24 @@ def test_account_body_limit_applied_before_form_parsing():
                        headers=origin).status_code == 200
     assert client.post('/profile/avatar', data={'avatar': (BytesIO(b'x' * 6 * 1024 * 1024), 'fixture.jpg')},
                        headers=origin).status_code == 413
+
+
+def test_explicit_foreign_origin_is_rejected_without_parsing_form():
+    class UnreadableBody(BytesIO):
+        def read(self, *args, **kwargs):
+            raise AssertionError('foreign request body must not be read')
+
+        def readinto(self, *args, **kwargs):
+            raise AssertionError('foreign request body must not be read')
+
+    app = Flask('origin-early-denial')
+    app.config.update(SECRET_KEY='test', PUBLIC_ORIGIN='https://inventory.example', TESTING=True)
+    bp = Blueprint('users', __name__)
+    bp.add_url_rule('/form', 'form', lambda: 'ok', methods=['POST'])
+    app.register_blueprint(bp)
+    app.before_request(enforce_browser_security)
+    body = b'csrf_token=not-a-valid-token'
+    response = app.test_client().post('/form', headers={'Origin': 'https://other.example'},
+        content_type='application/x-www-form-urlencoded',
+        environ_overrides={'wsgi.input': UnreadableBody(body), 'CONTENT_LENGTH': str(len(body))})
+    assert response.status_code == 403

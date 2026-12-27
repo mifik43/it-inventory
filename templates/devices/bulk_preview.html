@@ -1,0 +1,25 @@
+{% extends 'base/base.html' %}
+{% block content %}
+<h2>Предпросмотр массового изменения</h2>
+<p class="text-muted">Операция: {{ label }}. Выбрано устройств: {{ rows|length }}.</p>
+<p>Ни одно изменение ещё не сохранено. Проверьте каждую строку.</p>
+<div class="table-responsive"><table class="table table-striped">
+    <thead><tr><th>Устройство</th><th>Организация</th><th>Сейчас</th><th>После изменения</th><th>Результат</th></tr></thead>
+    <tbody>{% for row in rows %}
+        <tr><td><a href="{{ url_for('devices.card', device_id=row.id) }}">{{ row.name }} (ID {{ row.id }})</a></td><td>{{ row.organization }}</td><td>{{ row.before }}</td><td>{{ row.after }}</td>
+            <td>{% if row.restriction %}<span class="text-danger">{{ row.restriction }}</span>{% elif row.changed %}Будет изменено{% else %}Без изменений{% endif %}</td></tr>
+    {% endfor %}</tbody>
+</table></div>
+{% if token %}
+    <form method="post" action="{{ url_for('devices.bulk_apply') }}" class="d-flex flex-column align-items-start gap-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <input type="hidden" name="preview" value="{{ token }}">
+        <label><input class="form-check-input" type="checkbox" name="confirmed" value="yes" required> Подтверждаю указанные изменения</label>
+        <button type="submit" class="btn btn-primary">Применить изменения</button>
+        <p class="small text-muted">Предпросмотр действителен 10 минут. Если записи изменятся, весь набор будет отклонён.</p>
+    </form>
+{% else %}
+    <p class="alert alert-warning">Операция не может быть выполнена: устраните ограничения или выберите другое значение. Данные не изменены.</p>
+{% endif %}
+<a class="btn btn-outline-secondary" href="{{ url_for('devices.devices') }}">Вернуться к списку без изменений</a>
+{% endblock %}

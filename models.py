@@ -34,6 +34,19 @@ class LoginWindow(db.Model):
     attempts = Column(Integer, nullable=False)
 
 
+class SecuritySignal(db.Model):
+    """Anonymous aggregated authentication/request rejections; no client metadata."""
+    __tablename__ = 'security_signals'
+    __table_args__ = (
+        db.CheckConstraint("kind IN ('login_failed','auth_throttled','origin_rejected')",
+                           name='ck_security_signal_kind'),
+        db.CheckConstraint('count BETWEEN 1 AND 1000', name='ck_security_signal_count'),
+    )
+    window_start = Column(DateTime, primary_key=True)
+    kind = Column(String(24), primary_key=True)
+    count = Column(Integer, nullable=False)
+
+
 class LoginSession(db.Model):
     __tablename__ = 'login_sessions'
     token_hash = Column(String(64), primary_key=True)
@@ -244,6 +257,14 @@ class User(db.Model):
         return str(self.id)
 
 
+class DashboardPreference(db.Model):
+    """Display-only preferences; never an authorization source."""
+    __tablename__ = 'dashboard_preferences'
+
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    hidden_widgets = Column(db.JSON, nullable=False, default=list)
+
+
 class Device(db.Model):
     __tablename__ = 'devices'
     
@@ -378,6 +399,21 @@ class ProviderOutage(db.Model):
     opened_by = Column(Integer, nullable=False)
     closed_by = Column(Integer)
     request_key = Column(String(36), nullable=False, unique=True)
+
+
+class ProviderOutageAutomation(db.Model):
+    """Explicit, organization-bound authorization to create a ticket from confirmed evidence."""
+    __tablename__ = 'provider_outage_automation'
+    provider_id = Column(Integer, ForeignKey('providers.id', ondelete='CASCADE'), primary_key=True)
+    organization_id = Column(Integer, nullable=False)
+    actor_id = Column(Integer, nullable=False)
+
+
+class ProviderOutageTicket(db.Model):
+    """Durable one-ticket link; even ticket deletion must not recreate it."""
+    __tablename__ = 'provider_outage_tickets'
+    outage_id = Column(Integer, ForeignKey('provider_outages.id', ondelete='CASCADE'), primary_key=True)
+    ticket_id = Column(Integer, ForeignKey('helpdesk_tickets.id', ondelete='SET NULL'), unique=True)
 
 
 class SoftwareCube(db.Model):
@@ -1216,6 +1252,41 @@ class KKMRegistryObject(db.Model):
     encrypted_data = Column(Text, nullable=False)
 
 
+class KKMIncidentWatch(db.Model):
+    """Opt-in watch bound to one exact encrypted configuration revision and passport."""
+    __tablename__ = 'kkm_incident_watches'
+    object_id = Column(String(128), primary_key=True)
+    organization_id = Column(Integer, nullable=False, index=True)
+    site_id = Column(Integer, ForeignKey('inventory_sites.id', ondelete='CASCADE'), nullable=False)
+    revision = Column(String(64), nullable=False)
+    actor_id = Column(Integer, nullable=False)
+    configured_at = Column(DateTime, nullable=False)
+    last_finished = Column(DateTime)
+    suspect_at = Column(DateTime)
+
+
+class KKMIncident(db.Model):
+    """Observed loss of KKM API responses, not a diagnosis of a provider or cash register."""
+    __tablename__ = 'kkm_incidents'
+    __table_args__ = (
+        db.Index('uq_open_kkm_incident', 'object_id', unique=True,
+                 postgresql_where=db.text('ended_at IS NULL'), sqlite_where=db.text('ended_at IS NULL')),
+        db.Index('ix_kkm_incident_org_time', 'organization_id', 'started_at'),
+        db.Index('ix_kkm_incident_history', 'object_id', 'organization_id', 'started_at'),
+        db.CheckConstraint('ended_at IS NULL OR ended_at >= confirmed_at', name='ck_kkm_incident_end'),
+    )
+    id = Column(Integer, primary_key=True)
+    object_id = Column(String(128), nullable=False)
+    object_name = Column(String(200), nullable=False)
+    site_id = Column(Integer, nullable=False)
+    organization_id = Column(Integer, nullable=False)
+    started_at = Column(DateTime, nullable=False)
+    confirmed_at = Column(DateTime, nullable=False)
+    ended_at = Column(DateTime)
+    stopped = Column(Boolean, nullable=False, default=False, server_default=db.false())
+    ticket_id = Column(Integer, ForeignKey('helpdesk_tickets.id', ondelete='SET NULL'), unique=True)
+
+
 class SystemSettings(db.Model):
     __tablename__ = 'system_settings'
     
@@ -1879,6 +1950,10 @@ class AuditEvent(db.Model):
     __table_args__ = (
         db.Index('ix_audit_org_time', 'organization_id', 'created_at', 'id'),
         db.Index('ix_audit_time', 'created_at', 'id'),
+        # Most page renders only need to know whether a recent MFA warning exists.
+        db.Index('ix_audit_security_notice_time', 'created_at', 'organization_id',
+                 postgresql_where=db.text("resource = 'accounts' AND action IN ('mfa_failed','mfa_disabled')"),
+                 sqlite_where=db.text("resource = 'accounts' AND action IN ('mfa_failed','mfa_disabled')")),
     )
 
     id = Column(Integer, primary_key=True)

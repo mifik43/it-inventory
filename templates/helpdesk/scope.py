@@ -47,9 +47,8 @@ def search_tickets(query, term):
     number = term.lstrip('#№').strip()
     if number.isascii() and number.isdigit() and len(number) <= 10:
         return query.filter(Ticket.id == int(number))
-    pattern = f'%{term}%'
-    return query.filter(or_(Ticket.title.ilike(pattern), Ticket.description.ilike(pattern),
-                            Ticket.resolution.ilike(pattern)))
+    return query.filter(or_(*(column.icontains(term, autoescape=True) for column in
+                              (Ticket.title, Ticket.description, Ticket.resolution))))
 
 
 def unread_ids():

@@ -196,3 +196,31 @@ def test_draft_delete_and_upload(app):
     with app.app_context():
         assert db.session.get(Document, doc) is None
     assert not list((Path(app.instance_path) / 'documents').glob('*'))
+
+
+def test_document_pagination_preserves_selection_filters_and_full_totals(app):
+    from datetime import UTC, datetime
+
+    moment = datetime.now(UTC).replace(tzinfo=None)
+    with app.app_context():
+        db.session.add_all(Document(title=f'PageFixture {i:03}', author_id=1,
+                                    organization_id=1, category_id=1, status='draft',
+                                    updated_at=moment) for i in range(60))
+        db.session.add(Document(title='PageFixture Foreign', author_id=4,
+                                organization_id=2, category_id=2, status='draft',
+                                updated_at=moment))
+        db.session.commit()
+
+    client = login(app, 7)
+    first = client.get('/documents/?q=PageFixture&status=draft&category_id=1&per_page=25')
+    assert first.status_code == 200
+    assert 'Найдено документов: 60' in first.text
+    assert 'PageFixture 059' in first.text and 'PageFixture 035' in first.text
+    assert 'PageFixture 034' not in first.text and 'PageFixture Foreign' not in first.text
+    assert 'page=2' in first.text and 'category_id=1' in first.text and 'q=PageFixture' in first.text
+    second = client.get('/documents/?q=PageFixture&status=draft&category_id=1&per_page=25&page=2')
+    assert 'PageFixture 034' in second.text and 'PageFixture 010' in second.text
+    assert 'PageFixture 035' not in second.text and 'PageFixture 009' not in second.text
+    last = client.get('/documents/?q=PageFixture&per_page=999&page=999999')
+    assert 'PageFixture 009' in last.text and 'PageFixture 000' in last.text
+    assert 'PageFixture Foreign' not in last.text

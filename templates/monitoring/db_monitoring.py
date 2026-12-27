@@ -1,6 +1,6 @@
 # templates/monitoring/db_monitoring.py
 from datetime import datetime, timedelta
-from flask import Blueprint, render_template, jsonify, request
+from flask import Blueprint, current_app, render_template, jsonify, request
 from sqlalchemy import text
 from templates.base.database_helper import db
 from templates.base.requirements import get_current_user_permissions, permissions_required_all
@@ -19,9 +19,12 @@ def _fetchall(query, params=None):
     try:
         result = db.session.execute(text(query), params or {})
         return [dict(row._mapping) for row in result]
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return [{'error': str(e)}]
+        # Driver exceptions can embed SQL and input parameters. Report only
+        # a fixed availability marker, not connection/SQL details.
+        current_app.logger.warning('Database monitoring metric unavailable')
+        return [{'error': 'Статистика недоступна'}]
 
 
 def _fetchone(query, params=None):
@@ -93,16 +96,16 @@ def get_active_queries():
         SELECT
             pid,
             usename AS username,
-            application_name,
             client_addr::text AS client_addr,
             state,
             EXTRACT(EPOCH FROM (now() - query_start))::numeric(10,2) AS duration_sec,
-            COALESCE(LEFT(query, 200), '') AS query
+            COALESCE(wait_event_type, '—') AS wait_type
         FROM pg_stat_activity
         WHERE datname = current_database()
           AND state != 'idle'
           AND pid != pg_backend_pid()
         ORDER BY query_start ASC
+        LIMIT 100
     """)
 
 
@@ -114,23 +117,27 @@ def get_slow_queries(limit=20):
             SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'
         ) AS installed
     """)
+    if 'error' in check:
+        return {'installed': None, 'queries': [], 'unavailable': True}
     if not check.get('installed'):
         return {'installed': False, 'queries': []}
 
     queries = _fetchall(f"""
         SELECT
-            queryid,
+            queryid::text AS queryid,
             calls,
             ROUND(total_exec_time::numeric, 2) AS total_time_ms,
             ROUND(mean_exec_time::numeric, 2) AS mean_time_ms,
             ROUND(max_exec_time::numeric, 2) AS max_time_ms,
-            rows,
-            LEFT(query, 300) AS query
+            rows
         FROM pg_stat_statements
-        WHERE mean_exec_time > {SLOW_QUERY_THRESHOLD_SEC * 1000}
+        WHERE dbid = (SELECT oid FROM pg_database WHERE datname=current_database())
+          AND mean_exec_time > {SLOW_QUERY_THRESHOLD_SEC * 1000}
         ORDER BY mean_exec_time DESC
         LIMIT {int(limit)}
     """)
+    if queries and 'error' in queries[0]:
+        return {'installed': True, 'queries': [], 'unavailable': True}
     return {'installed': True, 'queries': queries}
 
 
@@ -237,8 +244,11 @@ def api_tables():
 @bluprint_db_monitoring.route('/api/queries')
 @permissions_required_all([Permissions.roles_manage, Permissions.organizations_manage_all])
 def api_queries():
+    active = get_active_queries()
+    unavailable = bool(active and 'error' in active[0])
     return jsonify({
-        'active': get_active_queries(),
+        'active': [] if unavailable else active,
+        'active_unavailable': unavailable,
         'slow': get_slow_queries(),
     })
 

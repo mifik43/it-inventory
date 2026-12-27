@@ -19,6 +19,7 @@
         <a class="kkm-back-link" href="/">← IT Inventory</a>
         <span class="kkm-workspace-title">Мониторинг ККМ</span>
         {% if can_manage_kkm_networks %}<a class="kkm-back-link" href="{{ url_for('kkm.security_policy') }}">Разрешённые подключения</a>{% endif %}
+        {% if can_view_kkm_incidents %}<a class="kkm-back-link" href="{{ url_for('kkm.incidents') }}">Аварии и автозаявки</a>{% endif %}
         <button type="button" id="themeToggle" class="theme-toggle" aria-label="Переключить тему"><span id="themeIcon" data-text-icon aria-hidden="true">☾</span></button>
     </header>
     {% block content %}{% endblock %}

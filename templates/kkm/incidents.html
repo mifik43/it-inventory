@@ -1,0 +1,81 @@
+{% extends 'base/base.html' %}
+{% block title %}Аварии ККМ и HelpDesk{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div><a href="{{ url_for('kkm.index') }}">← Мониторинг ККМ</a>
+    <h1 class="h3 mt-2">Аварии ККМ и HelpDesk</h1></div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('kkm.incidents', days=days) }}">Обновить</a>
+</header>
+<p class="text-muted">Контроль включается отдельно для каждого объекта, привязанного ровно к одному активному паспорту.
+    Заявка создаётся после двух независимых опросов без сетевого ответа с интервалом не менее минуты и не более 30 минут.
+    Заблокированные подключения, ошибки авторизации, кэш и отсутствие данных не означают аварию.
+    Корректный ответ API фиксирует восстановление доступности ККМ, но не закрывает заявку и не доказывает исправность касс или провайдера.</p>
+{% macro pager(p, arg) %}
+{% if p and p.pages > 1 %}
+<nav class="d-flex gap-3 mt-2">
+    {% if p.has_prev %}<a href="{{ url_for('kkm.incidents', days=days, **{arg:p.prev_num}) }}">← Назад</a>{% endif %}
+    <span>{{ p.page }} из {{ p.pages }}</span>
+    {% if p.has_next %}<a href="{{ url_for('kkm.incidents', days=days, **{arg:p.next_num}) }}">Далее →</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}
+<section class="card p-3 mb-3">
+<h2 class="h5">Включённые правила</h2>
+<p class="small text-muted">При изменении настроек объекта или отключении прав остановите правило и включите его заново. История сохраняется.</p>
+{% for watch, label, active in watched %}
+<div class="border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2 py-2">
+    <div><strong>{{ label }}</strong> · {{ 'Контроль включён' if active else 'Требуется повторная настройка' }}
+    {% if watch.last_finished %}<div class="small text-muted">Последнее наблюдение: {{ watch.last_finished.strftime('%d.%m.%Y %H:%M') }} UTC</div>{% endif %}
+    {% if watch.suspect_at %}<div class="small text-warning">Ожидается подтверждение отсутствия ответа</div>{% endif %}</div>
+    {% if manage %}<form method="post" action="{{ url_for('kkm.configure_incidents') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="object_id" value="{{ watch.object_id }}">
+        <button name="action" value="disable" class="btn btn-sm btn-outline-secondary">Остановить</button>
+    </form>{% endif %}
+</div>
+{% else %}<p class="text-muted mb-0">Нет включённых правил в выбранной организации.</p>{% endfor %}
+{{ pager(watch_page, 'wpage') }}
+</section>
+{% if manage %}
+<section class="card p-3 mb-3">
+<h2 class="h5">Настроить автоматические заявки</h2>
+<p class="small text-muted">Сначала привяжите запись ККМ к паспорту объекта («Объекты → Кассы → Привязать»).
+    Неоднозначные привязки не допускаются. Разрешение сетевого адреса настраивается исключительно в модуле ККМ.</p>
+{% for oid, label, site_name in candidates %}
+<div class="border-bottom d-flex flex-wrap justify-content-between gap-2 py-2">
+    <span>{{ label }} · {{ site_name }}</span>
+    <form method="post" action="{{ url_for('kkm.configure_incidents') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="object_id" value="{{ oid }}">
+        <button name="action" value="enable" class="btn btn-sm btn-outline-primary">Включить автозаявки</button>
+    </form>
+</div>
+{% else %}<p class="text-muted mb-0">В этой выборке нет подходящих объектов без включённого правила.</p>{% endfor %}
+{{ pager(candidate_page, 'cpage') }}
+</section>
+{% endif %}
+<section class="card p-3">
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <h2 class="h5">История подтверждённых наблюдений</h2>
+    <form method="get" class="d-flex gap-2">
+        <select name="days" class="form-select" aria-label="Период">
+            {% for option in (7, 30, 90) %}<option value="{{ option }}" {% if option == days %}selected{% endif %}>Последние {{ option }} дней</option>{% endfor %}
+        </select><button class="btn btn-primary">Показать</button>
+    </form>
+</div>
+{% for row in page.items %}
+<article class="border-bottom py-3">
+    <div class="d-flex flex-wrap justify-content-between gap-2">
+        <strong>{{ row.object_name }}</strong>
+        <span>{{ 'Нет подтверждения восстановления' if row.ended_at is none else 'Контроль прекращён' if row.stopped else 'Ответ API восстановлен' }}</span>
+    </div>
+    <div class="small text-muted">Первое наблюдение {{ row.started_at.strftime('%d.%m.%Y %H:%M') }} UTC · Подтверждение {{ row.confirmed_at.strftime('%d.%m.%Y %H:%M') }} UTC
+        {% if row.ended_at %} · Завершение {{ row.ended_at.strftime('%d.%m.%Y %H:%M') }} UTC{% endif %}</div>
+    <div>Интервал наблюдения: {{ duration(row.started_at, row.ended_at or now) }} · Эпизодов объекта за период: {{ repetitions.get((row.object_id, row.organization_id), 0) }}</div>
+    {% set ticket=tickets.get(row.ticket_id) %}
+    {% if ticket and ticket.organization_id == row.organization_id and ticket.site_id == row.site_id %}
+    <a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">Заявка №{{ ticket.id }}</a>
+    {% endif %}
+</article>
+{% else %}<p class="text-muted mt-2">Нет подтверждённых наблюдений в выбранной организации. Это не доказывает отсутствие сбоев.</p>{% endfor %}
+{{ pager(page, 'page') }}
+</section>
+{% endblock %}

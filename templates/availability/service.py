@@ -10,6 +10,9 @@ from models import (
     Device,
     DeviceMonitor,
     DeviceOutage,
+    KKMIncident,
+    ProviderOutage,
+    ProviderOutageTicket,
     Site,
     Ticket,
     TicketEvent,
@@ -106,23 +109,36 @@ SLA_ESCALATIONS = {
 
 def escalation_exists(message):
     return exists().where(TicketEvent.ticket_id == Ticket.id,
-                          TicketEvent.source == 'monitoring', TicketEvent.changes == message)
+                          TicketEvent.source.in_(('monitoring', 'incident_sla')), TicketEvent.changes == message)
 
 
 def check_escalations(now=None):
     """Escalate each overdue SLA once to eligible organization support staff."""
-    if not enabled() or not is_module_enabled('helpdesk'):
+    if not is_module_enabled('monitoring') or not is_module_enabled('helpdesk'):
         return 0
     now = now or utcnow()
     count = 0
-    linked = exists().where(DeviceOutage.ticket_id == Ticket.id,
-                            DeviceOutage.organization_id == Ticket.organization_id,
-                            DeviceOutage.device_id == Ticket.device_id,
-                            Device.id == DeviceOutage.device_id,
-                            Device.organization_id == DeviceOutage.organization_id)
+    sources = []
+    if enabled():
+        sources.append(exists().where(DeviceOutage.ticket_id == Ticket.id,
+                       DeviceOutage.organization_id == Ticket.organization_id,
+                       DeviceOutage.device_id == Ticket.device_id,
+                       Device.id == DeviceOutage.device_id,
+                       Device.organization_id == DeviceOutage.organization_id))
+    if is_module_enabled('sites') and is_module_enabled('kkm'):
+        sources.append(exists().where(KKMIncident.ticket_id == Ticket.id,
+                       KKMIncident.organization_id == Ticket.organization_id,
+                       KKMIncident.site_id == Ticket.site_id))
+    if is_module_enabled('sites') and is_module_enabled('providers'):
+        sources.append(exists().where(ProviderOutageTicket.ticket_id == Ticket.id,
+                       ProviderOutageTicket.outage_id == ProviderOutage.id,
+                       ProviderOutage.organization_id == Ticket.organization_id))
+    if not sources:
+        return 0
+    linked = or_(*sources)
     thresholds = ((overdue_response, SLA_ESCALATIONS['response']),
                   (overdue_resolution, SLA_ESCALATIONS['resolution']))
-    while enabled() and is_module_enabled('helpdesk'):
+    while is_module_enabled('monitoring') and is_module_enabled('helpdesk'):
         rows = Ticket.query.filter(linked, or_(*(
             and_(overdue(now), ~escalation_exists(message))
             for overdue, message in thresholds
@@ -136,7 +152,8 @@ def check_escalations(now=None):
                 if due is None:
                     continue
                 ticket.updated_at = max(ticket.updated_at, now)
-                record_event(ticket, TicketEvent(source='monitoring', changes=message), notify_staff=True)
+                source = 'monitoring' if ticket.device_id is not None else 'incident_sla'
+                record_event(ticket, TicketEvent(source=source, changes=message), notify_staff=True)
                 count += 1
         db.session.commit()
         if len(rows) < 100:

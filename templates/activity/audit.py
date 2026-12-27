@@ -3,10 +3,18 @@ from datetime import datetime, timedelta
 
 from flask import Blueprint, abort, g, has_request_context, render_template, request
 from sqlalchemy import event, select
+from werkzeug.exceptions import Forbidden
 
 import models as m
-from templates.base.organization_utils import ALL_ORGANIZATIONS, selected_organization_scope
-from templates.base.requirements import get_current_user, permissions_required
+from templates.base.organization_utils import (
+    ALL_ORGANIZATIONS,
+    selected_organization_scope,
+)
+from templates.base.requirements import (
+    get_current_user,
+    get_current_user_permissions,
+    permissions_required,
+)
 from templates.roles.permissions import Permissions as P
 
 audit_bp = Blueprint('audit', __name__, url_prefix='/audit')
@@ -137,3 +145,30 @@ def index():
     filters = dict(actor=actor, resource=resource, action=action, record=number, start=start, end=end)
     return render_template('activity/audit.html', page=page, filters=filters, resources=RESOURCES,
                            actions=ACTIONS, names=names, offset=timedelta(hours=3))
+
+
+@audit_bp.app_context_processor
+def security_badge():
+    # Audit is a control-plane privilege, not a feature granted by generic read rights.
+    if P.audit_view not in get_current_user_permissions():
+        return {}
+    from .security_view import scope, warning_exists
+    try:
+        names, global_access = scope()
+    except Forbidden:
+        # A stale organization choice cannot authorize the warning or the route.
+        return {}
+    return {'security_center_visible': True, 'security_warning': warning_exists(names, global_access)}
+
+
+@audit_bp.get('/security')
+@permissions_required(P.audit_view)
+def security():
+    from .security_signals import KINDS, MAX_COUNT
+    from .security_view import ACCOUNT_WARNING, recent_events, scope, signal_warning
+    names, global_access = scope()
+    events, signals = recent_events(names, global_access)
+    return render_template('activity/security.html', names=names, global_access=global_access,
+                           events=events, signals=signals, kinds=KINDS, max_count=MAX_COUNT,
+                           signal_warning=signal_warning, account_warnings=ACCOUNT_WARNING,
+                           actions=ACTIONS, resources=RESOURCES, offset=timedelta(hours=3))

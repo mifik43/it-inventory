@@ -2,6 +2,7 @@
 {% from 'helpdesk/fields.html' import files, badges, priority_select, response, resolution_sla with context %}
 {% block title %}Заявка №{{ ticket.id }}{% endblock %}
 {% block desk_content %}
+{% set automatic_sources = {'monitoring':'Мониторинг устройств', 'kkm_monitoring':'Мониторинг ККМ', 'provider_monitoring':'Журнал интернет-каналов', 'incident_sla':'Мониторинг сроков'} %}
 <div class="desk-line mb-3">
     <a href="{{ url_for('helpdesk.index') }}">← Заявки</a>
     <a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.chats', ticket_id=ticket.id) }}">{{ 'Открыть чат поддержки' if ticket.status in active_statuses else 'Переписка заявки' }}</a>
@@ -24,7 +25,7 @@
                 {% if show_devices and ticket.device and ticket.device.organization_id == ticket.organization_id %}
                 <dt>Устройство</dt><dd><a href="{{ url_for('devices.card', device_id=ticket.device_id) }}">{{ ticket.device.name }}</a> · {{ ticket.device.serial_number or ticket.device.location }}</dd>
                 {% endif %}
-                <dt>Заявитель</dt><dd>{{ 'Мониторинг устройств' if events and events[0].source == 'monitoring' else ticket.requester.display_name if ticket.requester else 'Удалён' }}</dd>
+                <dt>Заявитель</dt><dd>{{ automatic_sources[events[0].source] if events and events[0].source in automatic_sources else ticket.requester.display_name if ticket.requester else 'Удалён' }}</dd>
                 {% if ticket.contact %}<dt>Контакт</dt><dd>{{ ticket.contact }}</dd>{% endif %}
                 <dt>Исполнитель</dt><dd>{{ ticket.assignee.display_name if ticket.assignee else 'Не назначен' }}</dd>
                 <dt>Трудозатраты</dt><dd>{{ ticket.spent_minutes }} мин</dd>
@@ -62,7 +63,7 @@
             {% for event in events %}
             <article class="desk-event p-3">
                 <div class="desk-line small">
-                    <strong>{{ event.author.display_name if event.author else 'Мониторинг устройств' if event.source == 'monitoring' else 'Пользователь удалён' }}</strong>
+                    <strong>{{ event.author.display_name if event.author else automatic_sources[event.source] if event.source in automatic_sources else 'Пользователь удалён' }}</strong>
                     <span class="text-muted">{{ moscow(event.created_at) }} МСК</span>
                 </div>
                 {% if event.changes %}<div class="desk-text small text-muted mt-1">{{ event.changes }}</div>{% endif %}

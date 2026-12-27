@@ -4,16 +4,33 @@ import pytest
 from flask import Flask
 from jinja2 import ChoiceLoader, DictLoader
 
-from models import Device, GuestWifi, ModuleSettings, Organization, Provider, SoftwareCube, Todo, User, UserRole, db
+from models import (
+    Device,
+    Document,
+    DocumentApprovalRoute,
+    DocumentApprovalStep,
+    GuestWifi,
+    ModuleSettings,
+    Organization,
+    Provider,
+    SoftwareCube,
+    Todo,
+    User,
+    UserRole,
+    db,
+)
 from templates.auth.session_security import credential_stamp
 from templates.base.database_helper import db as database
+from templates.cubes.cubes import bluprint_cubes_routes
 from templates.devices.devices import bluprint_devices_routes
+from templates.documents.documents import bluprint_documents
+from templates.guest_wifi.guest_wify import bluprint_guest_wifi_routes
+from templates.organizations.organizations import bluprint_organizations_routes
 from templates.providers.providers import bluprint_provider_routes
 from templates.roles.database_roles import save_role
-from templates.roles.permissions import Permissions as P, Role
+from templates.roles.permissions import Permissions as P
+from templates.roles.permissions import Role
 from templates.search.routes import search_bp
-from templates.cubes.cubes import bluprint_cubes_routes
-from templates.guest_wifi.guest_wify import bluprint_guest_wifi_routes
 from templates.todo.todo import bluprint_todo_routes
 
 
@@ -27,6 +44,8 @@ def global_search_app():
     ])
     app.register_blueprint(search_bp)
     app.register_blueprint(bluprint_devices_routes)
+    app.register_blueprint(bluprint_documents)
+    app.register_blueprint(bluprint_organizations_routes)
     app.register_blueprint(bluprint_provider_routes)
     app.register_blueprint(bluprint_cubes_routes)
     app.register_blueprint(bluprint_guest_wifi_routes)
@@ -108,7 +127,11 @@ def test_global_search_escapes_user_supplied_query(global_search_app):
 
 
 def test_help_endpoint_mapping_covers_recent_user_modules():
-    from templates.help.help_data import ENDPOINT_TO_HELP, HELP_CONTENT, get_help_for_endpoint
+    from templates.help.help_data import (
+        ENDPOINT_TO_HELP,
+        HELP_CONTENT,
+        get_help_for_endpoint,
+    )
 
     expected = {
         'chat.chat_page': 'chat',
@@ -175,7 +198,9 @@ def test_module_registry_keys_are_unique():
 
 def test_dashboard_reminders_filter_by_date_scope_and_enabled_module(global_search_app):
     from datetime import date, timedelta
+
     from flask import render_template
+
     from templates.dashboard.reminders import dashboard_reminders
     from templates.dashboard.scope import dashboard_module_access
 
@@ -208,3 +233,99 @@ def test_dashboard_reminders_filter_by_date_scope_and_enabled_module(global_sear
         db.session.commit()
         assert dashboard_reminders(dashboard_module_access({P.todo_read}), [1], today) is None
         assert dashboard_reminders(dashboard_module_access(permissions), [], today) is None
+
+
+def test_documents_and_organizations_reuse_destination_permissions(global_search_app):
+    app = global_search_app
+    with app.app_context():
+        role = Role(None, 'Document and organization reader', permissions={P.documents_read, P.organizations_read})
+        approval = Role(None, 'Only assigned documents', permissions={P.documents_approve})
+        observer = Role(None, 'Observer only', permissions={P.organizations_observe_all})
+        for item in (role, approval, observer):
+            save_role(item, db=db.session, commit=False)
+        db.session.flush()
+        db.session.add_all([UserRole(user_id=1, role_id=role.id),
+                            User(id=3, username='approver', password_hash='unused', organization_id=1),
+                            User(id=4, username='observer', password_hash='unused', organization_id=1),
+                            UserRole(user_id=3, role_id=approval.id), UserRole(user_id=4, role_id=observer.id),
+                            Document(id=1, title='Fixture assigned', document_number='R-001', author_id=1, organization_id=1),
+                            Document(id=2, title='Fixture local unassigned', author_id=1, organization_id=1),
+                            Document(id=3, title='Fixture foreign confidential', author_id=1, organization_id=2)])
+        db.session.flush()
+        db.session.add(DocumentApprovalRoute(id=1, document_id=1, created_by=1))
+        db.session.flush()
+        db.session.add(DocumentApprovalStep(route_id=1, approver_id=3))
+        db.session.get(Organization, 1).name = 'Fixture local company'
+        db.session.get(Organization, 2).name = 'Fixture foreign company'
+        db.session.commit()
+    reader = search_client(app, 1)
+    html = reader.get('/search/?q=Fixture').text
+    assert 'Fixture assigned' in html and 'Fixture local unassigned' in html and 'Fixture local company' in html
+    assert 'Fixture foreign' not in html and '/documents/view/1' in html
+    assert 'Fixture assigned' in reader.get('/search/?q=R-001&section=documents').text
+    assert 'Fixture assigned' in reader.get('/documents/view/1').text
+    approver = search_client(app, 3)
+    html = approver.get('/search/?q=Fixture').text
+    assert 'Fixture assigned' in html and 'Fixture local unassigned' not in html and 'Fixture local company</strong>' not in html
+    assert approver.get('/search/?q=Fixture&section=organizations').status_code == 403
+    assert approver.get('/documents/view/2').status_code == 404
+    assert search_client(app, 4).get('/search/?q=Fixture').status_code == 403
+    assert search_client(app, 2).get('/search/?q=Fixture&section=documents').status_code == 403
+    with app.app_context():
+        db.session.add(ModuleSettings(module_key='documents', display_name='Документы', is_enabled=False))
+        db.session.commit()
+    assert 'Fixture assigned' not in reader.get('/search/?q=Fixture').text
+    assert reader.get('/search/?q=Fixture&section=documents').status_code == 403
+
+
+def test_search_pagination_is_bounded_stable_and_literal(global_search_app):
+    app = global_search_app
+    with app.app_context():
+        for i in range(65):
+            db.session.add(Device(name=f'Fixture Device{i:02}', type='PC', location='Desk', organization_id=1))
+        db.session.add_all([Device(name='Fixture 100% done', type='PC', location='Desk', organization_id=1),
+                            Device(name='Fixture 100X done', type='PC', location='Desk', organization_id=1)])
+        db.session.commit()
+    client = search_client(app, 1)
+    def page(number):
+        return client.get(f'/search/?q=Fixture+Device&section=devices&page={number}')
+    first, second, third = (page(i) for i in (1, 2, 3))
+    assert all(r.status_code == 200 for r in (first, second, third))
+    for i, body in enumerate((first.text, second.text, third.text)):
+        start = i * 30
+        for number in range(65):
+            assert (f'Fixture Device{number:02}</strong>' in body) == (start <= number < start+30)
+    assert '/devices/' in first.text and '/card' in first.text
+    assert 'Показано совпадений: 5' in third.text and 'Далее →' not in third.text
+    for params in ('page=9999999999', 'page=0', 'page=2', 'section=devices&page=51', 'section=devices&page=no'):
+        assert client.get('/search/?q=Fixture&'+params).status_code == 400
+    result = client.get('/search/?q=100%25&section=devices').text
+    assert 'Fixture 100% done' in result and 'Fixture 100X done' not in result
+
+
+def test_reminders_bound_visible_sample_but_keep_exact_counts(global_search_app):
+    from datetime import date, timedelta
+
+    from templates.dashboard.reminders import REMINDER_LIMIT, dashboard_reminders
+    from templates.dashboard.scope import dashboard_module_access
+
+    app = global_search_app
+    day = date(2026, 12, 22)
+    with app.app_context():
+        db.session.add_all(Todo(title=f'Reminder {i:03}', organization_id=1, due_date=day + timedelta(days=i % 2))
+                           for i in range(150))
+        db.session.add(Todo(title='Foreign Reminder', organization_id=2, due_date=day))
+        db.session.commit()
+    client = search_client(app, 1)
+    with client.session_transaction() as state:
+        saved = dict(state)
+    with app.test_request_context():
+        from flask import session
+        session.update(saved)
+        access = dashboard_module_access({P.todo_read})
+        result = dashboard_reminders(access, [1], day)
+        assert (result['total'], result['today'], result['upcoming']) == (150, 75, 75)
+        assert len(result['items']) == REMINDER_LIMIT and result['view_total'] == 150
+        result = dashboard_reminders(access, [1], day, 'upcoming')
+        assert result['view_total'] == 75 and len(result['items']) == REMINDER_LIMIT
+        assert all(item['due'] == day + timedelta(days=1) for item in result['items'])

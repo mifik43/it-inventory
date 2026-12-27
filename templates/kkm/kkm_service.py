@@ -25,6 +25,7 @@ from templates.kkm.kkm_logger import (
 )
 
 from .uptime import record_snapshot
+from . import incident_evidence
 from templates.monitoring.health_state import kkm_worker
 
 STATUS_CACHE = {}
@@ -255,7 +256,7 @@ def fetch_unit_status_html(obj, num_device: int, obj_title: str = ""):
     path = f"/UnitSettings/{num_device}"
     t0 = time.time()
     try:
-        res = equipment_request(obj, "GET", path, timeout=3.5)
+        res = incident_evidence.read(equipment_request, obj, "GET", path, timeout=3.5)
         elapsed_ms = int((time.time() - t0) * 1000)
         log_telemetry(f"GET /UnitSettings/{num_device} [{res.status_code}, {elapsed_ms}ms]", obj_title)
         
@@ -265,16 +266,20 @@ def fetch_unit_status_html(obj, num_device: int, obj_title: str = ""):
             if red_font_match:
                 clean_err = re.sub(r'<[^>]+>', '', red_font_match.group(1)).strip()
                 if clean_err:
+                    if "Статус" in html_text:
+                        incident_evidence.valid_reply()
                     return f"ОШИБКА: {clean_err}"
 
             match_div = re.search(r'Статус\s*:\s*</div>\s*<div[^>]*>(.*?)</div>', html_text, re.DOTALL | re.IGNORECASE)
             if match_div:
                 clean_text = re.sub(r'<[^>]+>', '', match_div.group(1)).strip()
                 if clean_text:
+                    incident_evidence.valid_reply()
                     return clean_text
 
             match_simple = re.search(r'Статус\s*:\s*([^\r\n<]+)', html_text, re.IGNORECASE)
             if match_simple and match_simple.group(1).strip():
+                incident_evidence.valid_reply()
                 return match_simple.group(1).strip()
     except Exception as e:
         log_telemetry(f"GET /UnitSettings/{num_device} FAIL: {type(e).__name__}", obj_title)
@@ -450,7 +455,7 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
         return unavailable_status(obj, str(exc), blocked=True)
 
     cached_topology = DEVICES_TOPOLOGY_CACHE.get(obj_id)
-    need_full_scan = force or not cached_topology
+    need_full_scan = force or not cached_topology or not cached_topology.get("devices")
 
     server_version = safe_value(obj, cached_topology.get("version", "N/A")) if cached_topology else "N/A"
     server_uptime = safe_value(obj, cached_topology.get("uptime", "N/A")) if cached_topology else "N/A"
@@ -463,13 +468,17 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
     if need_full_scan:
         try:
             t0 = time.time()
-            res_server = equipment_request(obj, 'POST', '/Execute',
+            res_server = incident_evidence.read(equipment_request, obj, 'POST', '/Execute',
                 json={"Command": "GetServerData", "User": user, "Password": password})
             elapsed = int((time.time() - t0) * 1000)
             log_telemetry(f"POST GetServerData [{res_server.status_code}, {elapsed}ms]", obj_title)
             
             if res_server.status_code == 200:
-                sdata = res_server.json().get("ServerData", {})
+                server_reply = res_server.json()
+                sdata = server_reply.get("ServerData", {})
+                if (isinstance(sdata, dict) and any(key in sdata for key in ("ServerVersion", "ServerUpTime"))
+                        and not server_reply.get("Error") and server_reply.get("Status", 0) in (0, "0")):
+                    incident_evidence.valid_reply()
                 server_version = safe_value(obj, sdata.get("ServerVersion", "N/A"))
                 server_uptime = safe_value(obj, sdata.get("ServerUpTime", "N/A"))
         except Exception as e:
@@ -477,13 +486,17 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
 
         try:
             t0 = time.time()
-            res_devices = equipment_request(obj, 'POST', '/Execute',
+            res_devices = incident_evidence.read(equipment_request, obj, 'POST', '/Execute',
                 json={"Command": "List", "User": user, "Password": password})
             elapsed = int((time.time() - t0) * 1000)
             log_telemetry(f"POST List [{res_devices.status_code}, {elapsed}ms]", obj_title)
             
             if res_devices.status_code == 200:
-                candidates = res_devices.json().get("ListUnit", [])
+                listing = res_devices.json()
+                if (isinstance(listing, dict) and isinstance(listing.get("ListUnit"), list)
+                        and not listing.get("Error") and listing.get("Status", 0) in (0, "0")):
+                    incident_evidence.valid_reply()
+                candidates = listing.get("ListUnit", [])
                 raw_devices = [safe_device(obj, dev) for dev in candidates[:100] if isinstance(dev, dict)] if isinstance(candidates, list) else []
                 with TOPOLOGY_LOCK:
                     DEVICES_TOPOLOGY_CACHE[obj_id] = {
@@ -521,7 +534,7 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
             kkt_success = False
             
             try:
-                kkt_res = equipment_request(obj, 'POST', '/Execute',
+                kkt_res = incident_evidence.read(equipment_request, obj, 'POST', '/Execute',
                     json={"Command": "GetDataKKT", "NumDevice": num, "User": user, "Password": password},
                     timeout=5.0)
                 elapsed = int((time.time() - t0) * 1000)
@@ -529,6 +542,9 @@ def check_single_object_sync(obj: dict, is_background_poll: bool = False, force:
 
                 if kkt_res.status_code == 200:
                     kkt_data = kkt_res.json()
+                    if (isinstance(kkt_data, dict) and kkt_data.get("Status") in (0, "0")
+                            and not kkt_data.get("Error")):
+                        incident_evidence.valid_reply()
                     kkt_status = kkt_data.get("Status", 0)
                     kkt_err = kkt_data.get("Error", "").strip()
                     info = kkt_data.get("Info", {})
@@ -672,12 +688,29 @@ def invalidate_poll_cache(ids=None):
                 flight['invalidated'] = True
 
 
+def _record_incident_observation(obj, state, began, finished):
+    if has_app_context():
+        # Separate transaction: observations must not commit request or poll
+        # ORM state; stale/changed registry bindings are rechecked in SQL.
+        app = current_app._get_current_object()
+        from .incident_automation import record_observation
+        with app.app_context():
+            try:
+                record_observation(obj, state, began, finished)
+            except Exception:
+                db.session.rollback()
+                app.logger.warning('KKM incident observation not saved')
+
+
 def get_cached_or_fetch_status(obj: dict, force: bool = False, is_background_poll: bool = False):
     oid = obj['id']
     fingerprint = _fingerprint(obj)
     try:
         connection_url(obj)
     except DestinationDenied as exc:
+        from templates.availability.service import utcnow
+        checked = utcnow()
+        _record_incident_observation(obj, 'blocked', checked, checked)
         return unavailable_status(obj, str(exc), blocked=True)
     now = time.time()
     with POLL_LOCK:
@@ -702,14 +735,22 @@ def get_cached_or_fetch_status(obj: dict, force: bool = False, is_background_pol
         except Exception:
             return unavailable_status(obj, 'Опрос ещё не завершён.')
     try:
-        data = check_single_object_sync(obj, is_background_poll=is_background_poll, force=force)
+        from templates.availability.service import utcnow
+        measured_from = utcnow()
+        with incident_evidence.observe() as evidence:
+            data = check_single_object_sync(obj, is_background_poll=is_background_poll, force=force)
+        measured_until = utcnow()
         data['cached'] = False
+        record_fresh = False
         with POLL_LOCK:
             if not flight['invalidated']:
                 STATUS_CACHE[oid] = {'timestamp': time.time(), 'data': data, 'fingerprint': fingerprint}
                 if data.get('online') is not None:
                     record_snapshot(obj, data)
                 broadcaster.broadcast('status_update', data)
+                record_fresh = data.get('online') is not None
+        if record_fresh:
+            _record_incident_observation(obj, evidence.state, measured_from, measured_until)
         flight['future'].set_result(data)
         return data
     except Exception:

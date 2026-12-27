@@ -39,11 +39,18 @@ def browser_csrf_token():
 def enforce_browser_security():
     # Bound account forms before the origin/CSRF logic parses request.form.
     # Avatar upload is the sole large account request and has its own file cap.
-    if request.blueprint == 'users' and request.method not in ('GET', 'HEAD', 'OPTIONS'):
+    if ((request.blueprint == 'users' or request.endpoint == 'dashboard_preferences')
+            and request.method not in ('GET', 'HEAD', 'OPTIONS')):
         limit = (5 * 1024 * 1024 + 128 * 1024
                  if request.endpoint == 'users.upload_profile_avatar' else 32 * 1024)
         request.max_content_length = min(request.max_content_length or limit, limit)
         request.max_form_memory_size = min(request.max_form_memory_size or 256 * 1024, 256 * 1024)
+        if request.content_length is not None and request.content_length > request.max_content_length:
+            abort(413)
+    if request.endpoint in ('devices.bulk_preview', 'devices.bulk_apply'):
+        limit = 16 * 1024
+        request.max_content_length = min(request.max_content_length or limit, limit)
+        request.max_form_memory_size = min(request.max_form_memory_size or limit, limit)
         if request.content_length is not None and request.content_length > request.max_content_length:
             abort(413)
     configured = (current_app.config.get('PUBLIC_ORIGIN') or '').rstrip('/')
@@ -89,18 +96,22 @@ def enforce_browser_security():
         # Permit that case only for a form carrying this session's CSRF token.
         # An explicit Origin (including "null") still has to match the site.
         origin_missing = request.headers.get('Origin') is None and not request.referrer
-        csrf_expected = session.get('browser_csrf_token', '')
-        csrf_supplied = request.form.get('csrf_token', '')
-        csrf_valid = bool(csrf_expected and csrf_supplied and csrf_supplied.isascii() and hmac.compare_digest(
-            csrf_expected, csrf_supplied
-        ))
-        if not origin_matches and not (origin_missing and csrf_valid):
-            # Log only origin/host metadata (never cookies, form data, or passwords)
-            # so a misconfigured PUBLIC_ORIGIN can be diagnosed from the server log.
-            current_app.logger.warning(
-                'Rejected cross-origin request: method=%s path=%s origin=%r expected=%r host=%r',
-                request.method, request.path, origin, expected, request.host,
-            )
+        csrf_valid = False
+        # A known origin can be accepted or rejected before parsing the form.
+        # Only the missing-origin compatibility path needs to inspect the token.
+        if not origin_matches and origin_missing:
+            csrf_expected = session.get('browser_csrf_token', '')
+            if csrf_expected:
+                csrf_supplied = request.form.get('csrf_token', '')
+                csrf_valid = bool(csrf_supplied and csrf_supplied.isascii() and hmac.compare_digest(
+                    csrf_expected, csrf_supplied
+                ))
+        if not origin_matches and not csrf_valid:
+            # Origin/path/host are partly client-controlled. Avoid retaining them in
+            # logs or the aggregate counter, including query-like data in a header.
+            from templates.activity.security_signals import record_signal
+            record_signal('origin_rejected')
+            current_app.logger.warning('Rejected cross-origin request')
             abort(403, description='Адрес страницы не совпадает с разрешённым адресом сайта. '
                   'Пароль не проверялся. Откройте сайт по адресу, указанному в PUBLIC_ORIGIN, '
                   'или попросите администратора настроить адрес для вашей сети.')

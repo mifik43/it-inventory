@@ -25,7 +25,7 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf }}">
                 <label class="form-label" for="minutes">Ожидание сигнала, мин</label>
                 <input class="form-control" id="minutes" name="minutes" type="number" min="0" max="1440" required value="{{ monitor.timeout_minutes if monitor else 5 }}">
-                <p class="form-text">При пропуске сигнала появится авария. Если источник сообщает только о смене состояния, укажите 0.</p>
+                <p class="form-text">Отсчёт начинается после первого сигнала up. При пропуске следующего сигнала появится авария. Если источник сообщает только о смене состояния, укажите 0.</p>
                 {% if can_automate %}
                 <label class="form-check mb-3">
                     <input class="form-check-input" type="checkbox" name="auto_ticket" value="1" {% if monitor and monitor.auto_ticket %}checked{% endif %}>

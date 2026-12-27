@@ -90,6 +90,11 @@ def login():
                     session['inventory_device'] = inventory_device
                 return redirect(url_for('users.mfa_login'))
             return _finish_login(user, inventory_device)
+        # No account data is written to the anonymous security counter.
+        # The failed branch has only read the user, so end that transaction first.
+        db.session.rollback()
+        from templates.activity.security_signals import record_signal
+        record_signal('login_failed')
         flash('Неверное имя пользователя или пароль', 'error')
         logger.warning("Неудачная попытка входа")
     return render_template('auth/login.html', registration_enabled=is_registration_enabled())

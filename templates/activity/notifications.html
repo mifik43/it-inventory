@@ -3,6 +3,16 @@
 {% block title %}Центр уведомлений{% endblock %}
 {% block content %}
 <h1 class="h3 mb-3">Центр уведомлений</h1>
+{% if security_center_visible %}
+<section class="card mb-3 p-3">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <div class="me-auto"><h2 class="h5">События безопасности</h2>
+            {% if security_warning %}<p class="text-warning mb-0">Есть предупреждения за последние 24 часа.</p>{% else %}<p class="text-muted mb-0">Нет предупреждений по отслеживаемым событиям за последние 24 часа.</p>{% endif %}
+        </div>
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('audit.security') }}">Открыть центр безопасности</a>
+    </div>
+</section>
+{% endif %}
 <section class="card mb-4 p-3">
     <h2 class="h5">Непрочитанные · {{ page.total if page else 0 }}</h2>
     {% for row in (page.items if page else []) %}
