@@ -78,6 +78,9 @@ def main():
                 owner = login('browser_owner', 'synthetic-browser-pass', 390)
                 expect(owner.get_by_role('heading', name='Здравствуйте, browser_owner!')).to_be_visible()
                 expect(owner.locator('.sidebar')).to_have_count(0)
+                assert owner.evaluate("typeof bootstrap !== 'undefined'")
+                assert owner.request.get(url + '/static/vendor/bootstrap/bootstrap.min.css').status == 200
+                assert owner.request.get(url + '/static/vendor/socketio/socket.io.min.js').status == 404
                 owner.get_by_role('link', name='Подать заявку').last.click()
                 expect(owner.locator('#device_id')).to_have_count(0)
                 expect(owner.locator('#requester_id')).to_have_count(0)

@@ -3,8 +3,8 @@
 {% block title %}{{ 'Редактирование' if diagram else 'Новая' }} схема{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.js"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/vis/vis-network.min.css', v='20261227-local') }}">
+<script src="{{ url_for('static', filename='vendor/vis/vis-network.min.js', v='20261227-local') }}"></script>
 
 <div class="container-fluid">
     <div class="d-flex justify-content-between align-items-center mb-3">

@@ -32,7 +32,6 @@ def main():
     from templates.kkm import kkm_config, kkm_networks
     from templates.roles.database_roles import create_roles_tables
 
-    alpine = Path(os.environ['KKM_TEST_ALPINE_JS']).resolve(strict=True)
     calls = []
 
     def no_network(*args, **kwargs):
@@ -64,8 +63,6 @@ def main():
                     url = route.request.url
                     if url.startswith(origin + '/'):
                         route.continue_()
-                    elif url.startswith('https://cdn.jsdelivr.net/npm/alpinejs@'):
-                        route.fulfill(path=alpine, content_type='application/javascript')
                     else:
                         route.abort()
 

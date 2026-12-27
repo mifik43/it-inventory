@@ -4,6 +4,13 @@
 !dockerfile
 !requirements.txt
 !requirements-constraints.txt
+!frontend/
+frontend/**
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/build.mjs
+!frontend/tailwind.css
+!frontend/alpine-LICENSE.md
 !app.py
 !config.py
 !models.py
@@ -83,5 +90,7 @@ static/kkm/js/**
 
 # Retired standalone applications are not deployable entry points.
 templates/kkm/app/**
+templates/kkm/templates/**
+templates/kkm/static/**
 templates/kkm/run.py
 app_backup.py

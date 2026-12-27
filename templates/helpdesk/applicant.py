@@ -23,6 +23,14 @@ TICKET_ENDPOINTS = {
 ASSETS = {
     'css/theme.css', 'css/base/base.css', 'css/utilities.css', 'css/helpdesk.css', 'css/workspace.css',
     'js/initial-theme.js', 'js/theme-toggle.js', 'js/helpdesk.js', 'js/support-chat.js',
+    'css/auth/mfa.css',
+    'vendor/bootstrap/bootstrap.min.css', 'vendor/bootstrap/bootstrap.bundle.min.js',
+    'vendor/bootstrap-icons/bootstrap-icons.css', 'vendor/bootstrap-icons/fonts/bootstrap-icons.woff',
+    'vendor/bootstrap-icons/fonts/bootstrap-icons.woff2', 'vendor/fontawesome/css/all.min.css',
+    'vendor/fontawesome/webfonts/fa-brands-400.ttf', 'vendor/fontawesome/webfonts/fa-brands-400.woff2',
+    'vendor/fontawesome/webfonts/fa-regular-400.ttf', 'vendor/fontawesome/webfonts/fa-regular-400.woff2',
+    'vendor/fontawesome/webfonts/fa-solid-900.ttf', 'vendor/fontawesome/webfonts/fa-solid-900.woff2',
+    'vendor/fontawesome/webfonts/fa-v4compatibility.ttf', 'vendor/fontawesome/webfonts/fa-v4compatibility.woff2',
 }
 
 

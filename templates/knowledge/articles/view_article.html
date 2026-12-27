@@ -4,9 +4,9 @@
 
 {% block styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/knowledge/articles/view_article.css') }}">
-<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<script src="{{ url_for('static', filename='vendor/mermaid/mermaid.min.js', v='20261227-local') }}"></script>
 <script>
-    mermaid.initialize({ startOnLoad: true, theme: 'default' });
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' });
 </script>
 {% endblock %}
 
@@ -172,7 +172,7 @@ document.addEventListener('DOMContentLoaded', function () {
         pre.replaceWith(container);
     });
     if (typeof mermaid !== 'undefined') {
-        mermaid.init(undefined, document.querySelectorAll('.mermaid'));
+        mermaid.run({ nodes: document.querySelectorAll('.mermaid') }).catch(() => {});
     }
 });
 </script>

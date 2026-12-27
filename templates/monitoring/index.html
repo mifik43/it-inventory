@@ -71,9 +71,9 @@
         <div class="col-md-3 mb-3">
             <div class="card shadow-sm h-100">
                 <div class="card-body">
-                    <h6 class="text-muted mb-2"><i class="bi bi-people me-2"></i>Активные сессии</h6>
+                    <h6 class="text-muted mb-2"><i class="bi bi-people me-2"></i>Действующие сеансы</h6>
                     <h2 class="mb-2" id="sessionsCount">—</h2>
-                    <small class="text-muted">за последние 30 минут</small>
+                    <small class="text-muted">не отозванные, с действующим сроком</small>
                 </div>
             </div>
         </div>
@@ -178,13 +178,13 @@
         </div>
     </div>
 
-    <!-- Активные сессии -->
+    <!-- Действующие сеансы -->
     <div class="row mb-4">
         <div class="col-12">
             <div class="card shadow-sm">
                 <div class="card-header d-flex justify-content-between align-items-center">
-                    <h6 class="mb-0"><i class="bi bi-person-check me-2"></i>Активные сессии</h6>
-                    <small class="text-muted">Пользователи, которые входили за последние 30 минут</small>
+                    <h6 class="mb-0"><i class="bi bi-person-check me-2"></i>Действующие сеансы</h6>
+                    <small class="text-muted">Записи входа действительны; присутствие онлайн не проверяется</small>
                 </div>
                 <div class="card-body">
                     <div class="table-responsive">
@@ -195,8 +195,8 @@
                                     <th>ФИО</th>
                                     <th>Роль</th>
                                     <th>Организация</th>
-                                    <th>Последняя активность</th>
-                                    <th>Действие</th>
+                                    <th>Последний вход (UTC)</th>
+                                    <th>Сеансы / истекает последний (UTC)</th>
                                 </tr>
                             </thead>
                             <tbody id="sessBody">
@@ -215,6 +215,12 @@
 <script>
 const REFRESH_INTERVAL = 5000;
 let refreshTimer = null;
+
+function escapeMonitorText(value) {
+    const span = document.createElement('span');
+    span.textContent = String(value ?? '—');
+    return span.innerHTML;
+}
 
 function formatBytes(gb) {
     return gb + ' GB';
@@ -257,13 +263,13 @@ function refreshSummary() {
                 disksHtml += `
                     <div class="mb-3">
                         <div class="d-flex justify-content-between mb-1">
-                            <strong>${d.mountpoint}</strong>
-                            <span>${d.used_gb} / ${d.total_gb} GB (${d.percent}%)</span>
+                            <strong>${escapeMonitorText(d.mountpoint)}</strong>
+                            <span>${escapeMonitorText(d.used_gb)} / ${escapeMonitorText(d.total_gb)} GB (${escapeMonitorText(d.percent)}%)</span>
                         </div>
                         <div class="progress" data-ui="height-10px">
                             <div class="progress-bar ${cls}" data-percent="${Math.round(Number(d.percent))}"></div>
                         </div>
-                        <small class="text-muted">${d.device} (${d.fstype})</small>
+                        <small class="text-muted">${escapeMonitorText(d.device)} (${escapeMonitorText(d.fstype)})</small>
                     </div>
                 `;
             });
@@ -289,13 +295,13 @@ function refreshProcesses() {
                 const cpuCls = (p.cpu_percent || 0) > 50 ? 'text-danger fw-bold' : '';
                 html += `
                     <tr>
-                        <td><code>${p.pid}</code></td>
-                        <td>${p.name}</td>
-                        <td><small>${p.username || '—'}</small></td>
+                        <td><code>${escapeMonitorText(p.pid)}</code></td>
+                        <td>${escapeMonitorText(p.name)}</td>
+                        <td><small>${escapeMonitorText(p.username || '—')}</small></td>
                         <td class="${cpuCls}">${(p.cpu_percent || 0).toFixed(1)}%</td>
                         <td>${(p.memory_percent || 0).toFixed(1)}%</td>
-                        <td>${p.memory_mb} MB</td>
-                        <td><span class="badge bg-secondary">${p.status}</span></td>
+                        <td>${escapeMonitorText(p.memory_mb)} MB</td>
+                        <td><span class="badge bg-secondary">${escapeMonitorText(p.status)}</span></td>
                     </tr>
                 `;
             });
@@ -311,7 +317,7 @@ function refreshSessions() {
     fetch('/monitoring/api/sessions')
         .then(r => r.json())
         .then(data => {
-            document.getElementById('sessionsCount').textContent = data.sessions.length;
+            document.getElementById('sessionsCount').textContent = data.sessions.reduce((sum, item) => sum + Number(item.session_count || 0), 0);
             let html = '';
             data.sessions.forEach(s => {
                 const roleCls = s.role === 'admin' || s.role === 'superadmin' ? 'bg-danger'
@@ -319,17 +325,17 @@ function refreshSessions() {
                               : 'bg-info';
                 html += `
                     <tr>
-                        <td><strong>${s.username}</strong></td>
-                        <td>${s.full_name}</td>
-                        <td><span class="badge ${roleCls}">${s.role}</span></td>
-                        <td>${s.organization}</td>
-                        <td><small>${s.last_seen}</small></td>
-                        <td><small class="text-muted">${s.action}</small></td>
+                        <td><strong>${escapeMonitorText(s.username)}</strong></td>
+                        <td>${escapeMonitorText(s.full_name)}</td>
+                        <td><span class="badge ${roleCls}">${escapeMonitorText(s.role)}</span></td>
+                        <td>${escapeMonitorText(s.organization)}</td>
+                        <td><small>${escapeMonitorText(s.last_seen)}</small></td>
+                        <td><small class="text-muted">${escapeMonitorText(s.session_count)} · ${escapeMonitorText(s.expires_at)}</small></td>
                     </tr>
                 `;
             });
             document.getElementById('sessBody').innerHTML = html ||
-                '<tr><td colspan="6" class="text-center text-muted">Нет активных сессий</td></tr>';
+                '<tr><td colspan="6" class="text-center text-muted">Нет действующих сеансов</td></tr>';
         })
         .catch(err => console.error('Ошибка сессий:', err));
 }

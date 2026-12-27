@@ -173,6 +173,11 @@ def protect_legacy_vault_files():
             if not article.is_published and article.author_id != get_current_user().id and Permissions.articles_manage not in permissions:
                 abort(404)
             return private_image_response(asset)
+        # Old deployment directories may contain arbitrary credential exports,
+        # archived media or HTML. Only explicit resource-authorized paths above
+        # may be served; a logged-in user is not sufficient authorization.
+        if asset.is_relative_to(root / 'uploads'):
+            abort(404)
 
 
 @app.after_request
@@ -180,7 +185,14 @@ def protect_browser_responses(response):
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
     response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
     response.headers.setdefault('Referrer-Policy', 'same-origin')
-    response.headers.setdefault('Content-Security-Policy', "object-src 'none'; base-uri 'self'; frame-ancestors 'self'")
+    # The KKM Alpine expression parser still needs eval; the rest of the app
+    # does not. Inline handlers remain for legacy screens: this is deliberately
+    # a limited policy until those handlers are moved into external scripts.
+    scripts = "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'"
+    if request.endpoint in ('kkm.index', 'kkm.cards'):
+        scripts += " 'unsafe-eval'"
+    response.headers.setdefault('Content-Security-Policy', "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; " + scripts)
+    response.headers.setdefault('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self), payment=()')
     if request.endpoint != 'static' or request.path.startswith('/static/uploads/'):
         response.headers['Cache-Control'] = 'no-store'
     return response

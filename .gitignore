@@ -55,3 +55,10 @@ backup-status/
 !.env.example
 *.sqlite*
 *.db3
+
+# Reproducible browser dependency sources; generated code is built on deployment.
+!/frontend/package.json
+!/frontend/package-lock.json
+/frontend/node_modules/
+/static/vendor/
+/static/.vendor-build/

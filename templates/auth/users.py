@@ -125,6 +125,8 @@ def update_profile_full_name():
     """Update only the signed-in user's display name; account status is untouched."""
     user = get_current_user()
     data = request.get_json(silent=True) if request.is_json else request.form
+    if request.is_json and not isinstance(data, dict):
+        return {'error': 'Ожидается объект JSON.'}, 400
     data = data or {}
     patronymic = ''
     last_name = data.get('last_name', '')
@@ -152,8 +154,8 @@ def update_profile_full_name():
             return {'error': message}, 400
         flash(message, 'error')
         return redirect(url_for('users.profile'))
-    if len(full_name) > 200:
-        message = 'ФИО не должно превышать 200 символов.'
+    if len(full_name) > 200 or any(len(part) > 100 for part in (last_name, first_name, patronymic)):
+        message = 'ФИО не должно превышать 200 символов, каждое поле — 100.'
         if request.is_json:
             return {'error': message}, 400
         flash(message, 'error')

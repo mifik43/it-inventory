@@ -175,3 +175,16 @@ def test_health_postgresql(logged_in_admin):
     response = logged_in_admin.get("/monitoring/api/health")
     assert response.status_code == 200
     assert response.json["services"][0]["state"] == "ok"
+
+
+def test_database_role_warning_does_not_hide_other_service_statuses(health_app, monkeypatch):
+    admin = login(health_app)
+    monkeypatch.setattr(health_module, 'database_role_flags', lambda: {
+        'rolsuper': True, 'rolcreaterole': False, 'rolcreatedb': True,
+        'rolreplication': False, 'rolbypassrls': False,
+    })
+    report = services(admin.get('/monitoring/api/health'))
+    database = report['База данных']
+    assert database['state'] == 'ok' and database['level'] == 'warning'
+    assert 'SUPERUSER' in database['detail'] and 'CREATEDB' in database['detail']
+    assert report['Реестр ККМ']['state'] == 'unchecked'

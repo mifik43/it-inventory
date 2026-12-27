@@ -1,5 +1,5 @@
 import time
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import platform
 import os
 import socket
@@ -11,7 +11,7 @@ from templates.base.requirements import permissions_required, permissions_requir
 from templates.base.module_registry import is_module_enabled
 from templates.monitoring.health import health_snapshot
 from templates.roles.permissions import Permissions
-from models import User, Log
+from models import User, LoginSession, Role, UserRole, Organization, AuditEvent
 
 bluprint_monitoring_routes = Blueprint('monitoring', __name__, url_prefix='/monitoring')
 
@@ -129,28 +129,45 @@ def get_top_processes(limit=10):
 
 
 def get_active_sessions_data():
-    """Активные сессии из БД (по логам входа)."""
-    threshold = datetime.utcnow() - timedelta(minutes=30)
+    """Unexpired, non-revoked login sessions, grouped by active account.
 
-    users = User.query.filter_by(is_active=True).all()
-    sessions = []
-    for u in users:
-        last_log = Log.query.filter(
-            Log.user == u.username,
-            Log.action.ilike('%вход%')
-        ).order_by(Log.timestamp.desc()).first()
-
-        if last_log and last_log.timestamp >= threshold:
-            sessions.append({
-                'id': u.id,
-                'username': u.username,
-                'full_name': u.full_name or '—',
-                'role': u.role,
-                'organization': u.organization.name if u.organization else '—',
-                'last_seen': last_log.timestamp.strftime('%d.%m.%Y %H:%M:%S'),
-                'action': last_log.action,
-            })
-    return sessions
+    This is not a live-presence indicator and does not expose session tokens.
+    """
+    now = datetime.now(UTC).replace(tzinfo=None)
+    valid = (db.session.query(LoginSession.user_id.label('user_id'),
+                              db.func.count().label('session_count'),
+                              db.func.max(LoginSession.expires_at).label('expires_at'))
+             .filter(LoginSession.expires_at > now)
+             .group_by(LoginSession.user_id).subquery())
+    recent_login = (db.session.query(AuditEvent.actor_id.label('user_id'),
+                                     db.func.max(AuditEvent.created_at).label('last_login'))
+                    .filter(AuditEvent.resource == 'accounts', AuditEvent.action == 'login')
+                    .group_by(AuditEvent.actor_id).subquery())
+    rows = (db.session.query(User.id, User.username, User.full_name, Organization.name,
+                             valid.c.session_count, valid.c.expires_at, recent_login.c.last_login)
+            .join(valid, valid.c.user_id == User.id)
+            .outerjoin(Organization, Organization.id == User.organization_id)
+            .outerjoin(recent_login, recent_login.c.user_id == User.id)
+            .filter(User.is_active.is_(True)).order_by(User.username, User.id).all())
+    roles = {}
+    if rows:
+        role_rows = (db.session.query(UserRole.user_id, Role.name)
+                     .join(Role, Role.id == UserRole.role_id)
+                     .join(valid, UserRole.user_id == valid.c.user_id)
+                     .order_by(Role.name))
+        for user_id, role in role_rows:
+            roles.setdefault(user_id, []).append(role)
+    return [{
+        'id': uid,
+        'username': username,
+        'full_name': full_name or '—',
+        'role': ', '.join(roles.get(uid, [])) or '—',
+        'organization': organization or '—',
+        'last_seen': login.strftime('%d.%m.%Y %H:%M:%S') if login else '—',
+        'action': 'Сеанс действителен',
+        'session_count': count,
+        'expires_at': expires.strftime('%d.%m.%Y %H:%M:%S'),
+    } for uid, username, full_name, organization, count, expires, login in rows]
 
 
 # ========== МАРШРУТЫ ==========

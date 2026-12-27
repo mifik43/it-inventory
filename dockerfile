@@ -1,3 +1,14 @@
+# Compile pinned, integrity-checked browser assets in a separate build stage.
+FROM node:22-bookworm-slim AS browser-assets
+WORKDIR /build
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+RUN npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+COPY frontend/build.mjs frontend/tailwind.css frontend/alpine-LICENSE.md ./frontend/
+COPY templates/kkm/ ./templates/kkm/
+COPY templates/chat/_global_alerts.html ./templates/chat/_global_alerts.html
+COPY static/kkm/js/ ./static/kkm/js/
+RUN node frontend/build.mjs
+
 FROM python:3.13-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
@@ -29,6 +40,7 @@ RUN pip install --no-cache-dir -r requirements.txt && pip check \
 # dotenv files, private registry caches, keys and logs out of the build context.
 COPY app.py config.py models.py logger.py excel_utils.py migrate_database.py migrate_password_vault.py script_utils.py wtware_client.py wtware_ssh.py ./
 COPY static/ ./static/
+COPY --from=browser-assets /build/static/vendor ./static/vendor/
 COPY templates/ ./templates/
 COPY ./migrations/ ./migrations/
 COPY scripts/device_signal.py ./scripts/device_signal.py

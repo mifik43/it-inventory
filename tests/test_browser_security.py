@@ -161,3 +161,21 @@ def test_template_styles():
             assert (root / 'static' / path).is_file(), path
         for name in re.findall(r'data-ui="([^"{]+)"', text):
             assert f'[data-ui="{name}"]' in utilities, name
+
+
+def test_account_body_limit_applied_before_form_parsing():
+    app = Flask('account-request-cap')
+    app.config.update(SECRET_KEY='test', PUBLIC_ORIGIN='https://inventory.example', MAX_CONTENT_LENGTH=64 * 1024 * 1024)
+    bp = Blueprint('users', __name__)
+    bp.add_url_rule('/login', 'login', lambda: 'ok', methods=['POST'])
+    bp.add_url_rule('/profile/avatar', 'upload_profile_avatar', lambda: 'avatar', methods=['POST'])
+    app.register_blueprint(bp)
+    app.before_request(enforce_browser_security)
+    client = app.test_client()
+    origin = {'Origin': 'https://inventory.example'}
+    assert client.post('/login', data={'password': 'x' * 32768}, headers=origin).status_code == 413
+    assert client.post('/login', data={'password': 'synthetic'}, headers=origin).status_code == 200
+    assert client.post('/profile/avatar', data={'avatar': (BytesIO(b'x' * 1024 * 1024), 'fixture.jpg')},
+                       headers=origin).status_code == 200
+    assert client.post('/profile/avatar', data={'avatar': (BytesIO(b'x' * 6 * 1024 * 1024), 'fixture.jpg')},
+                       headers=origin).status_code == 413

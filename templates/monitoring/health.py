@@ -21,6 +21,17 @@ from templates.monitoring.storage import application_storage, host_storage
 from templates.monitoring.health_state import availability_worker, kkm_worker, status
 
 
+def database_role_flags():
+    """Inspect only the current PostgreSQL role's declared capabilities."""
+    if db.engine.dialect.name != 'postgresql':
+        return None
+    with db.engine.connect() as conn:
+        return dict(conn.execute(text(
+            'SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls '
+            'FROM pg_roles WHERE rolname = current_user'
+        )).mappings().one())
+
+
 def database_health():
     start = time.monotonic()
     try:
@@ -31,6 +42,18 @@ def database_health():
             db.session.rollback()
         return status('База данных', 'failed', 'danger', 'Нет ответа БД', 'Проверка SELECT 1 не прошла. Подробности смотрите в закрытых логах сервера.')
     elapsed = round((time.monotonic() - start) * 1000)
+    try:
+        flags = database_role_flags()
+    except SQLAlchemyError:
+        return status('База данных', 'ok', 'warning', 'База отвечает; права не проверены',
+                      f'Проверка SELECT 1: {elapsed} мс. Не удалось получить сведения о роли PostgreSQL.')
+    if flags and any(flags.values()):
+        privileges = ', '.join(label for key, label in (
+            ('rolsuper', 'SUPERUSER'), ('rolcreaterole', 'CREATEROLE'), ('rolcreatedb', 'CREATEDB'),
+            ('rolreplication', 'REPLICATION'), ('rolbypassrls', 'BYPASSRLS'),
+        ) if flags.get(key))
+        return status('База данных', 'ok', 'warning', 'Избыточные права роли PostgreSQL',
+                      f'База отвечает. Обнаружены права: {privileges}. Планируйте переход на отдельную ограниченную роль; не меняйте рабочие права без проверки миграций.')
     return status('База данных', 'ok', 'success', 'База отвечает', f'Проверка SELECT 1: {elapsed} мс.')
 
 

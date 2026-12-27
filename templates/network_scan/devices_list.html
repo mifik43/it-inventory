@@ -191,7 +191,7 @@
                             <td>
                                 <div class="btn-group btn-group-sm">
                                     <button class="btn btn-outline-info" 
-                                            onclick="pingDevice('{{ device.ip_address }}')"
+                                            data-ip="{{ device.ip_address }}" onclick="pingDevice(this.dataset.ip)"
                                             title="Пинговать">
                                         <i class="fas fa-satellite-dish"></i>
                                     </button>

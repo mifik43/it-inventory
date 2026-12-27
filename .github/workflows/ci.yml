@@ -54,6 +54,11 @@ jobs:
             /docker/*.conf
             /docker/*.sh
             /requirements*.txt
+            /frontend/package.json
+            /frontend/package-lock.json
+            /frontend/build.mjs
+            /frontend/tailwind.css
+            /frontend/alpine-LICENSE.md
             /README.md
             /REMOTE_ACCESS.md
             /DEPLOYMENT*.md
@@ -107,6 +112,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
           pip check
+      - name: Build and audit pinned browser dependencies
+        run: |
+          npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+          npm audit --prefix frontend --audit-level=moderate
+          node frontend/build.mjs
       - name: Audit locked Python runtime dependencies
         timeout-minutes: 7
         shell: bash
@@ -132,8 +142,8 @@ jobs:
           python tests/browser_chat_backup.py
           python tests/mfa_browser.py
           python tests/kkm_policy_browser.py
-          npm install --prefix "$RUNNER_TEMP/kkm-browser" --ignore-scripts --no-audit --no-fund alpinejs@3.17.6
-          KKM_TEST_ALPINE_JS="$RUNNER_TEMP/kkm-browser/node_modules/alpinejs/dist/cdn.min.js" python tests/kkm_registry_browser.py
+          python tests/kkm_registry_browser.py
+          python tests/browser_security_rendering.py
           python tests/browser_system_health.py
           python tests/org_observer_browser.py
           python tests/provider_kkm_sync_browser.py
@@ -184,6 +194,11 @@ jobs:
             /docker/*.conf
             /docker/*.sh
             /requirements*.txt
+            /frontend/package.json
+            /frontend/package-lock.json
+            /frontend/build.mjs
+            /frontend/tailwind.css
+            /frontend/alpine-LICENSE.md
             /README.md
             /REMOTE_ACCESS.md
             /DEPLOYMENT*.md
@@ -265,6 +280,8 @@ jobs:
             test ! -e /app/static/uploads/ci-context-sentinel.txt
             test ! -e /app/static/js/1
             test ! -e /app/app_backup.py
+            test ! -e /app/templates/kkm/templates/base.html
+            test ! -e /app/templates/kkm/static/js/dashboard.js
             test ! -d /app/tests
             test -f /app/templates/devices/remote_profile.html
             test -f /app/static/chat/chat.js
@@ -272,6 +289,11 @@ jobs:
             test -f /app/static/js/system-health.js
             test -f /app/static/css/chat/index.css
             test -f /app/scripts/device_signal.py
+            test -s /app/static/vendor/bootstrap/bootstrap.bundle.min.js
+            test -s /app/static/vendor/tailwind.css
+            test -s /app/static/vendor/alpine/alpine.min.js
+            test -s /app/static/vendor/socketio/socket.io.min.js
+            test ! -e /app/frontend/node_modules
             python -m pip check
           '
       - name: Scan the actual built application image for OS vulnerabilities

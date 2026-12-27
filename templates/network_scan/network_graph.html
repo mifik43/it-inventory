@@ -75,8 +75,8 @@
 </div>
 
 <!-- Библиотеки для графа -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.6/vis-network.min.js"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.6/dist/vis-network.min.css">
+<script src="{{ url_for('static', filename='vendor/vis/vis-network.min.js', v='20261227-local') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/vis/vis-network.min.css', v='20261227-local') }}">
 
 <script>
 let network = null;

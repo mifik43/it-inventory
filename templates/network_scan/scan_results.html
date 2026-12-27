@@ -207,12 +207,12 @@
                             <td>
                                 <div class="btn-group btn-group-sm">
                                     <button class="btn btn-outline-info" 
-                                            onclick="pingDevice('{{ device.ip_address }}')"
+                                            data-ip="{{ device.ip_address }}" onclick="pingDevice(this.dataset.ip)"
                                             title="Пинговать устройство">
                                         <i class="fas fa-satellite-dish"></i>
                                     </button>
                                     <button class="btn btn-outline-warning" 
-                                            onclick="scanPorts('{{ device.ip_address }}')"
+                                            data-ip="{{ device.ip_address }}" onclick="scanPorts(this.dataset.ip)"
                                             title="Сканировать порты">
                                         <i class="fas fa-search"></i>
                                     </button>
@@ -260,35 +260,24 @@
 <script>
 function pingDevice(ip) {
     const pingResult = document.getElementById('ping-result');
-    pingResult.innerHTML = '<div class="text-center"><i class="fas fa-spinner fa-spin"></i> Пингую ' + ip + '...</div>';
+    pingResult.textContent = 'Пингую ' + ip + '...';
     const modal = new bootstrap.Modal(document.getElementById('pingModal'));
     modal.show();
-    fetch('/network_scan/ping/' + ip)
+    fetch('/network_scan/ping/' + encodeURIComponent(ip))
         .then(response => response.json())
         .then(data => {
-            if (data.success) {
-                pingResult.innerHTML = `
-                    <div class="alert alert-success">
-                        <h6><i class="fas fa-check-circle"></i> Устройство отвечает</h6>
-                        <p>IP: ${data.ip}<br>Время ответа: ${data.response_time} мс</p>
-                    </div>
-                `;
-            } else {
-                pingResult.innerHTML = `
-                    <div class="alert alert-danger">
-                        <h6><i class="fas fa-times-circle"></i> Устройство не отвечает</h6>
-                        <p>IP: ${data.ip}<br>Ошибка: ${data.error}</p>
-                    </div>
-                `;
-            }
+            const box = document.createElement('div');
+            box.className = data.success ? 'alert alert-success' : 'alert alert-danger';
+            const title = document.createElement('h6');
+            title.textContent = data.success ? 'Устройство отвечает' : 'Устройство не отвечает';
+            const detail = document.createElement('p');
+            detail.textContent = 'IP: ' + (data.ip || ip) + ' · ' +
+                (data.success ? 'Время ответа: ' + data.response_time + ' мс' : 'Ошибка: ' + (data.error || 'Нет ответа'));
+            box.append(title, detail);
+            pingResult.replaceChildren(box);
         })
-        .catch(error => {
-            pingResult.innerHTML = `
-                <div class="alert alert-danger">
-                    <h6>Ошибка</h6>
-                    <p>${error}</p>
-                </div>
-            `;
+        .catch(() => {
+            pingResult.textContent = 'Не удалось получить результат проверки.';
         });
 }
 

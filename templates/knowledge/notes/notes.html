@@ -92,7 +92,7 @@
                         {% endif %}
                         <div class="card-body">
                             <h5 class="card-title">{{ note.title }}</h5>
-                            <p class="card-text">{{ note.content|replace('\n', '<br>')|safe }}</p>
+                            <p class="card-text">{% for line in note.content.split('\n') %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
                         </div>
                         <div class="card-footer bg-transparent">
                             <div class="btn-group w-100">
@@ -121,7 +121,7 @@
                                 </form>
                             </div>
                             <small class="text-muted d-block mt-2">
-                                Создано: {{ note.created_at[] }}
+                                Создано: {{ note.created_at.strftime('%d.%m.%Y %H:%M') if note.created_at else '—' }}
                             </small>
                         </div>
                     </div>

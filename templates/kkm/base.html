@@ -6,8 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Мониторинг ККМ · IT Inventory</title>
     <meta name="kkm-csrf" content="{{ kkm_csrf }}">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/tailwind.css', v='20261227-local') }}">
+    <script defer src="{{ url_for('static', filename='vendor/alpine/alpine.min.js', v='20261227-local') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261226') }}">
     <script src="{{ url_for('static', filename='js/initial-theme.js') }}"></script>
     <script defer src="{{ url_for('static', filename='js/theme-toggle.js', v='20261226') }}"></script>

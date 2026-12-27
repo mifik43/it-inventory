@@ -37,6 +37,15 @@ def browser_csrf_token():
 
 
 def enforce_browser_security():
+    # Bound account forms before the origin/CSRF logic parses request.form.
+    # Avatar upload is the sole large account request and has its own file cap.
+    if request.blueprint == 'users' and request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        limit = (5 * 1024 * 1024 + 128 * 1024
+                 if request.endpoint == 'users.upload_profile_avatar' else 32 * 1024)
+        request.max_content_length = min(request.max_content_length or limit, limit)
+        request.max_form_memory_size = min(request.max_form_memory_size or 256 * 1024, 256 * 1024)
+        if request.content_length is not None and request.content_length > request.max_content_length:
+            abort(413)
     configured = (current_app.config.get('PUBLIC_ORIGIN') or '').rstrip('/')
     if _origin_key(configured) is not None and request.method == 'GET' and request.endpoint == 'users.login':
         # Normalize loopback aliases before the browser accepts a password. Do not
