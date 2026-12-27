@@ -5,7 +5,9 @@ function dashboard() {
         // ==========================================
         myBuildId: null,
         objects: [],
+        registryLoaded: false,
         registryWarning: '',
+        registryImporting: false,
         searchQuery: '',
         search: '',
         loading: false,
@@ -267,9 +269,9 @@ function dashboard() {
                 const res = await fetch('/kkm/api/objects');
                 if (!res.ok) throw new Error('registry unavailable');
                 const rawObjs = await res.json();
-                this.registryWarning = res.headers.get('X-KKM-Registry-State') === 'uninitialized'
-                    ? 'Реестр ККМ ещё не перенесён в PostgreSQL: исходный файл отсутствует или пуст. Восстановите прежний реестр из защищённой копии либо добавьте объекты.'
-                    : '';
+                if (!Array.isArray(rawObjs)) throw new Error('registry unavailable');
+                this.registryWarning = '';
+                this.registryLoaded = true;
                 this.objects = rawObjs.map(o => ({
                     ...o,
                     loading: false,
@@ -281,7 +283,7 @@ function dashboard() {
                 }));
                 this.pollAllObjectsProgressive(this.livePollOnLoad);
             } catch (e) {
-                this.registryWarning = 'Реестр ККМ недоступен. Проверьте подключение к базе данных и ключ хранилища. Данные не удалены.';
+                this.registryWarning = 'Не удалось загрузить список объектов. Повторите попытку.';
                 console.error("Ошибка загрузки объектов", e);
             }
         },
@@ -791,39 +793,55 @@ function dashboard() {
             downloadAnchor.remove();
         },
 
-        async importBackupJson(event) {
+        async importBackupJson(event, restoreOnly = false) {
             const file = event.target.files[0];
-            if (!file) return;
-
-            const reader = new FileReader();
-            reader.onload = async (e) => {
+            event.target.value = '';
+            if (!file || this.registryImporting) return;
+            if (file.size > 64 * 1024 * 1024) {
+                alert('Файл слишком большой.');
+                return;
+            }
+            this.registryImporting = true;
+            try {
+                let importedData;
                 try {
-                    const importedData = JSON.parse(e.target.result);
-                    if (!Array.isArray(importedData)) {
-                        alert("Ошибка: Файл должен содержать массив объектов JSON!");
-                        return;
-                    }
-
-                    if (!confirm(`Импортировать ${importedData.length} объектов? Текущий список будет заменён. Для новых подключений без пароля потребуется ввести его заново.`)) return;
-
-                    const res = await fetch('/kkm/api/objects/import', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(importedData)
-                    });
-
-                    if (res.ok) {
-                        alert("Импорт успешно завершен!");
-                        await this.loadManageList();
-                        await this.loadInitialObjectsAndPoll();
-                    } else {
-                        alert("Ошибка при импорте списка");
-                    }
-                } catch (err) {
-                    alert("Ошибка чтения JSON файла: " + err.message);
+                    importedData = JSON.parse(await file.text());
+                } catch {
+                    alert('Не удалось прочитать JSON. Проверьте формат исходного файла.');
+                    return;
                 }
-            };
-            reader.readAsText(file);
+                if (!Array.isArray(importedData) || !importedData.length || importedData.length > 10000) {
+                    alert('Выберите непустой JSON-файл со списком объектов (до 10 000).');
+                    return;
+                }
+                const explanation = restoreOnly
+                    ? 'Восстановление возможно только в пустой реестр.'
+                    : 'Текущий список будет заменён. Для новых подключений без пароля потребуется ввести его заново.';
+                if (!confirm(`Импортировать ${importedData.length} объектов? ${explanation}`)) return;
+
+                const res = await fetch('/kkm/api/objects/import' + (restoreOnly ? '?restore=1' : ''), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(importedData)
+                });
+                if (res.status === 409) {
+                    alert('В реестре уже есть объекты. Ничего не перезаписано.');
+                    await this.loadInitialObjectsAndPoll();
+                    return;
+                }
+                if (!res.ok) {
+                    alert('Не удалось импортировать реестр. Проверьте формат, права доступа и подключение к сайту.');
+                    return;
+                }
+                const result = await res.json();
+                await this.loadManageList();
+                await this.loadInitialObjectsAndPoll();
+                alert(`Импорт завершён. Сохранено объектов: ${result.count}.`);
+            } catch {
+                alert('Не удалось завершить восстановление. Обновите список перед повторным импортом.');
+            } finally {
+                this.registryImporting = false;
+            }
         },
 
         // ==========================================

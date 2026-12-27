@@ -1,3 +1,24 @@
-<div x-show="registryWarning" x-cloak role="alert" class="max-w-[102rem] mx-auto my-2 p-3 rounded-lg border border-amber-600 text-amber-300 bg-slate-900">
-    <strong>Реестр ККМ:</strong> <span x-text="registryWarning"></span>
+<div class="w-full max-w-[98rem] mx-auto px-2 sm:px-4 md:px-6" x-cloak>
+    <div x-show="registryWarning" role="alert" class="my-2 p-3 rounded-lg border border-amber-600 text-amber-300 bg-slate-900">
+        <span x-text="registryWarning"></span>
+        <button type="button" @click="loadInitialObjectsAndPoll()" class="ml-2 underline">Повторить</button>
+    </div>
+    <div x-show="!registryLoaded && !registryWarning" role="status" class="my-2 p-4 text-center text-gray-400">
+        Загрузка объектов…
+    </div>
+    <div x-show="registryLoaded && !registryWarning && objects.length === 0" class="my-2 bg-[#0e1422] border border-gray-800 rounded-xl p-8 text-center">
+        <p class="font-semibold text-gray-300">Пока нет объектов ККМ</p>
+        {% if can_manage_kkm %}
+        <p class="text-sm text-gray-400 mt-2">Восстановите список из исходного JSON-файла или добавьте объект вручную.</p>
+        <div class="flex flex-wrap justify-center gap-3 mt-4">
+            <label class="inline-flex items-center bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg px-4 py-2 cursor-pointer">
+                Восстановить из JSON
+                <input type="file" aria-label="Восстановить из JSON" accept=".json,application/json" @change="importBackupJson($event, true)" :disabled="registryImporting" class="sr-only">
+            </label>
+            <button type="button" @click="openManageModal()" class="bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-lg px-4 py-2">Добавить объект</button>
+        </div>
+        {% else %}
+        <p class="text-sm text-gray-400 mt-2">Обратитесь к администратору реестра.</p>
+        {% endif %}
+    </div>
 </div>

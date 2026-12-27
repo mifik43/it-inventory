@@ -132,6 +132,8 @@ jobs:
           python tests/browser_chat_backup.py
           python tests/mfa_browser.py
           python tests/kkm_policy_browser.py
+          npm install --prefix "$RUNNER_TEMP/kkm-browser" --ignore-scripts --no-audit --no-fund alpinejs@3.17.6
+          KKM_TEST_ALPINE_JS="$RUNNER_TEMP/kkm-browser/node_modules/alpinejs/dist/cdn.min.js" python tests/kkm_registry_browser.py
           python tests/browser_system_health.py
           python tests/org_observer_browser.py
           python tests/provider_kkm_sync_browser.py

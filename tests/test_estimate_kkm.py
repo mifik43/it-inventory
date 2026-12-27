@@ -195,3 +195,40 @@ def test_dashboard_reads_only_recent_kkm_results(logged_in_admin, monkeypatch):
     cache['3']['data'] = {**current, 'online': False}
     page = logged_in_admin.get('/')
     assert 'href="#kkm-problems"' in page.text and 'id="kkm-problems"' in page.text
+
+
+def test_kkm_restore_empty_registry_44_legacy_objects_without_overwriting(app):
+    client = app.test_client()
+    url = '/kkm/api/objects'
+    for page in ('/kkm/', '/kkm/cards'):
+        html = client.get(page).text
+        assert html.count('aria-label="Восстановить из JSON"') == 1
+        assert 'Пока нет объектов ККМ' in html
+        assert 'Реестр ККМ ещё не перенесён' not in html
+    assert client.get(url).json == []
+    legacy = [
+        {'id': f'obj_{i:02}', 'city': f'Example {i}', 'name': 'Synthetic',
+         'address': 'Test street', 'legal_entity': 'Test company',
+         'host': f'192.168.10.{i}', 'port': 50578, 'user': 'Admin',
+         'password': 'synthetic-password', 'atol_subscription': '', 'kkt_sn_manual': ''}
+        for i in range(1, 45)
+    ]
+    assert client.post(url + '/import?restore=1', json=legacy + legacy[:1]).status_code == 400
+    assert client.get(url).json == []
+    restored = client.post(url + '/import?restore=1', json=legacy)
+    assert restored.status_code == 200 and restored.json['count'] == 44
+    response = client.get(url)
+    assert response.headers['X-KKM-Registry-State'] == 'ready'
+    assert len(response.json) == 44
+    assert all('password' not in obj and obj['connection_error'] for obj in response.json)
+    assert 'synthetic-password' not in response.text
+    # If a second administrator or restored file populates the registry,
+    # a stale empty-state button cannot overwrite it.
+    assert client.post(url + '/import?restore=1', json=legacy[:1]).status_code == 409
+    assert len(client.get(url).json) == 44
+    with app.app_context():
+        assert kkm_config.get_object_by_id('obj_01')['password'] == 'synthetic-password'
+        assert not kkm_config.OBJECTS_FILE.exists()
+    app.config['PERMS'] = {P.kkm_read, P.organizations_manage_all}
+    assert 'aria-label="Восстановить из JSON"' not in client.get('/kkm/').text
+    assert client.post(url + '/import?restore=1', json=legacy).status_code == 403

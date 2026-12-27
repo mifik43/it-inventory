@@ -464,6 +464,8 @@ def import_objects():
     if not isinstance(data, list) or not data:
         return jsonify(error="Ожидается непустой массив объектов"), 400
     with edit_objects() as objects:
+        if request.args.get('restore') == '1' and objects:
+            return jsonify(error='Реестр уже содержит объекты; восстановление отменено.'), 409
         old = {obj['id']: obj for obj in objects}
         imported = []
         ids = set()
