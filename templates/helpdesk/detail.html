@@ -59,6 +59,7 @@
             {% endif %}
         </article>
         {% include 'itsm/ticket_hints.html' %}
+{% if itsm_problem_for_ticket is defined %}{% set related_problem = itsm_problem_for_ticket(ticket) %}{% if related_problem %}<p class="small">Связанная проблема: <a href="{{ url_for('itsm_problems.detail', problem_id=related_problem.id) }}">№{{ related_problem.id }} · {{ related_problem.title }}</a></p>{% elif itsm_problem_can_create() %}<p class="small"><a href="{{ url_for('itsm_problems.create', ticket_id=ticket.id) }}">Начать расследование проблемы</a></p>{% endif %}{% endif %}
         <h2 class="h5 mt-4">История заявки</h2>
         <div class="card mb-3">
             {% for event in events %}

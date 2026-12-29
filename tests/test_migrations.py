@@ -917,3 +917,34 @@ def test_platform_catalog_upgrade_preserves_legacy_secret_and_checks_modes(migra
             db.session.commit()
         assert rejected.value.orig.diag.constraint_name == 'ck_marketing_publisher_mode'
         db.session.rollback()
+
+
+def test_problem_management_migration_additive_and_idempotent(migration_database):
+    from datetime import UTC, datetime
+
+    from sqlalchemy.exc import IntegrityError
+
+    import templates.chat.chat_models  # noqa: F401
+    from templates.itsm.problem_models import Problem
+
+    app = migration_database
+    apply_sql_migrations(app)
+    db.session.execute(text('DROP TABLE itsm_problem_incidents, itsm_problems'))
+    db.session.add(Organization(id=101, name='Synthetic problem organization'))
+    db.session.commit()
+    db.session.remove()
+    apply_sql_migrations(app)
+    db.session.remove()
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db.session.add(Problem(organization_id=101, title='Synthetic problem', created_by=1,
+                           updated_by=1, created_at=now, updated_at=now))
+    db.session.commit()
+    db.session.remove()
+    apply_sql_migrations(app)
+    assert Problem.query.one().title == 'Synthetic problem'
+    assert db.session.execute(text("SELECT to_regclass('public.itsm_problem_incidents')")).scalar() is not None
+    row = Problem.query.one()
+    row.status, row.verified_by, row.verified_at = 'resolved', 2, now
+    with pytest.raises(IntegrityError):
+        db.session.commit()  # A verified incident count is required even if NULL.
+    db.session.rollback()

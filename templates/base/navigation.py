@@ -615,6 +615,9 @@ def create_main_menu():
         itsm.add_item(link("bi-person-check", "Жизненный цикл сотрудников", "employee_lifecycle.index",
                            ["employee_lifecycle.index", "employee_lifecycle.detail", "employee_lifecycle.create"], [Permissions.employee_lifecycle_read], "employee_lifecycle"))
     if is_module_enabled("helpdesk") and Permissions.helpdesk_manage in get_current_user_permissions():
+        itsm.add_item(link("bi-bug", "Управление проблемами", "itsm_problems.index",
+                           ["itsm_problems.index", "itsm_problems.detail", "itsm_problems.create", "itsm_problems.edit"],
+                           [Permissions.itsm_problem_read], "itsm"))
         itsm.add_item(link("bi-journal-check", "База решений HelpDesk", "itsm_knowledge.index",
                            ["itsm_knowledge.index", "itsm_knowledge.detail", "itsm_knowledge.create", "itsm_knowledge.edit"],
                            [Permissions.itsm_knowledge_read], "itsm"))

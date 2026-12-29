@@ -131,7 +131,7 @@ jobs:
           if [ "$status" -gt 1 ]; then exit "$status"; fi
           python scripts/check_vulnerability_report.py python "$RUNNER_TEMP/python-vulns.json"
       - name: Check focused lint
-        run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py tests/test_cmdb.py tests/test_employee_lifecycle.py tests/test_itsm_changes.py tests/test_itsm_knowledge_report.py tests/test_recurring_tasks.py tests/test_itsm_workspace.py templates/itsm/workspace.py
+        run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py tests/test_cmdb.py tests/test_employee_lifecycle.py tests/test_itsm_changes.py tests/test_itsm_knowledge_report.py tests/test_recurring_tasks.py tests/test_itsm_workspace.py templates/itsm/workspace.py tests/test_itsm_problems.py templates/itsm/problems.py templates/itsm/problem_models.py
       - name: Run tests (SQLite + isolated PostgreSQL)
         run: |
           # Docker-smoke also verifies pg_dump with the exact server image. If a
@@ -198,6 +198,7 @@ jobs:
           python tests/publication_browser.py
           python tests/marketing_creatives_browser.py
           python tests/workspace_browser.py
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')" python -m pytest -q tests/test_itsm_problems.py -k browser_forms
           python tests/help_browser_smoke.py
   docker-smoke:
     runs-on: ubuntu-latest

@@ -114,7 +114,7 @@ def main():
                 itsm = page.locator('fieldset').filter(has_text='ITSM · Управление сервисами')
                 expect(itsm).to_have_count(1)
                 for name in ('change_read', 'cmdb_read', 'recurring_tasks_read', 'employee_lifecycle_read',
-                             'itsm_knowledge_read', 'itsm_report_read'):
+                             'itsm_knowledge_read', 'itsm_report_read', 'itsm_problem_read', 'itsm_problem_manage', 'itsm_problem_verify'):
                     expect(itsm.locator('#' + name)).to_be_enabled()
                 expect(page.locator('fieldset input[type=checkbox]')).to_have_count(len(Permissions) - len(LEGACY))
                 expect(page.locator('#chat')).to_have_count(0)
@@ -206,6 +206,9 @@ def main():
                 expect(page.locator('#menu-tree a[href="/itsm/workspace/"]')).to_have_attribute('aria-current', 'page')
                 expect(page.get_by_role('heading', name='Заявки HelpDesk')).to_be_visible()
                 expect(page.get_by_role('heading', name='Рабочие задачи')).to_be_visible()
+                page.get_by_role('link', name='Управление проблемами', exact=True).last.click()
+                expect(page.get_by_role('heading', name='Управление проблемами')).to_be_visible()
+                page.goto(url + '/itsm/workspace/')
                 page.set_viewport_size({'width': 390, 'height': 844})
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                 page.set_viewport_size({'width': 1440, 'height': 900})

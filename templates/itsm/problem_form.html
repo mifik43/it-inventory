@@ -1,0 +1,8 @@
+{% extends 'base/base.html' %}
+{% block title %}Карточка проблемы{% endblock %}
+{% block content %}<div class="container py-3"><a href="{{ url_for('itsm_problems.index') }}">← Управление проблемами</a><h1 class="h3 mt-3">{{ 'Редактировать' if problem else 'Новая проблема' }}</h1>
+<form method="post" class="card p-3"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+{% if problem %}<input type="hidden" name="version" value="{{ problem.version }}">{% else %}<label class="form-label">Номер первой заявки HelpDesk<input class="form-control" name="ticket_id" inputmode="numeric" value="{{ initial_ticket or '' }}" required></label>{% endif %}
+<label class="form-label">Название<input class="form-control" name="title" maxlength="160" required value="{{ problem.title if problem else '' }}"></label>
+{% for key, label in [('cause','Первопричина (пока не установлена — оставьте пустым)'),('workaround','Временный способ восстановления'),('prevention','Меры предотвращения повторения и подтверждение внедрения')] %}<label class="form-label mt-2">{{ label }}<textarea class="form-control" name="{{ key }}" maxlength="2000" rows="4">{{ problem[key] if problem else '' }}</textarea></label>{% endfor %}
+<label class="form-check mt-2"><input class="form-check-input" type="checkbox" name="safe_confirmation" value="yes" required> Технический текст составлен вручную, без персональных данных, секретов и закрытой переписки.</label><button class="btn btn-primary align-self-start mt-3">Сохранить</button></form></div>{% endblock %}

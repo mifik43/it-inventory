@@ -97,6 +97,9 @@ class Permissions(enum.Enum):
     itsm_knowledge_manage = 'itsm_knowledge_manage'
     itsm_knowledge_approve = 'itsm_knowledge_approve'
     itsm_report_read = 'itsm_report_read'
+    itsm_problem_read = 'itsm_problem_read'
+    itsm_problem_manage = 'itsm_problem_manage'
+    itsm_problem_verify = 'itsm_problem_verify'
 
 
     # Смены
@@ -256,6 +259,9 @@ class Permissions(enum.Enum):
             Permissions.itsm_knowledge_manage: "Подготовка решений",
             Permissions.itsm_knowledge_approve: "Одобрение решений",
             Permissions.itsm_report_read: "Отчёт руководителя IT",
+            Permissions.itsm_problem_read: "Чтение проблем ITSM",
+            Permissions.itsm_problem_manage: "Расследование проблем ITSM",
+            Permissions.itsm_problem_verify: "Подтверждение устранения проблем ITSM",
 
             Permissions.shifts_read: "Чтение графика смен",
             Permissions.shifts_manage: "Управление графиком смен",
@@ -369,7 +375,7 @@ class Role:
 # РОЛИ ПО УМОЛЧАНИЮ
 # ============================================================
 
-ITSM_RIGHT_NAMES = frozenset({'todo_assigned_work','change_read','change_manage','change_approve','cmdb_read','cmdb_manage','recurring_tasks_read','recurring_tasks_manage','employee_lifecycle_read','employee_lifecycle_manage','employee_lifecycle_approve','itsm_knowledge_read','itsm_knowledge_manage','itsm_knowledge_approve','itsm_report_read'})
+ITSM_RIGHT_NAMES = frozenset({'todo_assigned_work','change_read','change_manage','change_approve','cmdb_read','cmdb_manage','recurring_tasks_read','recurring_tasks_manage','employee_lifecycle_read','employee_lifecycle_manage','employee_lifecycle_approve','itsm_knowledge_read','itsm_knowledge_manage','itsm_knowledge_approve','itsm_report_read','itsm_problem_read','itsm_problem_manage','itsm_problem_verify'})
 
 def create_full_access_role():
     role = Role(id=None, name="SuperAdmin",

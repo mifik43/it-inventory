@@ -8,6 +8,7 @@
   <section class="card support-main" aria-label="Переписка">
     {% if ticket %}<div class="p-3 border-bottom"><div class="desk-line"><h2 class="h5 mb-0">№{{ ticket.id }} · {{ ticket.title }}</h2><a class="small" href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">Карточка заявки →</a></div><div class="small text-muted">{{ ticket.organization.name }} · {{ ticket.requester.display_name if ticket.requester else 'Мониторинг / удалённый пользователь' }}</div><div id="support-status" class="mt-2">{% include 'helpdesk/support_status.html' %}</div></div>
     {% include 'itsm/ticket_hints.html' %}
+{% if itsm_problem_for_ticket is defined %}{% set related_problem = itsm_problem_for_ticket(ticket) %}{% if related_problem %}<p class="small">Связанная проблема: <a href="{{ url_for('itsm_problems.detail', problem_id=related_problem.id) }}">№{{ related_problem.id }} · {{ related_problem.title }}</a></p>{% elif itsm_problem_can_create() %}<p class="small"><a href="{{ url_for('itsm_problems.create', ticket_id=ticket.id) }}">Начать расследование проблемы</a></p>{% endif %}{% endif %}
     <div id="support-messages" class="support-messages" role="log" aria-label="История чата" aria-live="polite">{% include 'helpdesk/support_messages.html' %}</div>
     <div class="border-top p-3">
       <div id="support-update-note" role="status" class="small text-muted mb-2"></div>

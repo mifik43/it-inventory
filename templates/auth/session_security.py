@@ -48,8 +48,8 @@ def enforce_browser_security():
         if request.content_length is not None and request.content_length > request.max_content_length:
             abort(413)
     if request.method == 'POST' and request.blueprint in {
-            'changes', 'cmdb', 'recurring_tasks', 'employee_lifecycle', 'itsm_knowledge'}:
-        limit = {'cmdb': 16 * 1024, 'itsm_knowledge': 48 * 1024}.get(request.blueprint, 64 * 1024)
+            'changes', 'cmdb', 'recurring_tasks', 'employee_lifecycle', 'itsm_knowledge', 'itsm_problems'}:
+        limit = {'cmdb': 16 * 1024, 'itsm_knowledge': 48 * 1024, 'itsm_problems': 48 * 1024}.get(request.blueprint, 64 * 1024)
         request.max_content_length = min(request.max_content_length or limit, limit)
         request.max_form_memory_size = min(request.max_form_memory_size or limit, limit)
         if request.content_length is not None and request.content_length > request.max_content_length:

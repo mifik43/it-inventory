@@ -59,6 +59,8 @@ def available_sections(rights=None):
         keys.add('lifecycle')
     if {P.itsm_knowledge_read, P.helpdesk_manage}.issubset(p) and is_module_enabled('helpdesk'):
         keys.add('knowledge')
+    if {P.itsm_problem_read, P.helpdesk_manage}.issubset(p) and is_module_enabled('helpdesk'):
+        keys.add('problems')
     if P.itsm_report_read in p:
         keys.add('report')
     if {P.devices_read, P.monitoring_read}.issubset(p) and monitor_enabled():
@@ -217,6 +219,7 @@ def index():
     # These links intentionally do not fetch detailed or sensitive records.
     for key, title, icon, endpoint in (
             ('cmdb', 'Карта зависимостей CMDB', 'bi-diagram-3', 'cmdb.index'),
+            ('problems', 'Управление проблемами', 'bi-bug', 'itsm_problems.index'),
             ('knowledge', 'База решений HelpDesk', 'bi-journal-check', 'itsm_knowledge.index'),
             ('report', 'Отчёт руководителя', 'bi-bar-chart-line', 'itsm_report.index'),
             ('health', 'Состояние IT Inventory', 'bi-heart-pulse', 'monitoring.health')):

@@ -39,6 +39,7 @@ GROUPS = (
         P.recurring_tasks_read, P.recurring_tasks_manage,
         P.employee_lifecycle_read, P.employee_lifecycle_manage, P.employee_lifecycle_approve,
         P.itsm_knowledge_read, P.itsm_knowledge_manage, P.itsm_knowledge_approve, P.itsm_report_read,
+        P.itsm_problem_read, P.itsm_problem_manage, P.itsm_problem_verify,
     )),
     ('Сотрудники и графики', (P.shifts_read, P.shifts_manage, P.time_tracking_read, P.time_tracking_manage)),
     ('Маркетинг и публикации', (
@@ -68,6 +69,9 @@ DETAILS = {
     P.itsm_knowledge_read: 'Требуется управление HelpDesk; только внутренняя база решений доступных организаций.',
     P.itsm_knowledge_manage: 'Подготовка проверяемых решений по закрытым заявкам. Чаты и файлы не копируются.',
     P.itsm_knowledge_approve: 'Независимое одобрение решения; автор и редакторы не могут одобрить свой текст. Без доступа заявителей.',
+    P.itsm_problem_read: 'Чтение проблем только совместно с управлением HelpDesk в выбранной организации.',
+    P.itsm_problem_manage: 'Связи инцидентов, первопричины, временные и профилактические меры.',
+    P.itsm_problem_verify: 'Независимая проверка устранения первопричины и закрытия заявок.',
     P.itsm_report_read: 'Агрегированный отчёт только по рабочей области; каждый источник проверяет отдельное право чтения.',
 
     P.todo_submit: 'Создание задач и переписка только по своим задачам в доступной организации; не даёт прав менять статус других задач.',

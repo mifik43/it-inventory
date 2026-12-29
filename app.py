@@ -226,10 +226,11 @@ from templates.changes.routes import changes_bp
 from templates.cmdb.routes import cmdb_bp
 from templates.recurring_tasks.routes import recurring_tasks_bp
 from templates.employee_lifecycle.routes import employee_lifecycle_bp
+from templates.itsm.problems import problems_bp
 from templates.itsm.knowledge import itsm_knowledge_bp
 from templates.itsm.report import itsm_report_bp
 from templates.itsm.workspace import workspace_bp
-for blueprint in (changes_bp, cmdb_bp, recurring_tasks_bp, employee_lifecycle_bp, itsm_knowledge_bp, itsm_report_bp, workspace_bp):
+for blueprint in (changes_bp, cmdb_bp, recurring_tasks_bp, employee_lifecycle_bp, itsm_knowledge_bp, itsm_report_bp, workspace_bp, problems_bp):
     app.register_blueprint(blueprint)
 
 
