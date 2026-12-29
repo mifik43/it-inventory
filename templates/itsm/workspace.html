@@ -3,11 +3,11 @@
 {% block content %}
 <header class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
 <div><h1 class="h3 mb-1">Рабочее пространство IT</h1><p class="text-muted mb-0">{{ scope_name }} · {{ updated }}</p></div>
-<a class="btn btn-outline-primary" href="{{ url_for('itsm_workspace.index') }}"><i class="bi bi-arrow-clockwise"></i> Обновить</a>
+<a class="btn btn-outline-primary" href="{{ url_for('itsm_workspace.index') }}"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Обновить</a>
 </header>
 <div class="row g-3 mb-4">
 {% for c in cards %}<div class="col-12 col-sm-6 col-xl-4"><article class="card h-100 p-3">
-<div class="d-flex justify-content-between align-items-start gap-2"><h2 class="h6 mb-2"><i class="bi {{ c.icon }}"></i> {{ c.title }}</h2>{% if c.count is not none %}<strong class="fs-4">{{ c.count }}</strong>{% endif %}</div>
+<div class="d-flex justify-content-between align-items-start gap-2"><h2 class="h6 mb-2"><i class="bi {{ c.icon }}" aria-hidden="true"></i> {{ c.title }}</h2>{% if c.count is not none %}<strong class="fs-4">{{ c.count }}</strong>{% endif %}</div>
 {% if c.attention is not none %}<p class="small mb-2 {% if c.attention %}text-danger{% else %}text-muted{% endif %}">{{ c.label }}: <strong>{{ c.attention }}</strong></p>{% endif %}
 {% if c.href %}<a class="btn btn-outline-secondary btn-sm align-self-start mt-auto" href="{{ c.href }}">Открыть раздел</a>{% endif %}
 </article></div>{% endfor %}
