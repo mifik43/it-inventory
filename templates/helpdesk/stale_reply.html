@@ -1,0 +1,25 @@
+<section class="card p-3 border-warning mb-3" aria-labelledby="stale-reply-title">
+    <div role="alert">
+        <h2 class="h5" id="stale-reply-title">Черновик не отправлен</h2>
+        <p>Пока вы заполняли форму, заявка изменилась. Ничего из этой отправки не сохранено и уведомления не отправлены. Проверьте историю: ниже сохранён ваш введённый текст, его можно скопировать на актуальную страницу.</p>
+        <a class="btn btn-outline-primary btn-sm mb-3" href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}" target="_blank" rel="noopener">Открыть актуальную заявку (в новой вкладке)</a>
+    </div>
+    {% if stale_draft.status or stale_draft.priority or stale_draft.assignee or stale_draft.minutes %}
+    <dl class="small">
+        {% if stale_draft.status %}<dt>Выбранный статус</dt><dd>{{ stale_draft.status }}</dd>{% endif %}
+        {% if stale_draft.priority %}<dt>Выбранный приоритет</dt><dd>{{ stale_draft.priority }}</dd>{% endif %}
+        {% if stale_draft.assignee %}<dt>Выбранный исполнитель</dt><dd>{{ stale_draft.assignee }}</dd>{% endif %}
+        {% if stale_draft.minutes %}<dt>Добавить минут работы</dt><dd>{{ stale_draft.minutes }}</dd>{% endif %}
+    </dl>
+    {% endif %}
+    {% if stale_draft.comment %}
+    <label class="form-label" for="stale-comment">Неотправленный комментарий</label>
+    <textarea id="stale-comment" class="form-control mb-3" rows="4" readonly>{{ stale_draft.comment }}</textarea>
+    {% endif %}
+    {% if stale_draft.resolution %}
+    <label class="form-label" for="stale-resolution">Неотправленное решение</label>
+    <textarea id="stale-resolution" class="form-control mb-3" rows="4" readonly>{{ stale_draft.resolution }}</textarea>
+    {% endif %}
+    {% if stale_draft.truncated %}<p class="small text-warning">Текст превышает допустимую длину. Здесь показаны только первые 10 000 символов каждого текстового поля.</p>{% endif %}
+    {% if stale_draft.attachments %}<p class="small text-muted mb-0">Вложения не сохранены. Выберите их снова на актуальной странице.</p>{% endif %}
+</section>

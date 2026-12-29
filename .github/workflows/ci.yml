@@ -187,6 +187,7 @@ jobs:
           python tests/cmdb_browser.py
           python tests/document_approvals_browser.py
           python tests/todo_edit_browser.py
+          python tests/helpdesk_stale_reply_browser.py
           python tests/network_map_browser.py
           python tests/helpdesk_sla_browser_smoke.py
           python tests/helpdesk_statistics_browser.py

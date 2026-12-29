@@ -324,7 +324,37 @@ def event_query(ticket):
     return TicketEvent.query.filter_by(ticket_id=ticket.id)
 
 
-def render_ticket(ticket):
+def _stale_reply_draft(ticket):
+    # This is only the caller's unsent, bounded form content, not a stored draft.
+    # Staff-only fields are projected using current rights, never arbitrary IDs.
+    form = request.form
+    comment = form.get('comment', '')
+    draft = {'comment': comment[:10000], 'truncated': len(comment) > 10000,
+             'attachments': any(file.filename for file in request.files.getlist('attachments'))}
+    status = form.get('status', '')
+    if status in STATUSES and (is_staff() or status in ('in_progress', 'closed')):
+        draft['status'] = STATUSES[status]
+    if is_staff():
+        resolution = form.get('resolution', '')
+        draft['resolution'] = resolution[:10000]
+        draft['truncated'] |= len(resolution) > 10000
+        priority = form.get('priority', '')
+        if priority in PRIORITIES:
+            draft['priority'] = PRIORITIES[priority]
+        minutes = form.get('minutes', '')
+        if minutes.isascii() and minutes.isdigit() and len(minutes) <= 4 and int(minutes) <= 1440:
+            draft['minutes'] = minutes
+        if 'assignee_id' in form:
+            value = form.get('assignee_id', '')
+            draft['assignee'] = 'Не назначен' if not value else 'Выбранный исполнитель недоступен'
+            if value.isascii() and value.isdigit() and len(value) <= 10 and 0 < int(value) <= 2147483647:
+                person = staff_for(ticket.organization).filter_by(id=int(value)).first()
+                if person:
+                    draft['assignee'] = person.display_name
+    return draft
+
+
+def render_ticket(ticket, *, stale_draft=None):
     events = event_query(ticket).options(
         joinedload(TicketEvent.author), selectinload(TicketEvent.attachments),
     ).order_by(TicketEvent.id).all()
@@ -333,6 +363,7 @@ def render_ticket(ticket):
         technicians=staff_for(ticket.organization).all() if is_staff() else [],
         has_unread=db.session.scalar(unread_ids().where(TicketEvent.ticket_id == ticket.id)) is not None,
         can_article=is_staff() and can_link('articles', P.articles_manage) and bool(ticket.resolution),
+        stale_draft=stale_draft,
     )
 
 
@@ -345,8 +376,10 @@ def detail(ticket_id):
     latest = event_query(ticket).order_by(TicketEvent.id.desc()).first()
     if request.form.get('version') != str(latest.id):
         db.session.rollback()
-        flash('Заявка уже изменилась. Проверьте историю перед повторной отправкой.', 'warning')
-        return render_ticket(ticket), 409
+        # Recheck visibility after releasing the write lock; never reissue a
+        # fresh event version alongside previously submitted state changes.
+        ticket = ticket_query(ticket_id).first_or_404()
+        return render_ticket(ticket, stale_draft=_stale_reply_draft(ticket)), 409
     try:
         commit_event(ticket, change_ticket(ticket))
     except ValueError as exc:
