@@ -314,7 +314,7 @@ def test_site_permissions_upgrade_preserves_later_revocation():
                                                      'news_manage', 'news_publish_global', 'social_approve', 'social_publish', 'social_accounts_manage',
                                                      'social_analytics', 'social_analytics_manage', 'chat_access',
                                                      'organizations_observe_all', 'organizations_observe_children', 'helpdesk_observe',
-                                                     'kkm_operate', 'kkm_networks_manage', 'todo_submit', 'todo_assigned_work', 'change_read', 'change_manage', 'change_approve', 'cmdb_read', 'cmdb_manage', 'recurring_tasks_read', 'recurring_tasks_manage', 'employee_lifecycle_read', 'employee_lifecycle_manage', 'employee_lifecycle_approve', 'itsm_knowledge_read', 'itsm_knowledge_manage', 'itsm_knowledge_approve', 'itsm_report_read'}
+                                                     'kkm_operate', 'kkm_networks_manage', 'todo_submit', 'todo_assigned_work', 'change_read', 'change_manage', 'change_approve', 'cmdb_read', 'cmdb_manage', 'recurring_tasks_read', 'recurring_tasks_manage', 'employee_lifecycle_read', 'employee_lifecycle_manage', 'employee_lifecycle_approve', 'itsm_knowledge_read', 'itsm_knowledge_manage', 'itsm_knowledge_approve', 'itsm_report_read', 'itsm_problem_read', 'itsm_problem_manage', 'itsm_problem_verify'}
         assert {p.name for p in reader.permissions} == {'sites_read', 'warehouse_read', 'inventory_read', 'chat_access'}
         reader.permissions.clear()
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'audit_view'))
@@ -323,10 +323,11 @@ def test_site_permissions_upgrade_preserves_later_revocation():
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'kkm_operate'))
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'kkm_networks_manage'))
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'todo_submit'))
+        admin.permissions.remove(next(p for p in admin.permissions if p.name == 'itsm_problem_verify'))
         db.session.commit()
         create_roles_tables(db.session)
         assert reader.permissions == []
-        assert {'audit_view', 'social_approve', 'organizations_observe_all', 'kkm_operate', 'kkm_networks_manage', 'todo_submit'}.isdisjoint({p.name for p in admin.permissions})
+        assert {'audit_view', 'social_approve', 'organizations_observe_all', 'kkm_operate', 'kkm_networks_manage', 'todo_submit', 'itsm_problem_verify'}.isdisjoint({p.name for p in admin.permissions})
 
 
 def test_separate_roles_do_not_share_site_management_permissions():
