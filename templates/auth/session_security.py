@@ -24,7 +24,7 @@ def _origin_key(value):
 
 def credential_stamp(user):
     # Cookies are signed, not encrypted: never put the stored password hash in one.
-    message = f'credential:{user.id}:{user.password_hash}'.encode()
+    message = f'credential:{user.id}:{user.password_hash}:{getattr(user, "session_version", 0) or 0}'.encode()
     return hmac.digest(current_app.secret_key.encode(), message, 'sha256').hex()
 
 

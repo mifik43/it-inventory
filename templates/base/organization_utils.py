@@ -28,10 +28,14 @@ def get_user_visible_organizations(user:User):
     return list(orgs)
 
 def get_all_children(org):
-    result = []
-    for child in org.children:
-        result.append(child)
-        result.extend(get_all_children(child))
+    result, seen = [], {org.id}
+    pending = list(org.children)
+    while pending:
+        child = pending.pop()
+        if child.id not in seen:
+            seen.add(child.id)
+            result.append(child)
+            pending.extend(child.children)
     return result
 
 def filter_by_organization(query, model_class, org_id):

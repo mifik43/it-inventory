@@ -14,7 +14,7 @@
                     <div class="card-body">
                         <div class="mb-3">
                             <label for="title" class="form-label">Название *</label>
-                            <select name="organization_id" id="document-organization" class="form-select" onchange="location.href='{{ url_for('documents.create') }}?organization_id='+this.value">
+                            <input name="title" id="title" class="form-control" maxlength="500" required>
                         </div>
                         <div class="mb-3">
                             <label for="description" class="form-label">Описание</label>
@@ -33,10 +33,10 @@
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label class="form-label">Организация</label>
-                                <select name="organization_id" class="form-select">
+                                <select name="organization_id" id="document-organization" class="form-select" required>
                                     <option value="">—</option>
                                     {% for org in organizations %}
-                                    <option value="{{ org.id }}">{{ org.name }}</option>
+                                    <option value="{{ org.id }}" {% if request.args.get("organization_id", type=int) == org.id %}selected{% endif %}>{{ org.name }}</option>
                                     {% endfor %}
                                 </select>
                             </div>
@@ -64,7 +64,7 @@
                                 <select name="responsible_id" class="form-select">
                                     <option value="">— Автор документа —</option>
                                     {% for u in users %}
-                                    <option value="{{ u.id }}">{{ u.full_name or u.username }} ({{ u.username }})</option>
+                                    <option data-org="{{ u.organization_id }}" value="{{ u.id }}">{{ u.full_name or u.username }} ({{ u.username }})</option>
                                     {% endfor %}
                                 </select>
                             </div>
@@ -119,7 +119,7 @@
                     </div>
                     <div class="card-body" id="approversBlock" data-ui="display-none">
                         <div class="mb-3"><label class="form-label">Шаблон согласования по должностям</label>
-                            <select name="route_template_id" class="form-select"><option value="">Выбрать согласующих вручную</option>{% for route in route_templates %}<option value="{{ route.id }}">{{ route.name }}</option>{% endfor %}</select>
+                            <select name="route_template_id" class="form-select"><option value="">Выбрать согласующих вручную</option>{% for route in route_templates %}<option data-org="{{ route.organization_id }}" value="{{ route.id }}">{{ route.name }}</option>{% endfor %}</select>
                             <small class="text-muted">Сотрудник должен быть активным, привязанным к аккаунту и иметь эту должность в организации.</small></div>
                         <label class="form-label">Согласующие (в порядке очереди)</label>
                         <p class="text-muted small">Выберите сотрудников. Документ должен пройти согласование у каждого по очереди.</p>
@@ -129,7 +129,7 @@
                                 <select name="approver_id" class="form-select">
                                     <option value="">Выберите согласующего</option>
                                     {% for u in users %}
-                                    <option value="{{ u.id }}">{{ u.username }}</option>
+                                    <option data-org="{{ u.organization_id }}" value="{{ u.id }}">{{ u.username }}</option>
                                     {% endfor %}
                                 </select>
                                 <button type="button" class="btn btn-outline-danger" onclick="removeApprover(this)">
@@ -161,23 +161,22 @@ document.getElementById('send_to_approval').addEventListener('change', function(
     document.getElementById('approversBlock').style.display = this.checked ? 'block' : 'none';
 });
 
+const documentOrg = document.getElementById('document-organization');
+function filterDocumentPeople() {
+    document.querySelectorAll('option[data-org]').forEach(option => {
+        option.hidden = option.disabled = option.dataset.org !== documentOrg.value;
+        if (option.disabled && option.selected) option.parentElement.value = '';
+    });
+}
+documentOrg.addEventListener('change', filterDocumentPeople);
+filterDocumentPeople();
+
 function addApprover() {
     const list = document.getElementById('approversList');
-    const idx = list.children.length + 1;
-    const html = `
-        <div class="input-group mb-2 approver-row">
-            <span class="input-group-text">${idx}</span>
-            <select name="approver_id" class="form-select">
-                <option value="">Выберите согласующего</option>
-                {% for u in users %}
-                <option value="{{ u.id }}">{{ u.full_name or u.username }} ({{ u.username }})</option>
-                {% endfor %}
-            </select>
-            <button type="button" class="btn btn-outline-danger" onclick="removeApprover(this)">
-                <i class="bi bi-x"></i>
-            </button>
-        </div>`;
-    list.insertAdjacentHTML('beforeend', html);
+    const row = list.firstElementChild.cloneNode(true);
+    row.querySelector('select').value = '';
+    row.querySelector('span').textContent = list.children.length + 1;
+    list.appendChild(row);
 }
 
 function removeApprover(btn) {

@@ -613,13 +613,16 @@ def test_room_owner_transfer_is_limited_to_owner(chat):
     assert outsider.post(endpoint, json={'user_id':2}).status_code == 403
 
 
-def test_any_authenticated_user_can_join_public_room(chat):
+def test_public_room_discovery_and_join_require_same_organization(chat):
     app, _ = chat
     owner, outsider = [signed_in(app, uid) for uid in (1, 3)]
     room = owner.post('/chat/api/rooms', json={'name':'Общий','is_group':True,'is_private':False}).json['id']
-    assert room in [r['id'] for r in outsider.get('/chat/api/rooms').json]
-    assert outsider.post(f'/chat/api/rooms/{room}/join', json={}).status_code == 200
-    assert outsider.get(f'/chat/api/rooms/{room}/messages').status_code == 200
+    colleague = signed_in(app, 2)
+    assert room in [r['id'] for r in colleague.get('/chat/api/rooms').json]
+    assert colleague.post(f'/chat/api/rooms/{room}/join', json={}).status_code == 200
+    assert room not in [r['id'] for r in outsider.get('/chat/api/rooms').json]
+    assert outsider.post(f'/chat/api/rooms/{room}/join', json={}).status_code == 404
+    assert outsider.get(f'/chat/api/rooms/{room}/messages').status_code in (403, 404)
 
 
 def test_room_list_is_ordered_by_latest_message(chat):

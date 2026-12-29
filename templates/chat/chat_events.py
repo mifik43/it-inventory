@@ -1,9 +1,20 @@
 """Authenticated chat refresh and WebRTC signaling events."""
 
+from flask import session
 from flask_socketio import join_room, emit
 from templates.base.requirements import get_current_user
 
 _socketio_ref = None
+
+
+def disconnect_user(user_id, token=None):
+    """Stop delivery to sockets authenticated before a credential or ACL change."""
+    if _socketio_ref is None:
+        return
+    server = _socketio_ref.server
+    room = f'browser_{token}' if token else f'user_{user_id}'
+    for sid, _ in list(server.manager.get_participants('/', room)):
+        server.disconnect(sid, namespace='/')
 
 
 def register_chat_handlers(socketio):
@@ -17,6 +28,8 @@ def register_chat_handlers(socketio):
         if not user or not user.is_active or applicant_only():
             return False
         join_room(f"user_{user.id}")
+        if session.get("browser_token"):
+            join_room(f"browser_{session['browser_token']}")
 
     @socketio.on("rtc_join")
     def rtc_join(data):
@@ -26,6 +39,8 @@ def register_chat_handlers(socketio):
         from .chat_permissions import user_can_access_room
 
         user = get_current_user()
+        if not isinstance(data, dict):
+            return {"ok": False}
         try:
             room_id = int((data or {}).get("room_id"))
         except (TypeError, ValueError):

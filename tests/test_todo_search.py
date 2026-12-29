@@ -166,3 +166,42 @@ def test_task_lifecycle_and_overdue_dates(todo_app):
     assert client.post(f'/delete_todo/{tid}').status_code == 302
     with app.app_context():
         assert db.session.get(Todo, tid) is None
+
+
+def test_comments_respect_task_scope_and_validate_input(todo_app):
+    from models import TodoComment
+
+    app, client = todo_app
+    with app.app_context():
+        db.session.add_all([Organization(id=2, name='Другой филиал'),
+                            Todo(id=10, title='Чужая задача', organization_id=2)])
+        db.session.commit()
+    assert client.post('/todo/10', data={'body': 'Чужой комментарий'}).status_code == 404
+    assert client.post('/todo/1', data={'body': '   '}).status_code == 200
+    response = client.post('/todo/1', data={'body': '<b>Готово</b>'}, follow_redirects=True)
+    assert response.status_code == 200
+    assert '&lt;b&gt;Готово&lt;/b&gt;' in response.text
+    assert 'operator' in response.text
+    with app.app_context():
+        assert TodoComment.query.count() == 1
+        assert TodoComment.query.one().author_id == 1
+
+
+def test_task_start_date_is_saved_and_invalid_date_rejected(todo_app):
+    app, client = todo_app
+    grant_task_role(app, P.todo_read, P.todo_manage)
+    response = client.post('/edit_todo/1', data={
+        'title': 'Задача', 'status': 'новая', 'priority': 'средний',
+        'organization_id': '1', 'start_date': '2026-12-29',
+    })
+    assert response.status_code == 302
+    with app.app_context():
+        assert db.session.get(Todo, 1).start_date == date(2026, 12, 29)
+    assert '29.12.2026' in client.get('/todo/1').text
+    response = client.post('/edit_todo/1', data={
+        'title': 'Задача', 'status': 'новая', 'priority': 'средний',
+        'organization_id': '1', 'start_date': 'invalid',
+    })
+    assert response.status_code == 200
+    with app.app_context():
+        assert db.session.get(Todo, 1).start_date == date(2026, 12, 29)

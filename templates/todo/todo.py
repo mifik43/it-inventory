@@ -6,10 +6,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
 from logger import logger
-from models import Todo
+from models import Todo, TodoComment
 from templates.base.database_helper import db
 from templates.base.organization_utils import ALL_ORGANIZATIONS, selected_organization_scope
-from templates.base.requirements import get_current_user_permissions, permissions_required
+from templates.base.requirements import get_current_user, get_current_user_permissions, permissions_required
 from templates.roles.permissions import Permissions
 from templates.sites.scope import sites_for_records
 from templates.todo.scope import search_tasks, selected_tasks
@@ -91,10 +91,12 @@ def task_form(task=None, *, site=None):
         status = request.form.get('status', 'новая')
         priority = request.form.get('priority', 'средний')
         due = request.form.get('due_date', '').strip()
+        start = request.form.get('start_date', '').strip()
         if status not in STATUSES or priority not in PRIORITIES:
             abort(400, description='Проверьте статус и приоритет задачи.')
         try:
             due_date = datetime.strptime(due, '%Y-%m-%d').date() if due else None
+            start_date = datetime.strptime(start, '%Y-%m-%d').date() if start else None
         except ValueError:
             flash('Неверный формат даты.', 'error')
         else:
@@ -107,6 +109,7 @@ def task_form(task=None, *, site=None):
                 record.description = request.form.get('description', '')
                 record.priority = priority
                 record.due_date = due_date
+                record.start_date = start_date
                 _set_status(record, status)
                 db.session.add(record)
                 if site is not None:
@@ -165,3 +168,19 @@ def reopen_todo(todo_id):
 @permissions_required(Permissions.todo_read)
 def toggle_completed():
     return redirect(url_for('todo.todo', show_completed=request.args.get('show_completed', 'false')))
+
+
+@bluprint_todo_routes.route('/todo/<int:todo_id>', methods=['GET', 'POST'])
+@permissions_required(Permissions.todo_read)
+def detail(todo_id):
+    task = selected_tasks().filter_by(id=todo_id).first_or_404()
+    if request.method == 'POST':
+        body = request.form.get('body', '').strip()
+        if not body or len(body) > 5000:
+            flash('Введите комментарий длиной от 1 до 5000 символов.', 'error')
+        else:
+            db.session.add(TodoComment(task=task, author=get_current_user(), body=body))
+            if _commit('Комментарий добавлен.'):
+                return redirect(url_for('todo.detail', todo_id=task.id))
+    return render_template('todo/detail.html', task=task,
+                           can_manage=Permissions.todo_manage in get_current_user_permissions())

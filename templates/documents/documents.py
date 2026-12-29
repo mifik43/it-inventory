@@ -1,8 +1,10 @@
+from templates.auth import delegation
+from werkzeug.exceptions import HTTPException
 from pathlib import Path
 import uuid
 from datetime import datetime, timedelta
 from flask import (Blueprint, render_template, request, redirect, url_for,
-                   flash, jsonify, send_file, session, current_app)
+                   flash, jsonify, send_file, abort, current_app)
 from werkzeug.utils import secure_filename
 from sqlalchemy import desc, or_, and_, func
 from templates.base.database_helper import db
@@ -102,73 +104,49 @@ def notify_current_approver(route, document):
                     f'Требуется согласовать документ «{document.title}»')
 
 
+def scoped(query, column):
+    if delegation.global_scope():
+        return query
+    return query.filter(column.in_(delegation.organizations().with_entities(Organization.id)))
+
+
+def visible_documents(user):
+    if not user or not {Permissions.documents_read, Permissions.documents_manage,
+                        Permissions.documents_approve}.intersection(get_current_user_permissions()):
+        return Document.query.filter(False)
+    query = scoped(Document.query, Document.organization_id)
+    if {Permissions.documents_read, Permissions.documents_manage}.intersection(get_current_user_permissions()):
+        return query
+    assigned = db.session.query(DocumentApprovalRoute.document_id).join(
+        DocumentApprovalStep, DocumentApprovalStep.route_id == DocumentApprovalRoute.id
+    ).filter(DocumentApprovalStep.approver_id == user.id)
+    return query.filter(Document.id.in_(assigned))
+
+
 def can_view_document(doc, user):
-    """Проверка прав просмотра."""
-    if not user:
-        return False
-    # Суперадмин и админ — видят всё
-    if session.get('role') in ('admin', 'superadmin'):
-        return True
-    # Автор
-    if doc.author_id == user.id:
-        return True
-    # Ответственный
-    if doc.responsible_id and doc.responsible_id == user.id:
-        return True
-    # Согласующий в маршруте
-    for route in doc.approval_routes:
-        for step in route.steps:
-            if step.approver_id == user.id:
-                return True
-    # Своя организация
-    if doc.organization_id and user.organization_id == doc.organization_id:
-        return True
-    return False
+    return visible_documents(user).filter_by(id=doc.id).first() is not None
 
 
 def can_edit_document(doc, user):
-    """Проверка прав редактирования."""
-    if not user:
-        return False
-    if session.get('role') in ('admin', 'superadmin'):
-        return True
-    if doc.author_id == user.id or (doc.responsible_id and doc.responsible_id == user.id):
-        # Редактировать можно только в статусе черновика или после отклонения
-        if doc.status in ('draft', 'rejected'):
-            return True
-    return False
+    return (Permissions.documents_manage in get_current_user_permissions()
+            and (user.id in (doc.author_id, doc.responsible_id) or delegation.global_scope())
+            and can_view_document(doc, user) and doc.status in ('draft', 'rejected'))
 
 
-# ========== МАРШРУТЫ ==========
+def validate_people(org_id, ids):
+    ids = set(ids)
+    if ids and User.query.filter(User.is_active.is_(True), User.organization_id == org_id,
+                                 User.id.in_(ids)).count() != len(ids):
+        abort(403)
 
-def visible_documents(user):
-    role = session.get('role')
-    query = Document.query
 
-    # Фильтр по видимости
-    if role not in ('admin', 'superadmin'):
-        # Документы автора, ответственного, своей организации или где я согласующий
-        subq = db.session.query(DocumentApprovalStep.route_id).join(
-            DocumentApprovalRoute,
-            DocumentApprovalStep.route_id == DocumentApprovalRoute.id
-        ).filter(DocumentApprovalStep.approver_id == user.id)
-
-        subq_docs = db.session.query(DocumentApprovalRoute.document_id).filter(
-            DocumentApprovalRoute.id.in_(subq)
-        )
-
-        query = query.filter(or_(
-            Document.author_id == user.id,
-            Document.responsible_id == user.id,
-            and_(Document.organization_id.isnot(None), Document.organization_id == user.organization_id),
-            Document.id.in_(subq_docs),
-        ))
-
-    return query
+def visible_ids():
+    return visible_documents(get_current_user()).with_entities(Document.id)
 
 
 @bluprint_documents.route('/')
 @login_required
+@permissions_required([Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve])
 def index():
     """Список документов с фильтрами."""
     user = get_current_user()
@@ -217,14 +195,14 @@ def index():
     documents = query.order_by(desc(Document.updated_at)).all()
 
     categories = DocumentCategory.query.order_by(DocumentCategory.name).all()
-    organizations = Organization.query.order_by(Organization.name).all()
+    organizations = delegation.organizations().order_by(Organization.name).all()
 
     # Счётчики
     counters = {
-        'total': Document.query.count(),
-        'on_approval': Document.query.filter_by(status='on_approval').count(),
-        'approved': Document.query.filter_by(status='approved').count(),
-        'my_drafts': Document.query.filter_by(author_id=user.id, status='draft').count(),
+        'total': visible_documents(user).count(),
+        'on_approval': visible_documents(user).filter_by(status='on_approval').count(),
+        'approved': visible_documents(user).filter_by(status='approved').count(),
+        'my_drafts': visible_documents(user).filter_by(author_id=user.id, status='draft').count(),
     }
 
     # Счётчик «ждут моего согласования»
@@ -234,6 +212,7 @@ def index():
     ).filter(
         DocumentApprovalStep.approver_id == user.id,
         DocumentApprovalStep.status == 'pending',
+        DocumentApprovalRoute.document_id.in_(visible_ids()),
         DocumentApprovalRoute.status == 'active',
     ).count()
     counters['for_me'] = my_pending
@@ -256,32 +235,37 @@ def index():
 
 @bluprint_documents.route('/create', methods=['GET', 'POST'])
 @login_required
+@permissions_required([Permissions.documents_manage])
 def create():
     """Создание документа (с загрузкой первой версии)."""
     user = get_current_user()
 
     if request.method == 'POST':
         title = request.form.get('title', '').strip()
-        if not title:
-            flash('Название обязательно', 'error')
+        if not title or len(title) > 500:
+            flash('Укажите название до 500 символов', 'error')
             return redirect(url_for('documents.create'))
 
         if 'file' not in request.files or not request.files['file'].filename:
             flash('Прикрепите файл документа', 'error')
             return redirect(url_for('documents.create'))
 
+        org = request.form.get('organization_id', type=int)
+        if not org or not delegation.organizations().filter_by(id=org).first():
+            abort(403)
+        responsible = request.form.get('responsible_id', type=int)
+        validate_people(org, [responsible] if responsible else [])
+        info = None
         try:
             # Создаём документ
             category_id = request.form.get('category_id')
-            org_id = request.form.get('organization_id')
-            responsible_id = request.form.get('responsible_id')
 
             doc = Document(
                 title=title,
                 description=request.form.get('description', '').strip(),
                 category_id=int(category_id) if category_id and category_id.isdigit() else None,
-                organization_id=int(org_id) if org_id and org_id.isdigit() else None,
-                responsible_id=int(responsible_id) if responsible_id and responsible_id.isdigit() else None,
+                organization_id=org,
+                responsible_id=responsible,
                 author_id=user.id,
                 status='draft',
                 document_number=request.form.get('document_number', '').strip(),
@@ -320,9 +304,11 @@ def create():
             # Если выбрана опция «сразу на согласование» — создаём маршрут
             if request.form.get('send_to_approval') == 'on':
                 template_id = request.form.get('route_template_id', type=int)
-                template = DocumentRouteTemplate.query.filter_by(
+                template = scoped(DocumentRouteTemplate.query, DocumentRouteTemplate.organization_id).filter_by(
                     id=template_id, organization_id=doc.organization_id
                 ).first() if template_id and doc.organization_id else None
+                if template_id and not template:
+                    abort(403)
                 route_steps = []
                 if template:
                     for template_step in template.steps.order_by(DocumentRouteTemplateStep.order_index).all():
@@ -336,6 +322,7 @@ def create():
                 else:
                     approvers = request.form.getlist('approver_id')
                     route_steps = [(int(a), None, 3) for a in approvers if a and a.isdigit()]
+                validate_people(doc.organization_id, [item[0] for item in route_steps])
                 if route_steps:
                     route = DocumentApprovalRoute(
                         document_id=doc.id,
@@ -360,19 +347,23 @@ def create():
                                f'Согласующие: {len(route_steps)} чел.')
 
             db.session.commit()
-            flash('Документ создан', 'success')
-            return redirect(url_for('documents.view', doc_id=doc.id))
 
-        except Exception as e:
+        except Exception as error:
             db.session.rollback()
-            flash(f'Ошибка при создании: {str(e)}', 'error')
+            if info:
+                document_path(info['filepath']).unlink(missing_ok=True)
+            if isinstance(error, HTTPException):
+                raise
+            flash('Ошибка при создании документа', 'error')
             return redirect(url_for('documents.create'))
 
+        flash('Документ создан', 'success')
+        return redirect(url_for('documents.view', doc_id=doc.id))
+
     categories = DocumentCategory.query.order_by(DocumentCategory.name).all()
-    organizations = Organization.query.order_by(Organization.name).all()
-    users = User.query.filter_by(is_active=True).order_by(User.username).all()
-    org_id = request.args.get('organization_id', type=int)
-    route_templates = DocumentRouteTemplate.query.filter_by(organization_id=org_id).all() if org_id else []
+    organizations = delegation.organizations().order_by(Organization.name).all()
+    users = delegation.users().filter_by(is_active=True).order_by(User.username).all()
+    route_templates = scoped(DocumentRouteTemplate.query, DocumentRouteTemplate.organization_id).all()
     return render_template('documents/create.html',
                            categories=categories,
                            organizations=organizations,
@@ -382,13 +373,14 @@ def create():
 
 @bluprint_documents.route('/view/<int:doc_id>')
 @login_required
+@permissions_required([Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve])
 def view(doc_id):
     """Карточка документа."""
-    doc = Document.query.get_or_404(doc_id)
+    doc = visible_documents(get_current_user()).filter_by(id=doc_id).first_or_404()
     user = get_current_user()
 
-    users = User.query.filter_by(is_active=True).order_by(User.username).all()
-    
+    users = delegation.users().filter_by(is_active=True, organization_id=doc.organization_id).order_by(User.username).all()
+
     if not can_view_document(doc, user):
         flash('Нет доступа к этому документу', 'error')
         return redirect(url_for('documents.index'))
@@ -408,7 +400,7 @@ def view(doc_id):
     can_approve = False
     if active_route and doc.status == 'on_approval':
         current_step = next((s for s in route_steps if s.status == 'pending'), None)
-        if current_step and current_step.approver_id == user.id:
+        if current_step and current_step.approver_id == user.id and Permissions.documents_approve in get_current_user_permissions():
             can_approve = True
 
     can_edit = can_edit_document(doc, user)
@@ -431,9 +423,10 @@ def view(doc_id):
 
 @bluprint_documents.route('/view/<int:doc_id>/download/<int:version_id>')
 @login_required
+@permissions_required([Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve])
 def download(doc_id, version_id):
     """Скачивание версии документа."""
-    doc = Document.query.get_or_404(doc_id)
+    doc = visible_documents(get_current_user()).filter_by(id=doc_id).first_or_404()
     user = get_current_user()
     if not can_view_document(doc, user):
         flash('Нет доступа', 'error')
@@ -454,9 +447,10 @@ def download(doc_id, version_id):
 
 @bluprint_documents.route('/view/<int:doc_id>/upload', methods=['POST'])
 @login_required
+@permissions_required([Permissions.documents_manage])
 def upload_version(doc_id):
     """Загрузка новой версии."""
-    doc = Document.query.get_or_404(doc_id)
+    doc = visible_documents(get_current_user()).filter_by(id=doc_id).first_or_404()
     user = get_current_user()
     if not can_edit_document(doc, user):
         flash('Нет прав загружать версии', 'error')
@@ -499,9 +493,10 @@ def upload_version(doc_id):
 
 @bluprint_documents.route('/view/<int:doc_id>/comment', methods=['POST'])
 @login_required
+@permissions_required([Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve])
 def add_comment(doc_id):
     """Добавление комментария."""
-    doc = Document.query.get_or_404(doc_id)
+    doc = visible_documents(get_current_user()).filter_by(id=doc_id).first_or_404()
     user = get_current_user()
     if not can_view_document(doc, user):
         flash('Нет доступа', 'error')
@@ -515,6 +510,8 @@ def add_comment(doc_id):
     parent_id = request.form.get('parent_id')
     parent_id = int(parent_id) if parent_id and parent_id.isdigit() else None
 
+    if parent_id and not DocumentComment.query.filter_by(id=parent_id, document_id=doc.id).first():
+        abort(404)
     comment = DocumentComment(
         document_id=doc.id,
         user_id=user.id,
@@ -532,9 +529,10 @@ def add_comment(doc_id):
 
 @bluprint_documents.route('/view/<int:doc_id>/approval/create', methods=['POST'])
 @login_required
+@permissions_required([Permissions.documents_manage])
 def create_approval_route(doc_id):
     """Отправка документа на согласование."""
-    doc = Document.query.get_or_404(doc_id)
+    doc = visible_documents(get_current_user()).filter_by(id=doc_id).first_or_404()
     user = get_current_user()
 
     if not can_edit_document(doc, user):
@@ -548,6 +546,7 @@ def create_approval_route(doc_id):
     approvers = request.form.getlist('approver_id')
     approvers = [int(a) for a in approvers if a and a.isdigit()]
 
+    validate_people(doc.organization_id, approvers)
     if not approvers:
         flash('Выберите хотя бы одного согласующего', 'error')
         return redirect(url_for('documents.view', doc_id=doc_id))
@@ -591,8 +590,12 @@ def create_approval_route(doc_id):
 @permissions_required([Permissions.documents_approve])
 def decide_step(doc_id, step_id):
     """Решение по шагу согласования (одобрить/отклонить)."""
-    doc = Document.query.get_or_404(doc_id)
+    doc = visible_documents(get_current_user()).filter_by(id=doc_id).first_or_404()
+    db.session.refresh(doc, with_for_update=True)
     step = DocumentApprovalStep.query.get_or_404(step_id)
+    first = step.route.steps.filter_by(status='pending').order_by(DocumentApprovalStep.order_index).first()
+    if doc.status != 'on_approval' or step.route.status != 'active' or first != step:
+        abort(409)
     user = get_current_user()
 
     if step.route.document_id != doc.id:
@@ -649,9 +652,10 @@ def decide_step(doc_id, step_id):
 
 @bluprint_documents.route('/view/<int:doc_id>/archive', methods=['POST'])
 @login_required
+@permissions_required([Permissions.documents_manage])
 def archive(doc_id):
     """Отправка документа в архив."""
-    doc = Document.query.get_or_404(doc_id)
+    doc = visible_documents(get_current_user()).filter_by(id=doc_id).first_or_404()
     user = get_current_user()
     if not can_edit_document(doc, user):
         flash('Нет прав', 'error')
@@ -666,12 +670,13 @@ def archive(doc_id):
 
 @bluprint_documents.route('/view/<int:doc_id>/delete', methods=['POST'])
 @login_required
+@permissions_required([Permissions.documents_manage])
 def delete(doc_id):
     """Удаление документа."""
-    doc = Document.query.get_or_404(doc_id)
+    doc = visible_documents(get_current_user()).filter_by(id=doc_id).first_or_404()
     user = get_current_user()
 
-    if session.get('role') not in ('admin', 'superadmin') and doc.author_id != user.id:
+    if not can_edit_document(doc, user) or (doc.author_id != user.id and not delegation.global_scope()):
         flash('Нет прав на удаление', 'error')
         return redirect(url_for('documents.view', doc_id=doc_id))
 
@@ -692,6 +697,7 @@ def delete(doc_id):
 
 @bluprint_documents.route('/my-approvals')
 @login_required
+@permissions_required([Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve])
 def my_approvals():
     """Документы, ожидающие моего согласования."""
     user = get_current_user()
@@ -699,6 +705,7 @@ def my_approvals():
     steps = DocumentApprovalStep.query.filter_by(
         approver_id=user.id, status='pending'
     ).join(DocumentApprovalRoute).filter(
+        DocumentApprovalRoute.document_id.in_(visible_ids()),
         DocumentApprovalRoute.status == 'active'
     ).order_by(DocumentApprovalStep.created_at).all()
 
@@ -708,17 +715,19 @@ def my_approvals():
 
 @bluprint_documents.route('/notifications')
 @login_required
+@permissions_required([Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve])
 def notifications():
     user = get_current_user()
-    rows = DocumentNotification.query.filter_by(user_id=user.id).order_by(
+    rows = DocumentNotification.query.filter(DocumentNotification.document_id.in_(visible_ids())).filter_by(user_id=user.id).order_by(
         DocumentNotification.created_at.desc()).limit(100).all()
     return render_template('documents/notifications.html', notifications=rows)
 
 
 @bluprint_documents.route('/notifications/<int:notification_id>/read', methods=['POST'])
 @login_required
+@permissions_required([Permissions.documents_read, Permissions.documents_manage, Permissions.documents_approve])
 def read_notification(notification_id):
-    notification = DocumentNotification.query.filter_by(
+    notification = DocumentNotification.query.filter(DocumentNotification.document_id.in_(visible_ids())).filter_by(
         id=notification_id, user_id=get_current_user().id).first_or_404()
     notification.read_at = datetime.utcnow()
     db.session.commit()
@@ -729,13 +738,13 @@ def read_notification(notification_id):
 @login_required
 @permissions_required([Permissions.documents_manage])
 def route_templates():
-    organizations = Organization.query.order_by(Organization.name).all()
+    organizations = delegation.organizations().order_by(Organization.name).all()
     if request.method == 'POST':
         org_id = request.form.get('organization_id', type=int)
         name = request.form.get('name', '').strip()
         positions = request.form.getlist('position[]')
         deadlines = request.form.getlist('deadline_days[]')
-        if not Organization.query.get(org_id) or not name:
+        if not delegation.organizations().filter_by(id=org_id).first() or not name:
             flash('Выберите организацию и укажите название маршрута', 'error')
             return redirect(url_for('documents.route_templates'))
         steps = []
@@ -764,5 +773,5 @@ def route_templates():
         db.session.commit()
         flash('Шаблон маршрута сохранён', 'success')
         return redirect(url_for('documents.route_templates'))
-    templates = DocumentRouteTemplate.query.order_by(DocumentRouteTemplate.created_at.desc()).all()
+    templates = scoped(DocumentRouteTemplate.query, DocumentRouteTemplate.organization_id).order_by(DocumentRouteTemplate.created_at.desc()).all()
     return render_template('documents/routes.html', organizations=organizations, templates=templates)

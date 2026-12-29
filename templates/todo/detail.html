@@ -1,0 +1,26 @@
+{% extends "base/base.html" %}
+{% block content %}
+<div class="container">
+    <a href="{{ url_for('todo.todo', show_completed='true') }}">← К списку задач</a>
+    <div class="d-flex justify-content-between align-items-center mt-3">
+        <h1 class="h3">{{ task.title }}</h1>
+        {% if can_manage %}<a class="btn btn-outline-primary" href="{{ url_for('todo.edit_todo', todo_id=task.id) }}">Редактировать</a>{% endif %}
+    </div>
+    <p style="white-space: pre-wrap">{{ task.description or 'Описание отсутствует' }}</p>
+    <p>Статус: {{ task.status }} · Приоритет: {{ task.priority }}</p>
+    <p>Начало задачи: {{ task.start_date.strftime('%d.%m.%Y') if task.start_date else 'не указано' }} · Срок выполнения: {{ task.due_date.strftime('%d.%m.%Y') if task.due_date else 'не указан' }}</p>
+    <h2 class="h5 mt-4">Комментарии</h2>
+    {% for comment in task.comments %}
+    <div class="card mb-2"><div class="card-body">
+        <strong>{{ comment.author.display_name if comment.author else 'Удалённый пользователь' }}</strong>
+        <small class="text-muted">{{ comment.created_at.strftime('%d.%m.%Y %H:%M') }}</small>
+        <div style="white-space: pre-wrap">{{ comment.body }}</div>
+    </div></div>
+    {% else %}<p class="text-muted">Комментариев пока нет.</p>{% endfor %}
+    <form method="post">
+        <label for="body" class="form-label">Добавить комментарий</label>
+        <textarea class="form-control" id="body" name="body" rows="3" required maxlength="5000">{{ request.form.get('body', '') }}</textarea>
+        <button class="btn btn-primary mt-2" type="submit">Отправить</button>
+    </form>
+</div>
+{% endblock %}

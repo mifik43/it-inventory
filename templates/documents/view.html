@@ -362,31 +362,12 @@
 </div>
 
 <script>
-const allUsers = [
-    {% for u in users if users is defined %}
-    { id: {{ u.id }}, name: "{{ u.username }}" },
-    {% endfor %}
-];
-
-function usersOptionsHtml() {
-    return allUsers.map(u => `<option value="${u.id}">${u.name}</option>`).join('');
-}
-
 function addApprover2() {
     const list = document.getElementById('approversList2');
-    const idx = list.children.length + 1;
-    const html = `
-        <div class="input-group mb-2 approver-row2">
-            <span class="input-group-text">${idx}</span>
-            <select name="approver_id" class="form-select">
-                <option value="">Выберите сотрудника</option>
-                ${usersOptionsHtml()}
-            </select>
-            <button type="button" class="btn btn-outline-danger" onclick="removeApprover2(this)">
-                <i class="bi bi-x"></i>
-            </button>
-        </div>`;
-    list.insertAdjacentHTML('beforeend', html);
+    const row = list.firstElementChild.cloneNode(true);
+    row.querySelector('select').value = '';
+    row.querySelector('span').textContent = list.children.length + 1;
+    list.appendChild(row);
 }
 
 function removeApprover2(btn) {

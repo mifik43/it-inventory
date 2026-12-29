@@ -43,6 +43,11 @@
                 </select>
             </div>
             <div class="col-md-6">
+                <label for="start_date" class="form-label">Начало задачи</label>
+                <input type="date" class="form-control" id="start_date" name="start_date"
+                       value="{{ request.form.get('start_date', task.start_date.isoformat() if task and task.start_date else '') }}">
+            </div>
+            <div class="col-md-6">
                 <label for="due_date" class="form-label">Срок выполнения</label>
                 <input type="date" class="form-control" id="due_date" name="due_date"
                        value="{{ request.form.get('due_date', task.due_date.isoformat() if task and task.due_date else '') }}">

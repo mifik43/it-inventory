@@ -137,6 +137,7 @@
                                     <th>Статус</th>
                                     <th>Приоритет</th>
                                     <th>Организация</th>
+                                    <th>Начало задачи</th>
                                     <th>Срок выполнения</th>
                                     <th>Дата создания</th>
                                     {% if can_manage %}<th>Действия</th>{% endif %}
@@ -156,7 +157,7 @@
                                         <div class="d-flex align-items-start">
                                             <div>
                                                 <strong class="{% if task.is_completed %}text-decoration-line-through text-muted{% endif %}">
-                                                    {{ task.title }}
+                                                    <a href="{{ url_for('todo.detail', todo_id=task.id) }}">{{ task.title }}</a>
                                                 </strong>
                                                 {% if task.description %}
                                                     <br><small class="text-muted">{{ task.description[:100] }}{% if task.description|length > 100 %}...{% endif %}</small>
@@ -194,6 +195,7 @@
                                         <a class="d-block small" href="{{ url_for('sites.detail', site_id=site.id, _anchor='todo') }}">{{ site.name }}</a>
                                         {% endfor %}
                                     </td>
+                                    <td>{{ task.start_date.strftime('%d.%m.%Y') if task.start_date else '—' }}</td>
                                     <td>
                                         {% if task.due_date and task.due_date < today and not task.is_completed %}
                                             <span class="text-danger" title="Просрочено">

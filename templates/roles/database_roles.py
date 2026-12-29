@@ -220,16 +220,6 @@ def create_roles_tables(db):
 
     flask_db.metadata.create_all(bind=bind)
     _ensure_permissions(db)
-    cross_org_permission = _permission_model_for(permissions.Permissions.chat_cross_org_members, db)
-    previous_permission = db.scalars(
-        select(ORMPermission).filter_by(name=permissions.Permissions.organizations_manage_all.value)
-    ).first()
-    if previous_permission is not None:
-        admin_roles = db.scalars(
-            select(ORMRole).join(ORMRole.permissions).where(ORMPermission.name == previous_permission.name)
-        ).all()
-        for admin_role in admin_roles:
-            if cross_org_permission not in admin_role.permissions:
-                admin_role.permissions.append(cross_org_permission)
+    # Explicit grants and revocations of chat_cross_org_members survive restarts.
     init_default_admin_role(db)
     seed_applicant_role(db)

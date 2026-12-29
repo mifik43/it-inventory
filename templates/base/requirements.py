@@ -3,7 +3,7 @@ from flask import flash, redirect, url_for, session, abort, request, g
 from hmac import compare_digest
 from templates.auth.session_security import credential_stamp
 from templates.base.database_helper import db
-from models import User
+from models import BrowserSession, User
 import inspect
 
 from logger import logger
@@ -17,7 +17,10 @@ def get_current_user():
         return g._cached_user
     user_id = session.get('user_id')
     user = User.query.get(int(user_id)) if user_id else None
+    token = session.get('browser_token')
     if user_id and (not user or not user.is_active or (
+        token and not BrowserSession.query.filter_by(token=token, user_id=user.id).first()
+    ) or (
         not compare_digest(session.get('credential_stamp', ''), credential_stamp(user))
     )):
         session.clear()

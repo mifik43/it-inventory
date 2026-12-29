@@ -6,11 +6,13 @@ import os
 from PIL import Image, UnidentifiedImageError
 from werkzeug.security import check_password_hash
 from templates.base.database_helper import db
-from models import User, Role, UserRole, Organization
+from models import BrowserSession, User, Role, UserRole, Organization
 from templates.base.requirements import login_required, get_current_user, permissions_required
 from templates.roles.permissions import Permissions, Role as PermRole
 from templates.roles.database_roles import read_roles_for_user
 from .throttle import reserve_attempt
+from templates.chat.chat_events import disconnect_user
+from . import delegation
 from .policy import PASSWORD_HINT, valid_password, hash_password
 from .session_security import credential_stamp
 from logger import logger
@@ -46,7 +48,14 @@ def login():
                 if session.get('chat_push_session'):
                     from templates.chat.push import revoke_session
                     revoke_session()
+                if session.get('browser_token'):
+                    disconnect_user(session.get('user_id'), session['browser_token'])
+                    BrowserSession.query.filter_by(token=session['browser_token']).delete()
+                token = token_hex(32)
+                db.session.add(BrowserSession(token=token, user_id=user.id))
+                db.session.commit()
                 session.clear()
+                session['browser_token'] = token
                 session['user_id'] = user.id
                 session['credential_stamp'] = credential_stamp(user)
                 session['username'] = user.username
@@ -74,6 +83,10 @@ def logout():
     from templates.activity.audit import account_event
     user = get_current_user()
     if user:
+        if session.get('browser_token'):
+            BrowserSession.query.filter_by(user_id=user.id, token=session['browser_token']).delete()
+            db.session.commit()
+        disconnect_user(user.id, session.get('browser_token'))
         account_event(user, 'logout')
     if session.get('chat_push_session'):
         from templates.chat.push import revoke_session
@@ -207,15 +220,19 @@ def _reauth_limit(username):
 
 def _rotate_password(user, previous_hash, password):
     # A concurrent password reset or session revocation must win over stale credentials.
-    updated = User.query.filter_by(id=user.id, password_hash=previous_hash, is_active=True).update(
+    updated = User.query.filter_by(id=user.id, password_hash=previous_hash, is_active=True,
+                                   session_version=user.session_version).update(
         {User.password_hash: hash_password(password)}, synchronize_session=False)
     if updated != 1:
         db.session.rollback()
         session.clear()
         return False
+    BrowserSession.query.filter(BrowserSession.user_id == user.id,
+                                BrowserSession.token != session.get('browser_token')).delete()
     db.session.refresh(user)
     stamp = credential_stamp(user)
     db.session.commit()
+    disconnect_user(user.id)
     session['credential_stamp'] = stamp
     return True
 
@@ -275,15 +292,15 @@ def change_password():
 @bluprint_user_routes.route('/admin')
 @permissions_required([Permissions.users_read, Permissions.users_manage])
 def admin_panel():
-    users = User.query.all()
+    users = delegation.users().all()
     logger.info("Запрос на админскую панель")
     return render_template('auth/admin_panel.html', users=users)
 
 @bluprint_user_routes.route('/admin/create', methods=['GET', 'POST'])
 @permissions_required([Permissions.users_manage])
 def create_user():
-    all_roles = Role.query.all()
-    organizations = Organization.query.order_by(Organization.name).all()
+    all_roles = delegation.assignable_roles()
+    organizations = delegation.organizations().order_by(Organization.name).all()
     
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
@@ -294,7 +311,8 @@ def create_user():
         patronymic = ' '.join((request.form.get('patronymic') or '').split())
         full_name = ' '.join(part for part in (last_name, first_name, patronymic) if part)
         organization_id = request.form.get('organization_id')
-        selected_roles = request.form.getlist('roles')
+        selected_roles = set(request.form.getlist('roles'))
+        delegation.validate_assignment(request.form.get('organization_id'), selected_roles)
         
         if organization_id and organization_id.isdigit():
             organization_id = int(organization_id)
@@ -344,9 +362,9 @@ def create_user():
 @bluprint_user_routes.route('/admin/edit/<int:user_id>', methods=['GET', 'POST'])
 @permissions_required([Permissions.users_manage])
 def edit_user(user_id):
-    user = User.query.get_or_404(user_id)
-    all_roles = Role.query.all()
-    organizations = Organization.query.order_by(Organization.name).all()
+    user = delegation.managed_user(user_id)
+    all_roles = delegation.assignable_roles()
+    organizations = delegation.organizations().order_by(Organization.name).all()
     user_role_ids = [ur.role_id for ur in UserRole.query.filter_by(user_id=user.id).all()]
     
     if request.method == 'POST':
@@ -367,6 +385,7 @@ def edit_user(user_id):
         if request.form.get('new_password') and not valid_password(request.form['new_password']):
             flash(PASSWORD_HINT, 'error')
             return redirect(url_for('users.edit_user', user_id=user.id))
+        user.session_version = User.session_version + 1
         user.username = username
         user.email = request.form.get('email')
         user.last_name = last_name
@@ -384,13 +403,15 @@ def edit_user(user_id):
         if new_password:
             user.password_hash = hash_password(new_password)
         
-        selected_roles = request.form.getlist('roles')
+        selected_roles = set(request.form.getlist('roles'))
+        delegation.validate_assignment(request.form.get('organization_id'), selected_roles)
         UserRole.query.filter_by(user_id=user.id).delete()
         for role_id in selected_roles:
             user_role = UserRole(user_id=user.id, role_id=int(role_id))
             db.session.add(user_role)
         
         db.session.commit()
+        disconnect_user(user.id)
         flash('Пользователь успешно обновлен', 'success')
         logger.info("Пользователь %s обновлен", user.username)
         return redirect(url_for('users.admin_panel'))
@@ -403,7 +424,7 @@ def edit_user(user_id):
 @bluprint_user_routes.route('/admin/delete/<int:user_id>', methods=['POST'])
 @permissions_required([Permissions.users_manage])
 def delete_user(user_id):
-    user = User.query.get_or_404(user_id)
+    user = delegation.managed_user(user_id)
     current_user = get_current_user()
     
     if user.id == current_user.id:
@@ -413,6 +434,7 @@ def delete_user(user_id):
     
     db.session.delete(user)
     db.session.commit()
+    disconnect_user(user_id)
     flash('Пользователь успешно удален', 'success')
     logger.info("Пользователь %s удален", user.username)
     return redirect(url_for('users.admin_panel'))
@@ -420,19 +442,21 @@ def delete_user(user_id):
 @bluprint_user_routes.route('/users')
 @permissions_required([Permissions.users_read, Permissions.users_manage])
 def users():
-    users_list = User.query.all()
+    users_list = delegation.users().all()
     return render_template('auth/users.html', users=users_list)
 
 @bluprint_user_routes.route('/admin/toggle_active/<int:user_id>', methods=['POST'])
 @permissions_required([Permissions.users_manage])
 def toggle_user_active(user_id):
-    user = User.query.get_or_404(user_id)
+    user = delegation.managed_user(user_id)
     current_user = get_current_user()
     if user.id == current_user.id:
         flash('Вы не можете изменить статус своего собственного аккаунта', 'error')
         return redirect(url_for('users.admin_panel'))
+    user.session_version = User.session_version + 1
     user.is_active = not user.is_active
     db.session.commit()
+    disconnect_user(user.id)
     flash(f'Пользователь {user.username} {"активирован" if user.is_active else "деактивирован"}', 'success')
     return redirect(url_for('users.admin_panel'))
 

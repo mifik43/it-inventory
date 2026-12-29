@@ -120,8 +120,16 @@ class RemoteAccessEvent(db.Model):
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class BrowserSession(db.Model):
+    __tablename__ = 'browser_sessions'
+    token = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class User(db.Model):
     __tablename__ = 'users'
+    session_version = Column(Integer, nullable=False, default=0, server_default='0')
     
     id = Column(Integer, primary_key=True)
     username = Column(String(100), unique=True, nullable=False)
@@ -368,12 +376,25 @@ class Todo(db.Model):
     priority = Column(String(50), default='средний')
     organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
     due_date = Column(Date)
+    start_date = Column(Date)
     completed_at = Column(DateTime)
     is_completed = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    
+
     organization = relationship('Organization', backref='todos')
+    comments = relationship('TodoComment', backref='task', cascade='all, delete-orphan', order_by='TodoComment.created_at')
+
+
+class TodoComment(db.Model):
+    __tablename__ = 'todo_comments'
+
+    id = Column(Integer, primary_key=True)
+    todo_id = Column(Integer, ForeignKey('todos.id', ondelete='CASCADE'), nullable=False, index=True)
+    author_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    author = relationship('User')
 
 class EmployeeStatus(db.Model):
     """Статус сотрудника на период (отпуск, командировка и т.д.)."""

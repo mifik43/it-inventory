@@ -73,6 +73,11 @@ def add_organization():
         parent_id = request.form.get('parent_id')
         parent_id = int(parent_id) if parent_id and parent_id.isdigit() else None
 
+        if parent_id is None:
+            if Permissions.organizations_manage_all not in get_current_user_permissions():
+                abort(403)
+        elif not _visible_organization_query(manage=True).filter_by(id=parent_id).first():
+            abort(403)
         # Валидация
         errors = []
         if not name:
@@ -163,9 +168,12 @@ def edit_organization(org_id):
             pid = int(parent_id)
             if not _visible_organization_query(manage=True).filter_by(id=pid).first():
                 abort(400, 'Недоступная родительская организация')
-            if pid != org.id:  # защита от самоссылки
-                org.parent_id = pid
+            if pid == org.id or pid in {child.id for child in get_all_children(org)}:
+                abort(400)
+            org.parent_id = pid
         else:
+            if org.parent_id and Permissions.organizations_manage_all not in get_current_user_permissions():
+                abort(403)
             org.parent_id = None
 
         if not org.name:

@@ -35,7 +35,7 @@ def sqlite_roles_client():
         role = DomainRole(None, 'AdminTest', permissions={Permissions.roles_read, Permissions.roles_manage})
         save_role(role, db=flask_db.session)
         flask_db.session.add(UserRole(user_id=admin.id, role_id=role.id))
-        unused = DomainRole(None, 'Unused', permissions={Permissions.users_read})
+        unused = DomainRole(None, 'Unused', permissions={Permissions.roles_read})
         save_role(unused, db=flask_db.session)
         flask_db.session.commit()
         stamp = credential_stamp(admin)

@@ -46,9 +46,8 @@ def user_can_access_room(user, room):
             community_id=room.community_id, user_id=user.id
         ).first() is not None
     return (
-        # Public rooms are discoverable to every authenticated active user;
-        # private rooms remain restricted to explicit memberships.
-        (not room.is_private)
+        # Cross-organization conversations require explicit membership.
+        (not room.is_private and room.organization_id == user.organization_id)
         or ChatRoomMember.query.filter_by(room_id=room.id, user_id=user.id).first()
         is not None
     )
@@ -70,6 +69,6 @@ def user_can_manage_community(user, community):
 def user_can_access_community(user, community):
     if not community or not user or not user.is_active:
         return False
-    return not community.is_private or ChatCommunityMember.query.filter_by(
+    return (not community.is_private and community.organization_id == user.organization_id) or ChatCommunityMember.query.filter_by(
         community_id=community.id, user_id=user.id
     ).first() is not None

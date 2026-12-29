@@ -1,0 +1,11 @@
+BEGIN;
+ALTER TABLE todos ADD COLUMN IF NOT EXISTS start_date DATE;
+CREATE TABLE IF NOT EXISTS todo_comments (
+    id SERIAL PRIMARY KEY,
+    todo_id INTEGER NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
+    author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    body TEXT NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_todo_comments_todo_id ON todo_comments (todo_id);
+COMMIT;

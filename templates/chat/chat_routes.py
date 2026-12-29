@@ -193,7 +193,8 @@ def api_rooms():
         ChatCommunityMember, ChatCommunityMember.community_id == ChatRoom.community_id
     ).filter(ChatCommunityMember.user_id == user.id)
     community_rooms = ChatRoom.query.filter(ChatRoom.id.in_(community_room_ids)).all()
-    visible = list({room.id: room for room in [*visible, *community_rooms]}.values())
+    visible = [room for room in {r.id: r for r in [*visible, *community_rooms]}.values()
+               if user_can_access_room(user, room)]
     from models import User
 
     dm_ids = [r.id for r in visible if r.is_private and not r.is_group and r.saved_owner_id is None]
@@ -480,7 +481,7 @@ def api_room_read_cursor(room_id):
 @login_required
 def api_join_public_room(room_id):
     user=get_current_user(); room=db.session.get(ChatRoom,room_id)
-    if not room or room.is_private or room.community_id:
+    if not user_can_access_room(user, room) or room.is_private or room.community_id:
         return jsonify(error='Публичная комната не найдена или нет доступа'),404
     if not ChatRoomMember.query.filter_by(room_id=room_id,user_id=user.id).first():
         db.session.add(ChatRoomMember(room_id=room_id,user_id=user.id,role='member'))
@@ -867,7 +868,7 @@ def api_communities():
     user = get_current_user()
     member_ids = db.session.query(ChatCommunityMember.community_id).filter_by(user_id=user.id)
     communities = ChatCommunity.query.filter(
-        ChatCommunity.id.in_(member_ids) | (ChatCommunity.is_private.is_(False))
+        ChatCommunity.id.in_(member_ids) | ((ChatCommunity.is_private.is_(False)) & (ChatCommunity.organization_id == user.organization_id))
     ).order_by(ChatCommunity.name).all()
     return jsonify([{
         'id': community.id, 'name': community.name, 'is_private': community.is_private,
@@ -886,7 +887,7 @@ def api_add_community_member(community_id):
     except (TypeError, ValueError): return jsonify(error='user_id обязателен'), 400
     from models import User
     person = db.session.get(User, member_id)
-    if not person or not person.is_active or (not can_broadcast() and person.organization_id != community.organization_id):
+    if not person or not person.is_active or (not can_add_cross_org_chat_members() and person.organization_id != community.organization_id):
         abort(403)
     existing = ChatCommunityMember.query.filter_by(community_id=community.id, user_id=member_id).first()
     if not existing:
@@ -906,7 +907,7 @@ def api_add_community_member(community_id):
 @login_required
 def api_join_community(community_id):
     user=get_current_user(); community=db.session.get(ChatCommunity, community_id)
-    if not community or community.is_private: abort(404)
+    if not user_can_access_community(user, community) or community.is_private: abort(404)
     if not ChatCommunityMember.query.filter_by(community_id=community_id, user_id=user.id).first():
         db.session.add(ChatCommunityMember(community_id=community_id, user_id=user.id))
         for room in ChatRoom.query.filter_by(community_id=community_id).all():
@@ -1143,7 +1144,7 @@ def api_create_community():
     if member_ids:
         from models import User
         allowed = User.query.filter(User.id.in_(member_ids), User.is_active.is_(True))
-        if not can_broadcast(): allowed = allowed.filter_by(organization_id=organization_id)
+        if not can_add_cross_org_chat_members(): allowed = allowed.filter_by(organization_id=organization_id)
         if {person.id for person in allowed.all()} != member_ids:
             return jsonify(error='Есть недоступные участники'), 403
     community = ChatCommunity(name=name, organization_id=organization_id, creator_id=user.id,
