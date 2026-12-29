@@ -109,20 +109,27 @@ def main():
                 # Actual create/edit form exposes the complete catalogue and persists granular grants.
                 from templates.roles.permissions import Permissions
                 page.goto(url + '/create_role')
-                expect(page.locator('fieldset')).to_have_count(8)
-                from templates.roles.catalog import LEGACY
+                from templates.roles.catalog import GROUPS, LEGACY
+                expect(page.locator('fieldset')).to_have_count(len(GROUPS))
+                itsm = page.locator('fieldset').filter(has_text='ITSM · Управление сервисами')
+                expect(itsm).to_have_count(1)
+                for name in ('change_read', 'cmdb_read', 'recurring_tasks_read', 'employee_lifecycle_read',
+                             'itsm_knowledge_read', 'itsm_report_read'):
+                    expect(itsm.locator('#' + name)).to_be_enabled()
                 expect(page.locator('fieldset input[type=checkbox]')).to_have_count(len(Permissions) - len(LEGACY))
                 expect(page.locator('#chat')).to_have_count(0)
                 expect(page.locator('#chat_access')).to_be_enabled()
                 expect(page.locator('#system_settings_manage')).to_be_enabled()
                 page.locator('#name').fill('Browser granular profile')
-                for name in ('devices_read', 'ipam_read', 'remote_connect', 'chat_access', 'system_settings_manage'):
+                for name in ('devices_read', 'ipam_read', 'remote_connect', 'chat_access', 'system_settings_manage', 'cmdb_read', 'itsm_report_read'):
                     page.locator('#' + name).check()
                 page.get_by_role('button', name='Создать роль', exact=True).click()
                 page.get_by_role('link', name='Browser granular profile', exact=True).click()
                 expect(page.locator('#remote_connect')).to_be_checked()
                 expect(page.locator('#chat_access')).to_be_checked()
                 expect(page.locator('#system_settings_manage')).to_be_checked()
+                expect(page.locator('#cmdb_read')).to_be_checked()
+                expect(page.locator('#itsm_report_read')).to_be_checked()
                 expect(page.locator('#ipam_read')).to_be_checked()
                 page.locator('#remote_connect').uncheck()
                 page.locator('#chat_access').uncheck()
@@ -130,6 +137,8 @@ def main():
                 page.get_by_role('link', name='Browser granular profile', exact=True).click()
                 expect(page.locator('#remote_connect')).not_to_be_checked()
                 expect(page.locator('#chat_access')).not_to_be_checked()
+                expect(page.locator('#cmdb_read')).to_be_checked()
+                expect(page.locator('#itsm_report_read')).to_be_checked()
                 expect(page.locator('#ipam_read')).to_be_checked()
                 page.goto(url + '/')
                 expect(page.locator('#menu-tree')).to_be_visible()
