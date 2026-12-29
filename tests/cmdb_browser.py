@@ -100,8 +100,11 @@ def main():
                     if label == 'Устройство':
                         expect(page.get_by_text('Router-A',exact=False)).to_be_visible()
                         expect(page.get_by_text('Router-B',exact=False)).to_be_visible()
-                        page.get_by_role('searchbox',name='Поиск источника').fill('192.0.2.3')
-                        page.get_by_role('button',name='Найти').click()
+                        picker = page.locator('.cmdb-page form[method="get"]').filter(
+                            has=page.get_by_role('searchbox', name='Поиск источника'))
+                        expect(picker).to_have_count(1)
+                        picker.get_by_role('searchbox', name='Поиск источника').fill('192.0.2.3')
+                        picker.get_by_role('button', name='Найти', exact=True).click()
                         expect(page.get_by_text('Router-A',exact=False)).to_be_visible()
                         expect(page.get_by_text('Router-B',exact=False)).to_have_count(0)
                     row=page.locator('.cmdb-page .list-group-item').filter(has_text=name)
