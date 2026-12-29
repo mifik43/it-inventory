@@ -58,6 +58,7 @@
             </div>
             {% endif %}
         </article>
+        {% set service_request = service_snapshot(ticket) %}{% if service_request %}<p class="small text-muted px-2 mb-2"><i class="bi bi-grid"></i> IT-услуга: {{ service_request.title }} · Запрос, не согласование</p>{% endif %}
         {% include 'itsm/ticket_hints.html' %}
 {% if itsm_problem_for_ticket is defined %}{% set related_problem = itsm_problem_for_ticket(ticket) %}{% if related_problem %}<p class="small">Связанная проблема: <a href="{{ url_for('itsm_problems.detail', problem_id=related_problem.id) }}">№{{ related_problem.id }} · {{ related_problem.title }}</a></p>{% elif itsm_problem_can_create() %}<p class="small"><a href="{{ url_for('itsm_problems.create', ticket_id=ticket.id) }}">Начать расследование проблемы</a></p>{% endif %}{% endif %}
         <h2 class="h5 mt-4">История заявки</h2>

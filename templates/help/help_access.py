@@ -93,7 +93,7 @@ LINKS = {
     'notifications': [('Центр уведомлений', 'notifications.index', ())],
     'news': [('Лента новостей', 'news.index', ()), ('Создать новость', 'news.create', ({P.news_manage, P.news_publish_global},))],
     'chat': [('Открыть чат', 'chat.chat_page', ())],
-    'helpdesk': [('Очередь заявок', 'helpdesk.index', ()), ('Новая заявка', 'helpdesk.create', ()),
+    'helpdesk': [('Очередь заявок', 'helpdesk.index', ()), ('Новая заявка', 'helpdesk.create', ()), ('Каталог IT-услуг', 'helpdesk.service_catalog', ()),
                  ('Канбан-доска', 'helpdesk.board', ()), ('Чаты поддержки', 'helpdesk.chats', ())],
     'helpdesk_statistics': [('Статистика поддержки', 'helpdesk.statistics', ())],
     'itsm_problems': [('Открыть управление проблемами', 'itsm_problems.index', ())],

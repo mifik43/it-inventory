@@ -948,3 +948,39 @@ def test_problem_management_migration_additive_and_idempotent(migration_database
     with pytest.raises(IntegrityError):
         db.session.commit()  # A verified incident count is required even if NULL.
     db.session.rollback()
+
+
+def test_service_catalog_additive_migration_idempotent(migration_database):
+    from datetime import UTC, datetime
+
+    from sqlalchemy.exc import IntegrityError
+
+    import templates.chat.chat_models  # noqa: F401
+    from models import Ticket
+    from templates.helpdesk.service_models import ServiceCatalogSetting, ServiceRequest
+
+    app = migration_database
+    apply_sql_migrations(app)
+    db.session.execute(text('DROP TABLE helpdesk_service_requests, helpdesk_service_catalog_settings'))
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db.session.add(Organization(id=101, name='Synthetic service organization'))
+    db.session.add(Ticket(id=101, organization_id=101, title='Existing ticket', description='Synthetic', priority='normal',
+                          status='new', created_at=now, updated_at=now, response_due_at=now))
+    db.session.commit()
+    db.session.remove()
+    apply_sql_migrations(app)
+    assert db.session.get(Ticket,101).title == 'Existing ticket'
+    db.session.add(ServiceCatalogSetting(organization_id=101, code='access', enabled=False, revision=1,
+                                         updated_by=1, updated_at=now))
+    db.session.add(ServiceRequest(ticket_id=101, code='access', catalog_revision=0, schema_version=1,
+                                  title='Synthetic access'))
+    db.session.commit()
+    db.session.remove()
+    apply_sql_migrations(app)
+    assert ServiceCatalogSetting.query.one().enabled is False
+    assert db.session.get(ServiceRequest,101).catalog_revision == 0
+    db.session.add(ServiceCatalogSetting(organization_id=101, code='access', enabled=True, revision=1,
+                                         updated_by=1, updated_at=now))
+    with pytest.raises(IntegrityError):
+        db.session.commit()
+    db.session.rollback()

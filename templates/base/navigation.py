@@ -537,7 +537,7 @@ def create_main_menu():
     menu.add_item(link("bi-speedometer2", "Главная", "index", ["index"], []))
     menu.add_item(link("bi-headset", "Заявки", "helpdesk.index",
                       ["helpdesk.index", "helpdesk.detail", "helpdesk.create",
-                       "helpdesk.board", "helpdesk.chats", "helpdesk.statistics", "helpdesk.portal"],
+                       "helpdesk.board", "helpdesk.chats", "helpdesk.statistics", "helpdesk.portal", "helpdesk.service_catalog", "helpdesk.service_manage"],
                       [Permissions.helpdesk_submit, Permissions.helpdesk_manage], "helpdesk"))
     menu.add_item(create_chat_link())
     menu.add_item(link("bi-newspaper", "Новости", "news.index",

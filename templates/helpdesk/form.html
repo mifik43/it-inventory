@@ -4,10 +4,12 @@
 {% block desk_content %}
 <div class="desk-form">
     <a href="{{ url_for('helpdesk.chats') if chat_mode else url_for('helpdesk.index') }}">← {{ 'Чаты поддержки' if chat_mode else 'Заявки' }}</a>
-    <h1 class="h3 my-3">Новая заявка</h1>
+    <h1 class="h3 my-3">{{ service.title if service else 'Новая заявка' }}</h1>
+    {% if not service %}<a class="btn btn-outline-primary mb-3" href="{{ url_for('helpdesk.service_catalog', organization_id=org.id) if org else url_for('helpdesk.service_catalog') }}">Выбрать IT-услугу</a>{% endif %}
     {% if not org %}
     <form method="get" class="card p-4">
         {% if chat_mode %}<input type="hidden" name="chat" value="1">{% endif %}
+        {% if service_code %}<input type="hidden" name="service_code" value="{{ service_code }}">{% endif %}
         {% if organizations %}
         <label for="organization_id" class="form-label">Выберите организацию</label>
         <select name="organization_id" id="organization_id" class="form-select mb-3" required>
@@ -23,12 +25,14 @@
         <input type="hidden" name="organization_id" value="{{ org.id }}">
         {% if chat_mode %}<input type="hidden" name="chat" value="1"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ create_key }}">{% endif %}
         <div class="mb-3 text-muted">{{ org.name }} · {{ actor.display_name }}</div>
+        {% if service %}<input type="hidden" name="service_code" value="{{ service.code }}"><input type="hidden" name="service_revision" value="{{ service.revision }}"><input type="hidden" name="service_schema" value="{{ schema_version }}">{% endif %}
         <div class="row g-3">
             {% if staff and chat_mode %}<div class="col-12"><label class="form-label" for="requester_id">Заявитель</label><select class="form-select" name="requester_id" id="requester_id"><option value="">От своего имени</option>{% for person in requesters %}<option value="{{ person.id }}" {% if request.form.get('requester_id') == person.id|string %}selected{% endif %}>{{ person.display_name }} · {{ person.username }}</option>{% endfor %}</select><div class="form-text">Можно создать обращение от имени активного сотрудника, имеющего доступ к HelpDesk.</div></div>{% endif %}
-            <div class="col-12">
+            {% if not service %}<div class="col-12">
                 <label class="form-label" for="title">Тема</label>
                 <input class="form-control" id="title" name="title" required maxlength="200" value="{{ request.form.get('title', '') }}" placeholder="Например, принтер в бухгалтерии не печатает">
             </div>
+            {% endif %}
             {% if show_sites %}
             <div class="col-md-6">
                 <label class="form-label" for="site_id">Объект</label>
@@ -52,10 +56,16 @@
                 {% if show_sites %}<div class="form-text">При выборе объекта доступны устройства из его паспорта.</div>{% endif %}
             </div>
             {% endif %}
-            <div class="col-12">
+            {% if service %}
+            {% for key, label, limit, required in service.fields %}<div class="col-12"><label class="form-label" for="service_{{ key }}">{{ label }}{% if required %} *{% endif %}</label>{% if limit > 200 %}<textarea class="form-control" id="service_{{ key }}" name="service_{{ key }}" maxlength="{{ limit }}" rows="3" {% if required %}required{% endif %}>{{ request.form.get('service_' + key, '') }}</textarea>{% else %}<input class="form-control" id="service_{{ key }}" name="service_{{ key }}" maxlength="{{ limit }}" value="{{ request.form.get('service_' + key, '') }}" {% if required %}required{% endif %}>{% endif %}</div>{% endfor %}
+            <div class="col-md-6"><label class="form-label" for="service_date">Желаемая дата (не гарантированный срок)</label><input class="form-control" type="date" id="service_date" name="service_date" value="{{ request.form.get('service_date','') }}"></div>
+            <div class="col-12"><label class="form-label" for="service_note">Дополнительно</label><textarea class="form-control" name="service_note" id="service_note" maxlength="1000" rows="3">{{ request.form.get('service_note','') }}</textarea></div>
+            <div class="col-12"><p class="small text-muted">Заявка не предоставляет права и не означает согласование. Специалист проверит запрос в обычном HelpDesk. Не указывайте пароли, токены и лишние персональные данные.</p><label class="form-check"><input type="checkbox" class="form-check-input" name="service_confirm" value="yes" required> Запрос и вложения не содержат секретов.</label></div>
+            {% else %}<div class="col-12">
                 <label class="form-label" for="description">Описание</label>
                 <textarea class="form-control" id="description" name="description" rows="5" maxlength="10000" required placeholder="Что произошло, когда и кому это мешает работать?">{{ request.form.get('description', '') }}</textarea>
             </div>
+            {% endif %}
             <div class="col-md-6">
                 <label class="form-label" for="priority">{{ 'Насколько срочно?' if applicant_only else 'Приоритет и сроки SLA' }}</label>
                 {{ priority_select(request.form.get('priority', 'normal')) }}

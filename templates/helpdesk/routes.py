@@ -18,11 +18,22 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 from werkzeug.exceptions import Forbidden
 
-from models import SITE_LINKS, Device, Site, Ticket, TicketAttachment, TicketEvent, db
+from models import (
+    SITE_LINKS,
+    AuditEvent,
+    Device,
+    Site,
+    Ticket,
+    TicketAttachment,
+    TicketEvent,
+    db,
+)
+from templates.auth.admin_scope import admin_csrf, lock_admin_changes
 from templates.auth.session_security import browser_csrf_token
 from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
+from templates.helpdesk import services
 from templates.helpdesk.applicant import applicant_only
 from templates.helpdesk.files import directory
 from templates.helpdesk.scope import (
@@ -39,6 +50,7 @@ from templates.helpdesk.scope import (
     unread_ids,
     visible_tickets,
 )
+from templates.helpdesk.service_models import ServiceCatalogSetting, ServiceRequest
 from templates.helpdesk.sla import (
     RESOLUTION_HOURS,
     RESOLUTION_LABELS,
@@ -53,6 +65,7 @@ from templates.helpdesk.workflow import (
     new_ticket,
     transitions,
 )
+from templates.itsm.common import utcnow
 from templates.roles.permissions import Permissions as P
 
 helpdesk_bp = Blueprint('helpdesk', __name__, url_prefix='/helpdesk')
@@ -82,10 +95,10 @@ def can_link(module, permission):
 
 @helpdesk_bp.context_processor
 def labels():
-    return {'statuses': STATUSES, 'priorities': PRIORITIES, 'response_minutes': RESPONSE_MINUTES,
+    return {'service_snapshot': lambda ticket: db.session.get(ServiceRequest, ticket.id), 'statuses': STATUSES, 'priorities': PRIORITIES, 'response_minutes': RESPONSE_MINUTES,
                 'resolution_hours': RESOLUTION_HOURS, 'resolution_labels': RESOLUTION_LABELS, 'resolution_state': resolution_state,
                 'staff': is_staff(), 'actor': get_current_user(), 'now': datetime.utcnow(), 'active_statuses': OPEN,  # noqa: DTZ003 - legacy naive UTC clock
-                'show_sites': can_link('sites', P.sites_read), 'show_devices': can_link('devices', P.devices_read),
+                'can_manage_services': services.can_manage(), 'show_sites': can_link('sites', P.sites_read), 'show_devices': can_link('devices', P.devices_read),
                 'moscow': lambda t: (t + timedelta(hours=3)).strftime('%d.%m.%Y %H:%M')}
 
 
@@ -202,7 +215,16 @@ def create():
     orgs, _ = selected_organization_scope()
     post = request.method == 'POST'
     values = request.form if post else request.args
-    chat_mode = applicant_only() or values.get('chat') == '1'
+    service_code = values.get('service_code') or None
+    if len(values.getlist('service_code')) > 1:
+        abort(400)
+    chat_mode = bool(service_code) or applicant_only() or values.get('chat') == '1'
+    if post and service_code:
+        admin_csrf()
+        lock_admin_changes()
+        if not can_access():
+            abort(403)
+        orgs, _ = selected_organization_scope()
     if post and chat_mode:
         token = values.get('csrf_token', '')
         if not token or not token.isascii() or not hmac.compare_digest(token, session.get('browser_csrf_token', '')):
@@ -216,7 +238,15 @@ def create():
     if not org:
         if post or org_id:
             abort(403)
-        return render_template('helpdesk/form.html', organizations=orgs, org=None, chat_mode=chat_mode, csrf=browser_csrf_token())
+        return render_template('helpdesk/form.html', organizations=orgs, org=None, chat_mode=chat_mode, csrf=browser_csrf_token(), service_code=service_code)
+    service = None
+    structured = None
+    if service_code:
+        if post:
+            services.lock_organization(org)
+        service = services.select_service(org, service_code)
+        if post:
+            structured = services.compile_request(service)
     site = site_from(values.get('site_id'), org)
     sites = devices = links = []
     if can_link('sites', P.sites_read):
@@ -253,12 +283,20 @@ def create():
         if prior:
             candidate = visible_tickets().filter_by(id=prior.ticket_id, organization_id=org.id,
                 requester_id=requester.id if requester else get_current_user().id).first()
-            if not candidate or prior.author_id != get_current_user().id or candidate.title != values.get('title', '').strip() or candidate.description != values.get('description', '').strip():
+            expected = structured or (values.get('title', '').strip(), values.get('description', '').strip())
+            snapshot = db.session.get(ServiceRequest, candidate.id) if candidate else None
+            if (not candidate or prior.author_id != get_current_user().id
+                    or (candidate.title, candidate.description) != expected
+                    or (snapshot.code if snapshot else None) != service_code
+                    or (service and (snapshot.catalog_revision != service['revision']
+                                     or snapshot.schema_version != services.SCHEMA_VERSION))):
                 abort(409)
             return redirect(url_for('helpdesk.chats', ticket_id=candidate.id))
     if post:
         try:
-            ticket, event = new_ticket(org, site, device, requester=requester)
+            ticket, event = new_ticket(org, site, device, requester=requester, structured=structured)
+            if service:
+                services.attach_snapshot(ticket, service)
             if chat_mode:
                 event.chat_request_key = create_key
             commit_event(ticket, event)
@@ -272,7 +310,8 @@ def create():
             return redirect(url_for('helpdesk.chats', ticket_id=ticket.id) if chat_mode else url_for('helpdesk.detail', ticket_id=ticket.id))
     return render_template('helpdesk/form.html', org=org, sites=sites, site=site,
                            devices=devices, linked=linked, selected_device=device, chat_mode=chat_mode,
-                           requesters=requesters, csrf=browser_csrf_token(), create_key=create_key)
+                           requesters=requesters, csrf=browser_csrf_token(), create_key=create_key,
+                           service=service, schema_version=services.SCHEMA_VERSION)
 
 
 def ticket_query(ticket_id):
@@ -357,3 +396,56 @@ def chats_feed():
 def chat_action(ticket_id):
     from templates.helpdesk.support_chat import perform_action
     return perform_action(ticket_id)
+
+
+@helpdesk_bp.get('/services')
+def service_catalog():
+    orgs, _ = selected_organization_scope()
+    supplied = request.args.get('organization_id')
+    org = next((o for o in orgs if str(o.id) == supplied), None) if supplied else (orgs[0] if len(orgs) == 1 else None)
+    if supplied and not org:
+        abort(403)
+    return render_template('helpdesk/services.html', org=org, organizations=orgs,
+                           services=[e for e in services.entries(org) if e['enabled']] if org else [],
+                           manage=services.can_manage())
+
+
+@helpdesk_bp.route('/services/manage', methods=['GET', 'POST'])
+def service_manage():
+    if request.method == 'POST':
+        admin_csrf()
+        lock_admin_changes()
+    if not services.can_manage():
+        abort(403)
+    orgs, _ = selected_organization_scope()
+    supplied = request.values.get('organization_id')
+    org = next((o for o in orgs if str(o.id) == supplied), None) if supplied else (orgs[0] if len(orgs) == 1 and request.method == 'GET' else None)
+    if (supplied or request.method == 'POST') and not org:
+        abort(403)
+    if request.method == 'POST':
+        code = request.form.get('code', '')
+        mode = request.form.get('enabled', '')
+        if code not in services.SERVICES or mode not in ('yes','no') or request.form.get('organization_id') != str(org.id):
+            abort(400)
+        services.lock_organization(org)
+        row = ServiceCatalogSetting.query.filter_by(organization_id=org.id, code=code).first()
+        if request.form.get('revision') != str(row.revision if row else 0):
+            abort(409, description='Каталог изменился. Обновите страницу.')
+        if (row.enabled if row else True) == (mode == 'yes'):
+            return redirect(url_for('helpdesk.service_manage', organization_id=org.id), 303)
+        if row is None:
+            row = ServiceCatalogSetting(organization_id=org.id, code=code, revision=0)
+            db.session.add(row)
+        row.enabled = mode == 'yes'
+        row.revision += 1
+        row.updated_at = utcnow()
+        actor = get_current_user()
+        row.updated_by = actor.id
+        db.session.flush()
+        db.session.add(AuditEvent(organization_id=org.id, actor_id=actor.id, actor=actor.username,
+                                  resource='service_catalog', record_id=row.id,
+                                  action='enabled' if row.enabled else 'disabled'))
+        db.session.commit()
+        return redirect(url_for('helpdesk.service_manage', organization_id=org.id), 303)
+    return render_template('helpdesk/service_manage.html', org=org, organizations=orgs,
+                           services=services.entries(org) if org else [], csrf=browser_csrf_token())

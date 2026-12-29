@@ -17,7 +17,7 @@ ACCOUNT_ENDPOINTS = {
 TICKET_ENDPOINTS = {
     'helpdesk.portal', 'helpdesk.index', 'helpdesk.create', 'helpdesk.detail',
     'helpdesk.read', 'helpdesk.download', 'helpdesk.chats', 'helpdesk.chats_feed',
-    'helpdesk.chat_action',
+    'helpdesk.chat_action', 'helpdesk.service_catalog',
 }
 # The applicant layout has no public file browser; only its own code assets.
 ASSETS = {

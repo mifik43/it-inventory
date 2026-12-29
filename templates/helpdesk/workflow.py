@@ -24,8 +24,8 @@ def field(name, limit=10000):
     return value
 
 
-def new_ticket(org, site, device, requester=None):
-    title, description = field('title', 200), field('description')
+def new_ticket(org, site, device, requester=None, *, structured=None):
+    title, description = structured if structured is not None else (field('title', 200), field('description'))
     priority = field('priority') or 'normal'
     if not title or not description or priority not in PRIORITIES:
         raise ValueError('Укажите тему, описание и приоритет.')
