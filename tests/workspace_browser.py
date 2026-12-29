@@ -200,6 +200,17 @@ def main():
                 page.get_by_role('button', name='Включить светлую тему').click()
                 page.goto(url + '/devices/connections')
                 expect(page.locator('html')).to_have_attribute('data-theme', 'light')
+                page.goto(url + '/itsm/workspace/')
+                expect(page.get_by_role('heading', name='Рабочее пространство IT')).to_be_visible()
+                expect(page.get_by_role('heading', name='Приоритетная очередь')).to_be_visible()
+                expect(page.locator('#menu-tree a[href="/itsm/workspace/"]')).to_have_attribute('aria-current', 'page')
+                expect(page.get_by_role('heading', name='Заявки HelpDesk')).to_be_visible()
+                expect(page.get_by_role('heading', name='Рабочие задачи')).to_be_visible()
+                page.set_viewport_size({'width': 390, 'height': 844})
+                assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+                page.set_viewport_size({'width': 1440, 'height': 900})
+                page.goto(url + '/devices/connections')
+
 
                 page.set_viewport_size({'width': 390, 'height': 844})
                 expect(page.get_by_role('button', name='Меню', exact=False)).to_be_visible()

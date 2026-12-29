@@ -1,0 +1,29 @@
+{% extends 'base/base.html' %}
+{% block title %}Рабочее пространство IT{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+<div><h1 class="h3 mb-1">Рабочее пространство IT</h1><p class="text-muted mb-0">{{ scope_name }} · {{ updated }}</p></div>
+<a class="btn btn-outline-primary" href="{{ url_for('itsm_workspace.index') }}"><i class="bi bi-arrow-clockwise"></i> Обновить</a>
+</header>
+<div class="row g-3 mb-4">
+{% for c in cards %}<div class="col-12 col-sm-6 col-xl-4"><article class="card h-100 p-3">
+<div class="d-flex justify-content-between align-items-start gap-2"><h2 class="h6 mb-2"><i class="bi {{ c.icon }}"></i> {{ c.title }}</h2>{% if c.count is not none %}<strong class="fs-4">{{ c.count }}</strong>{% endif %}</div>
+{% if c.attention is not none %}<p class="small mb-2 {% if c.attention %}text-danger{% else %}text-muted{% endif %}">{{ c.label }}: <strong>{{ c.attention }}</strong></p>{% endif %}
+{% if c.href %}<a class="btn btn-outline-secondary btn-sm align-self-start mt-auto" href="{{ c.href }}">Открыть раздел</a>{% endif %}
+</article></div>{% endfor %}
+</div>
+<section class="card p-3">
+<h2 class="h5">Приоритетная очередь</h2>
+<p class="text-muted small">Критические заявки и задачи, просрочки, наблюдаемые отказы, согласования и предстоящие работы. До {{ source_limit }} записей из каждого источника, всего до {{ queue_limit }}. Это обзор, не полный список и не автоматическое заключение о причине сбоя.</p>
+{% if queue %}
+<div class="list-group list-group-flush">
+{% for row in queue %}<article class="list-group-item px-0 py-3">
+<div class="d-flex flex-wrap justify-content-between gap-2">
+<div class="text-break"><span class="badge {% if row.severity <= 1 %}text-bg-danger{% elif row.severity <= 2 %}text-bg-warning{% else %}text-bg-secondary{% endif %}">{{ row.source }}</span>
+{% if row.href %}<a class="fw-semibold ms-1" href="{{ row.href }}">{{ row.title }}</a>{% else %}<strong class="ms-1">{{ row.title }}</strong>{% endif %}
+<div class="small text-muted mt-1">{{ row.org }} · {{ row.status }}</div></div>
+<div class="small {% if row.overdue %}text-danger{% else %}text-muted{% endif %}">{% if row.overdue %}Просрочено · {% endif %}{{ row.due }}</div>
+</div></article>{% endfor %}
+</div>{% else %}<p class="mb-0">Нет доступных записей в очереди.</p>{% endif %}
+</section>
+{% endblock %}

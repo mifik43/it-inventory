@@ -56,6 +56,7 @@ TOPICS = {
     'cmdb': ('ITSM', ('cmdb',), ({P.cmdb_read},)),
     'recurring_tasks': ('ITSM', ('todo', 'recurring_tasks'), ({P.recurring_tasks_read, P.recurring_tasks_manage},)),
     'employee_lifecycle': ('ITSM', ('employee_lifecycle',), ({P.employee_lifecycle_read}, {P.users_read})),
+    'itsm_workspace': ('ITSM', ('itsm',), ()),
     'itsm': ('ITSM', ('itsm',), ({P.itsm_knowledge_read, P.itsm_report_read},)),
     'itsm_knowledge': ('ITSM', ('itsm', 'helpdesk'), ({P.itsm_knowledge_read}, {P.helpdesk_manage})),
     'itsm_report': ('ITSM', ('itsm',), ({P.itsm_report_read},)),
@@ -94,6 +95,7 @@ LINKS = {
     'helpdesk': [('Очередь заявок', 'helpdesk.index', ()), ('Новая заявка', 'helpdesk.create', ()),
                  ('Канбан-доска', 'helpdesk.board', ()), ('Чаты поддержки', 'helpdesk.chats', ())],
     'helpdesk_statistics': [('Статистика поддержки', 'helpdesk.statistics', ())],
+    'itsm_workspace': [('Открыть рабочее пространство IT', 'itsm_workspace.index', ())],
     'devices': [('Реестр устройств', 'devices.devices', ())],
     'sites': [('Паспорта объектов', 'sites.index', ())],
     'inventory': [('Инвентаризация', 'inventory.index', ())],
@@ -130,6 +132,9 @@ def can_view(key, rights=None):
     if not get_current_user() or not is_module_enabled('help'):
         return False
     rights = set(get_current_user_permissions()) if rights is None else rights
+    if key == 'itsm_workspace':
+        from templates.itsm.workspace import available_sections
+        return bool(available_sections(rights))
     if key == 'search':
         return is_module_enabled('search') and bool(searchable_modules(rights))
     _, modules, requirements = TOPICS.get(key, ('Дополнительные инструкции', (), ()))

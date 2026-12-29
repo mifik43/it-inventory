@@ -131,7 +131,7 @@ jobs:
           if [ "$status" -gt 1 ]; then exit "$status"; fi
           python scripts/check_vulnerability_report.py python "$RUNNER_TEMP/python-vulns.json"
       - name: Check focused lint
-        run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py tests/test_cmdb.py tests/test_employee_lifecycle.py tests/test_itsm_changes.py tests/test_itsm_knowledge_report.py tests/test_recurring_tasks.py
+        run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py tests/test_cmdb.py tests/test_employee_lifecycle.py tests/test_itsm_changes.py tests/test_itsm_knowledge_report.py tests/test_recurring_tasks.py tests/test_itsm_workspace.py templates/itsm/workspace.py
       - name: Run tests (SQLite + isolated PostgreSQL)
         run: |
           # Docker-smoke also verifies pg_dump with the exact server image. If a

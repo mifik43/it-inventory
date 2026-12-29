@@ -599,6 +599,10 @@ def create_main_menu():
 
     work.add_item(create_tasks_link())
     itsm = DropDownMenu("bi-wrench-adjustable-circle", "ITSM · Сервисы")
+    from templates.itsm.workspace import available_sections
+    if available_sections():
+        itsm.add_item(link("bi-grid-1x2", "Рабочее пространство IT", "itsm_workspace.index",
+                           ["itsm_workspace.index"], [], "itsm"))
     itsm.add_item(link("bi-calendar2-check", "Управление изменениями", "changes.index",
                        ["changes.index", "changes.detail", "changes.create", "changes.edit"], [Permissions.change_read], "changes"))
     itsm.add_item(link("bi-diagram-3", "CMDB · Карта зависимостей", "cmdb.index",

@@ -70,7 +70,7 @@ MODULES = [
 
 BLUEPRINT_MODULES = {
     'changes': 'changes', 'cmdb': 'cmdb', 'recurring_tasks': 'recurring_tasks',
-    'employee_lifecycle': 'employee_lifecycle', 'itsm_knowledge': 'itsm', 'itsm_report': 'itsm',
+    'employee_lifecycle': 'employee_lifecycle', 'itsm_knowledge': 'itsm', 'itsm_report': 'itsm', 'itsm_workspace': 'itsm',
     'news': 'news',
     'deadlines': 'deadlines',
     'ipam': 'ipam',
