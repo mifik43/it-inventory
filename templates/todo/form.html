@@ -4,8 +4,16 @@
     <div class="col-md-8">
         {% if site %}<a href="{{ url_for('sites.detail', site_id=site.id) }}">← {{ site.name }}</a>{% endif %}
         <h2>{{ 'Редактировать задачу' if task else ('Новая задача по объекту' if site else 'Добавить новую задачу') }}</h2>
+        {% if edit_conflict %}
+        <div class="alert alert-warning" role="alert">
+            <h3 class="h5">Задача была изменена</h3>
+            <p class="mb-2">Изменения не сохранены. Возможно, задача была обновлена, завершена или форма открыта до обновления сайта. Ваш введённый текст оставлен ниже; скопируйте его после сравнения с текущими данными.</p>
+            <a class="btn btn-outline-primary btn-sm" href="{{ url_for('todo.edit_todo', todo_id=task.id) }}" target="_blank" rel="noopener">Актуальная версия (в новой вкладке)</a>
+        </div>
+        {% endif %}
         <form method="post" class="row g-3">
             {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
+            {% if task %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
             <div class="col-12">
                 <label for="title" class="form-label">Название задачи *</label>
                 <input class="form-control" id="title" name="title" required maxlength="200"
@@ -54,7 +62,7 @@
                        value="{{ request.form.get('due_date', task.due_date.isoformat() if task and task.due_date else '') }}">
             </div>
             <div class="col-12">
-                <button type="submit" class="btn btn-primary">{{ 'Сохранить изменения' if task else 'Создать задачу' }}</button>
+                <button type="submit" class="btn btn-primary"{% if edit_conflict %} disabled{% endif %}>{{ 'Сохранить изменения' if task else 'Создать задачу' }}</button>
                 <a href="{{ url_for('sites.detail', site_id=site.id) if site else url_for('todo.todo') }}" class="btn btn-secondary">Отмена</a>
             </div>
         </form>

@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import json
 from datetime import date, datetime, timedelta
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
@@ -204,6 +207,16 @@ def _commit(message):
     return True
 
 
+def _task_revision(task):
+    # Include the edited state as well as the timestamp: legacy NULL timestamps
+    # or equal clock values must not turn a changed record into the same revision.
+    values = (task.id, task.organization_id, task.title, task.description, task.status,
+              task.priority, task.start_date, task.due_date, task.is_completed,
+              task.completed_at, task.created_at, task.updated_at, task.created_by_id)
+    return hashlib.sha256(json.dumps(values, default=str, ensure_ascii=False,
+                                     separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
 def task_form(task=None, *, site=None):
     organizations, selected = selected_organization_scope()
     if site is not None:
@@ -213,6 +226,15 @@ def task_form(task=None, *, site=None):
     allow_unassigned = selected == ALL_ORGANIZATIONS and can_manage
     if not organizations and not allow_unassigned:
         abort(403, description='Для работы с задачами необходима организация.')
+
+    revision = _task_revision(task) if task is not None else ''
+
+    def render_form(*, conflict=False):
+        return render_template(
+            'todo/form.html', task=task, site=site, organizations=organizations,
+            allow_unassigned=allow_unassigned, statuses=STATUSES, priorities=PRIORITIES,
+            can_manage=can_manage, revision=revision, edit_conflict=conflict,
+        )
 
     if request.method == 'POST':
         org_id = request.form.get('organization_id', '').strip()
@@ -235,6 +257,17 @@ def task_form(task=None, *, site=None):
         start = request.form.get('start_date', task.start_date.isoformat() if task and task.start_date else '').strip()
         if not can_manage and org_id is None:
             abort(403)
+        if task is not None:
+            # The edit route already acquired the scoped row lock. Compare the
+            # sent revision under that lock before changing any task fields.
+            submitted = request.form.get('revision', '')
+            valid = (len(request.form.getlist('revision')) == 1 and len(submitted) == 64
+                     and all(char in '0123456789abcdef' for char in submitted))
+            if not valid or not hmac.compare_digest(submitted, revision):
+                # Never give a stale form a fresh revision: even a forged
+                # re-submit of that form must not silently overwrite data.
+                revision = submitted if valid else ''
+                return render_form(conflict=True), 409
         if (task is not None and task.organization_id != org_id
                 and RecurringTaskOccurrence.query.filter_by(todo_id=task.id).first()):
             abort(400, description='Нельзя перенести повторяющуюся задачу в другую организацию.')
@@ -272,11 +305,7 @@ def task_form(task=None, *, site=None):
                         return redirect(url_for('sites.detail', site_id=site.id, _anchor='todo'))
                     return redirect(url_for('todo.todo') if can_manage else url_for('todo.detail', todo_id=record.id))
 
-    return render_template(
-        'todo/form.html', task=task, site=site, organizations=organizations,
-        allow_unassigned=allow_unassigned, statuses=STATUSES, priorities=PRIORITIES,
-        can_manage=can_manage,
-    )
+    return render_form()
 
 
 @bluprint_todo_routes.route('/add_todo', methods=['GET', 'POST'])

@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from pathlib import Path
 
@@ -84,6 +85,18 @@ def test_search_keeps_completed_filter_and_empty_state(todo_app):
     assert 'value="ничего-нет"' in response.text
     assert 'name="show_completed" value="true"' in response.text
 
+def edit_revision(client, todo_id):
+    response = client.get(f'/edit_todo/{todo_id}')
+    assert response.status_code == 200
+    match = re.search(r'name="revision" value="([0-9a-f]{64})"', response.text)
+    assert match
+    return match.group(1)
+
+
+def edit_form(client, todo_id, data):
+    return client.post(f'/edit_todo/{todo_id}', data={**data, 'revision': edit_revision(client, todo_id)})
+
+
 def grant_task_role(app, *permissions):
     with app.app_context():
         role = Role(None, 'Task manager', permissions=set(permissions))
@@ -165,7 +178,7 @@ def test_task_lifecycle_and_overdue_dates(todo_app):
         completed_at = db.session.get(Todo, tid).completed_at
         assert completed_at
     form.update(status='выполнена', description='Готово')
-    assert client.post(f'/edit_todo/{tid}', data=form).status_code == 302
+    assert edit_form(client, tid, form).status_code == 302
     with app.app_context():
         assert db.session.get(Todo, tid).completed_at == completed_at
     assert client.post(f'/reopen_todo/{tid}').status_code == 302
@@ -173,7 +186,7 @@ def test_task_lifecycle_and_overdue_dates(todo_app):
         task = db.session.get(Todo, tid)
         assert not task.is_completed and task.completed_at is None and task.status == 'в работе'
     form.update(status='новая', due_date=date.today().isoformat())
-    assert client.post(f'/edit_todo/{tid}', data=form).status_code == 302
+    assert edit_form(client, tid, form).status_code == 302
     assert 'title="Просрочено"' not in client.get(listing).text
     assert client.post(f'/delete_todo/{tid}').status_code == 302
     with app.app_context():
@@ -270,14 +283,14 @@ def test_start_date_validation_and_existing_tasks(todo_app):
     assert 'Начало задачи' in client.get('/add_todo').text
     form = {'title': 'Начало', 'organization_id': '1', 'status': 'новая',
             'start_date': '2026-12-29', 'due_date': '2027-01-01'}
-    assert client.post('/edit_todo/1', data=form).status_code == 302
+    assert edit_form(client, 1, form).status_code == 302
     assert '29.12.2026' in client.get('/todo/1').text
     assert '29.12.2026' in client.get('/todo').text
     for invalid in ('invalid', '2027-01-02'):
-        assert client.post('/edit_todo/1', data=dict(form, start_date=invalid)).status_code == 200
+        assert edit_form(client, 1, dict(form, start_date=invalid)).status_code == 200
         with app.app_context():
             assert db.session.get(Todo, 1).start_date == date(2026, 12, 29)
-    assert client.post('/edit_todo/1', data=dict(form, start_date='')).status_code == 302
+    assert edit_form(client, 1, dict(form, start_date='')).status_code == 302
     with app.app_context():
         assert db.session.get(Todo, 1).start_date is None
         assert db.session.get(Todo, 1).created_by_id is None  # never invent the legacy author
@@ -293,7 +306,7 @@ def test_comments_cannot_move_across_organizations(todo_app):
     assert client.post('/todo/1', data={'body': 'Служебное обсуждение'}).status_code == 302
     with client.session_transaction() as state:
         state['current_org_id'] = 'all'
-    response = client.post('/edit_todo/1', data={'title': 'Перенос', 'organization_id': '2'})
+    response = edit_form(client, 1, {'title': 'Перенос', 'organization_id': '2'})
     assert response.status_code == 400
     with app.app_context():
         assert db.session.get(Todo, 1).organization_id == 1
@@ -403,3 +416,39 @@ def test_deadline_pagination_and_action_preserve_internal_return(todo_app):
     after = client.get(result.location)
     assert 'Страница 1 из 1' in after.text and 'data-deadline-count="overdue">25</span>' in after.text
     assert 'Очередь срока 0<' not in after.text
+
+
+def test_stale_task_edit_cannot_overwrite_completed_or_newer_input(todo_app):
+    app, first = todo_app
+    grant_task_role(app, P.todo_manage)
+    second = login_todo_user(app, 1)
+    path = '/edit_todo/1'
+
+    old_first = edit_revision(first, 1)
+    old_second = edit_revision(second, 1)
+    assert old_first == old_second
+    fresh = {'title': 'Актуальная задача', 'description': 'Уже выполнена', 'organization_id': '1',
+             'status': 'выполнена', 'priority': 'высокий', 'revision': old_first}
+    assert first.post(path, data=fresh).status_code == 302
+    draft = {'title': 'Черновик второго окна', 'description': '<script>не потерять</script>', 'organization_id': '1',
+             'status': 'новая', 'priority': 'низкий', 'due_date': '2027-01-03', 'revision': old_second}
+    response = second.post(path, data=draft)
+    assert response.status_code == 409
+    assert 'Черновик второго окна' in response.text and '&lt;script&gt;не потерять&lt;/script&gt;' in response.text
+    assert 'Актуальная версия' in response.text and 'Задача была изменена' in response.text
+    assert f'name="revision" value="{old_second}"' in response.text
+    assert 'type="submit" class="btn btn-primary" disabled' in response.text
+    with app.app_context():
+        task = db.session.get(Todo, 1)
+        assert task.title == fresh['title'] and task.description == fresh['description']
+        assert task.is_completed and task.status == 'выполнена' and task.completed_at
+    assert second.post(path, data=draft).status_code == 409
+    assert second.post(path, data={**draft, 'revision': ''}).status_code == 409
+    assert second.post(path, data=draft, headers={'Origin': 'https://other.invalid'}).status_code == 403
+    current = edit_revision(second, 1)
+    assert current != old_second
+    assert second.post(path, data={**draft, 'revision': current}).status_code == 302
+    with app.app_context():
+        task = db.session.get(Todo, 1)
+        assert task.title == draft['title'] and task.description == draft['description']
+        assert task.status == 'новая' and not task.is_completed and task.completed_at is None
