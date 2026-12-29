@@ -1,4 +1,5 @@
 
+import os
 from templates.base.db import Base, get_db_engine
 from templates.roles.permissions import Role, init_default_roles, find_role_by_name
 
@@ -66,10 +67,11 @@ def init_default_admin():
             print("Админ по умолчанию найден")
             return
         
-        print("Админ по умолчанию не найден. Создаём")
-        safe_new_user(user_name="admin", user_pass='admin123', session=session)
-        safe_new_user(user_name="user", user_pass='user123', session=session)
-        session.commit()
+        initial_password = os.environ.get("INITIAL_ADMIN_PASSWORD")
+        if not initial_password or len(initial_password) < 16:
+            raise RuntimeError("Set INITIAL_ADMIN_PASSWORD (at least 16 characters) outside Git before initial admin bootstrap.")
+        safe_new_user(user_name="admin", user_pass=initial_password, session=session)
+        session.flush()
 
         user = find_user_by_name("admin", session=session)
         role = find_role_by_name("SuperAdmin", session=session)
