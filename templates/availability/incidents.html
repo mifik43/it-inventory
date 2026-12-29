@@ -51,6 +51,7 @@
                     {% else %}
                     <span class="badge bg-success">Связь восстановлена</span>
                     {% endif %}
+{% set planned = maintenance.get(outage.id) %}{% include 'changes/_deferral_badge.html' %}
                     <div class="fw-semibold mt-1"><a href="{{ url_for('availability.detail', device_id=device.id) }}">{{ device.name }}</a></div>
                     <div class="small text-muted">{{ device.organization.name }} · {{ device.ip_address or 'IP не указан' }}</div>
                 </div>

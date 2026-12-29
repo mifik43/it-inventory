@@ -1,0 +1,19 @@
+{# Include only from a scoped HelpDesk card/chat. No applicant-facing suggestions. #}
+{% if itsm_knowledge_available is defined and itsm_knowledge_available() %}
+{% set hints = itsm_ticket_hints(ticket) %}
+{% if hints.solutions or hints.can_write %}
+<section class="card p-3 my-3" aria-label="База решений ITSM">
+  <h2 class="h6">База решений</h2>
+  {% if hints.solutions %}
+    <p class="small text-muted mb-1">Возможные совпадения по ключевым словам. Проверьте применимость, это не автоматическое заключение.</p>
+    <ul class="mb-2">{% for row in hints.solutions %}<li><a href="{{ url_for('itsm_knowledge.detail', solution_id=row.id) }}">{{ row.title }}</a>
+      {% if hints.can_write %}<form method="post" action="{{ url_for('itsm_knowledge.reuse', solution_id=row.id, ticket_id=ticket.id) }}" class="my-2">
+        <input type="hidden" name="csrf_token" value="{{ hints.csrf }}"><input type="hidden" name="version" value="{{ row.version }}">
+        <label><input type="checkbox" name="confirmed" value="yes" required> Проверил, что именно этот способ устранил проблему</label>
+        <button class="btn btn-sm btn-outline-success">Связать с решением</button>
+      </form>{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if hints.can_write %}<a href="{{ url_for('itsm_knowledge.create', ticket_id=ticket.id) }}">Подготовить проверяемое решение по закрытой заявке</a>{% endif %}
+</section>
+{% endif %}
+{% endif %}

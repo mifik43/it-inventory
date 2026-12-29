@@ -144,7 +144,7 @@
                                     <th>Начало задачи</th>
                                     <th>Срок выполнения</th>
                                     <th>Дата создания</th>
-                                    {% if can_manage %}<th>Действия</th>{% endif %}
+                                    {% if can_status %}<th>Действия</th>{% endif %}
                                 </tr>
                             </thead>
                             <tbody>
@@ -214,25 +214,28 @@
                                         {% endif %}
                                     </td>
                                     <td>{{ task.created_at.strftime('%d.%m.%Y') if task.created_at else '—' }}</td>
-                                    {% if can_manage %}
+                                    {% if can_status %}
                                     <td>
-                                        <div class="d-flex gap-1">
+                                        {% if can_manage or task.id in assigned_ids %}<div class="d-flex gap-1">
                                             {% if task.is_completed %}
                                             <form method="post" action="{{ url_for('todo.reopen_todo', todo_id=task.id) }}">
+                                                {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
                                                 <button class="btn btn-sm btn-outline-warning" title="Вернуть в работу"><i class="bi bi-arrow-counterclockwise"></i></button>
                                             </form>
                                             {% else %}
                                             <form method="post" action="{{ url_for('todo.complete_todo', todo_id=task.id) }}">
+                                                {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
                                                 <button class="btn btn-sm btn-outline-success" title="Отметить как выполненную"><i class="bi bi-check-lg"></i></button>
                                             </form>
                                             {% endif %}
-                                            <a href="{{ url_for('todo.edit_todo', todo_id=task.id) }}" class="btn btn-sm btn-outline-primary" title="Редактировать">
+                                            {% if can_manage %}<a href="{{ url_for('todo.edit_todo', todo_id=task.id) }}" class="btn btn-sm btn-outline-primary" title="Редактировать">
                                                 <i class="bi bi-pencil"></i>
                                             </a>
                                             <form method="post" action="{{ url_for('todo.delete_todo', todo_id=task.id) }}" onsubmit="return confirm('Удалить задачу?')">
+                                                {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
                                                 <button class="btn btn-sm btn-outline-danger" title="Удалить"><i class="bi bi-trash"></i></button>
-                                            </form>
-                                        </div>
+                                            </form>{% endif %}
+                                        </div>{% endif %}
                                     </td>
                                     {% endif %}
                                 </tr>

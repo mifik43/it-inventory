@@ -1,0 +1,9 @@
+{% extends 'base/base.html' %}
+{% block title %}Карта зависимостей · CMDB{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/cmdb.css') }}">{% endblock %}
+{% block content %}
+<div class="container-fluid cmdb-page py-3">
+  <nav class="mb-3 small" aria-label="Раздел CMDB"><a href="{{ url_for('cmdb.index') }}">CMDB</a>{% if org %} <span aria-hidden="true"> / </span><a href="{{ url_for('cmdb.map_view', oid=org.id) }}">{{ org.name }}</a>{% endif %}</nav>
+  {% block cmdb_content %}{% endblock %}
+</div>
+{% endblock %}

@@ -1,0 +1,17 @@
+.cmdb-page { max-width: 1540px; margin-inline: auto; overflow-wrap: anywhere; }
+.cmdb-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: .75rem; }
+.cmdb-item { min-width: 0; }
+.cmdb-search { width: min(100%,360px); }
+.cmdb-form { max-width: 640px; display: flex; flex-direction: column; }
+.cmdb-diagram { display: grid; gap: .6rem; grid-template-columns: minmax(0,1fr) 1.6rem minmax(0,.8fr) 1.6rem minmax(0,1fr); align-items: center; }
+.cmdb-center { border: 2px solid var(--bs-primary); min-width: 0; }
+.cmdb-related { min-width: 0; max-height: 28rem; overflow: auto; }
+.cmdb-arrow { text-align: center; color: var(--bs-primary); font-size: 1.5rem; }
+.cmdb-link { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; border-bottom:1px solid var(--bs-border-color); min-width:0; }
+.cmdb-link:last-child { border-bottom:0; }
+.cmdb-link a { min-width: 0; }
+@media (max-width: 760px) {
+  .cmdb-diagram { grid-template-columns: minmax(0,1fr); }
+  .cmdb-arrow { transform:rotate(90deg); }
+  .cmdb-related { max-height: 20rem; }
+}

@@ -25,7 +25,7 @@ from .kkm_networks import DestinationDenied, TransportError, parse_network, avai
 
 from . import uptime
 from templates.kkm.kkm_config import (
-    load_objects, edit_objects, get_object_by_id, save_server_settings, RegistryError, registry_status,
+    load_objects, edit_objects, get_object_by_id, save_server_settings, RegistryError, RegistryConflict, registry_status,
 )
 from templates.kkm.kkm_service import (
     STATUS_CACHE, DEVICES_TOPOLOGY_CACHE, TOPOLOGY_LOCK, save_devices_cache,
@@ -60,6 +60,11 @@ def require_global_kkm_access():
             and request.endpoint != 'kkm.handle_close_viewer'
             and Permissions.kkm_manage not in permissions):
         abort(403)
+
+
+@bluprint_kkm.errorhandler(RegistryConflict)
+def registry_conflict(_error):
+    return jsonify(error='Объект ККМ связан с CMDB. Сначала удалите связи и элемент карты.'), 409
 
 
 @bluprint_kkm.errorhandler(RegistryError)

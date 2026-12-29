@@ -1,0 +1,25 @@
+{% extends "base/base.html" %}
+{% block content %}
+<div class="container-fluid py-3">
+  <a class="btn btn-outline-secondary mb-3" href="{{ url_for('employee_lifecycle.index') }}">К процессам</a>
+  <h2 class="h4">Новый процесс сотрудника</h2>
+  <p class="text-muted">Сначала создайте учётную запись в разделе «Пользователи», если её ещё нет. Для перевода выберите «Все организации» и убедитесь, что доступны обе организации.</p>
+  <form method="get" class="row g-2 align-items-end mb-3">
+    <div class="col-md-6"><label for="filter_org" class="form-label">Подбор сотрудников организации</label><select name="organization_id" id="filter_org" class="form-select"><option value="">Все доступные</option>{% for o in organizations %}<option value="{{ o.id }}" {% if filter_org == o.id %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></div>
+    <div class="col-auto"><button class="btn btn-outline-primary">Показать сотрудников</button></div>
+  </form>
+  {% if too_many %}<p class="alert alert-warning">Выберите конкретную организацию для подбора сотрудников.</p>{% else %}
+  <form method="post" class="card card-body">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="row g-3">
+      <div class="col-md-6"><label for="kind" class="form-label">Тип процесса</label><select name="kind" id="kind" class="form-select" required>{% for k,v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+      <div class="col-md-6"><label for="org" class="form-label">Исходная организация</label><select name="organization_id" id="org" class="form-select" required>{% for o in organizations %}<option value="{{ o.id }}" {% if filter_org == o.id %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></div>
+      <div class="col-md-6"><label for="dest" class="form-label">Организация назначения (только перевод)</label><select name="destination_org_id" id="dest" class="form-select"><option value="">Не применяется</option>{% for o in organizations %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select></div>
+      <div class="col-md-6"><label for="employee" class="form-label">Сотрудник</label><select name="employee_id" id="employee" class="form-select" required>{% for u in targets %}<option value="{{ u.id }}">{{ u.display_name }} · {{ u.organization.name }} ({{ 'активен' if u.is_active else 'неактивен' }})</option>{% endfor %}</select></div>
+      <div class="col-md-6"><label for="owner" class="form-label">Ответственный (активный сотрудник)</label><select name="assignee_id" id="owner" class="form-select" required>{% for u in assignees %}<option value="{{ u.id }}">{{ u.display_name }} · {{ u.organization.name }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="form-check my-3"><input class="form-check-input" type="checkbox" name="confirm" value="1" id="confirm" required><label class="form-check-label" for="confirm">Подтверждаю создание чек-листа. Автоматического изменения доступов не будет.</label></div>
+    <div><button class="btn btn-primary" {% if not targets or not assignees %}disabled{% endif %}>Создать процесс</button></div>
+  </form>{% endif %}
+</div>
+{% endblock %}

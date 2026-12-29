@@ -45,6 +45,7 @@ from templates.availability.service import (
     utcnow,
 )
 from templates.base.module_registry import is_module_enabled
+from templates.changes.service import deferrals_for
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.devices.devices import search_devices
@@ -161,7 +162,14 @@ def index():
             monitors[row.id] = row
         if row.received_at:
             profiles[row.id] = row
+    scoped_orgs = {d.id: d.organization_id for d in page.items}
+    outages = [outage for outage in DeviceOutage.query.filter(
+        DeviceOutage.device_id.in_(ids), DeviceOutage.ended_at.is_(None)
+    ).all() if outage.organization_id == scoped_orgs[outage.device_id]]
+    badges = deferrals_for('device', outages)
+    maintenance = {outage.device_id: badges[outage.id] for outage in outages if outage.id in badges}
     return render_template('availability/index.html', page=page, monitors=monitors, filters=filters,
+                           maintenance=maintenance,
                            view=view, term=term, profiles=profiles, cutoff=cutoff, capacity=capacity,
                            report=report, report_filters=PROFILE_FILTERS)
 
@@ -226,7 +234,8 @@ def incidents():
                            term=term, days=days, page_number=page_number, pages=pages,
                            tickets=tickets, duration=duration, statuses=STATUSES, active_statuses=OPEN,
                            resolution_state=resolution_state, now=now, csrf=browser_csrf_token(),
-                           repetitions=repetitions, kkm_access=kkm_access, provider_access=provider_access)
+                           repetitions=repetitions, kkm_access=kkm_access, provider_access=provider_access,
+                           maintenance=deferrals_for('device', [outage for outage, _ in rows], now))
 
 
 @availability_bp.post('/incidents/<int:outage_id>/ticket')
@@ -281,7 +290,8 @@ def detail(device_id):
     ids = [row.ticket_id for row in outages if row.ticket_id]
     tickets = {t.id for t in visible_tickets().filter(Ticket.id.in_(ids)).with_entities(Ticket.id)} if ids else set()
     return render_template('availability/detail.html', device=device, monitor=monitor, outages=outages,
-                           tickets=tickets, csrf=browser_csrf_token(), **profile_context(device, utcnow()))
+                           tickets=tickets, csrf=browser_csrf_token(), maintenance=deferrals_for('device', outages),
+                           **profile_context(device, utcnow()))
 
 
 def digest(token):

@@ -20,6 +20,7 @@ from flask import (
     url_for,
 )
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import contains_eager, joinedload
 
 from logger import logger
@@ -269,15 +270,21 @@ def delete_device(device_id):
     device = scoped_devices().filter(Device.id == device_id).with_for_update().first_or_404()
     if is_tracked(device.id) or PrinterEvent.query.filter_by(device_id=device.id).first():
         abort(409, description='Устройство имеет складскую историю. Для снятия с учёта оформите списание.')
+    from templates.cmdb.protection import source_in_use
+    if source_in_use('device', [device.id]):
+        abort(409, description='Устройство связано с CMDB. Сначала удалите связи и элемент карты.')
     try:
         db.session.delete(device)
         db.session.commit()
         flash('Устройство успешно удалено!', 'success')
         logger.info(f"Устройство удалено: id={device.id}, name={device.name}")
-    except Exception as e:  # noqa: BLE001 - Preserve rollback on any write failure.
+    except IntegrityError:
         db.session.rollback()
-        flash(f'Ошибка при удалении устройства: {e!s}', 'error')
-        logger.error(f"Ошибка удаления устройства id={device.id}: {e!s}")
+        abort(409, description='Устройство связано с другими записями.')
+    except Exception:  # noqa: BLE001 - Preserve rollback on any write failure.
+        db.session.rollback()
+        flash('Не удалось удалить устройство.', 'error')
+        logger.warning('Ошибка удаления устройства')
     return redirect(url_for('devices.devices'))
 
 @bluprint_devices_routes.route('/search')

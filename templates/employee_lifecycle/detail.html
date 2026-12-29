@@ -1,0 +1,53 @@
+{% extends "base/base.html" %}
+{% block content %}
+<div class="container-fluid py-3">
+  <a href="{{ url_for('employee_lifecycle.index', state=row.state) }}" class="btn btn-outline-secondary mb-3">К процессам</a>
+  <h2 class="h4">№ {{ row.id }} · {{ kinds[row.kind] }} <span class="badge text-bg-secondary">{{ states[row.state] }}</span></h2>
+  <div class="card card-body mb-3">
+    <div><strong>Сотрудник:</strong> {{ row.employee_name }} · № {{ row.employee_id }}</div>
+    <div><strong>Организация:</strong> {{ row.organization.name }}{% if row.destination %} → {{ row.destination.name }}{% endif %}</div>
+    <div><strong>Ответственный:</strong> {{ row.assignee_name }}</div>
+    {% if user_admin_link %}<div class="mt-2"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('users.edit_user', user_id=row.employee_id) }}">Открыть защищённое редактирование пользователя</a></div>{% endif %}
+    {% if warehouse_link %}<div class="mt-2"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('warehouse.index', employee_id=row.employee_id) }}">Открыть склад / оборудование</a></div>{% endif %}
+  </div>
+  <div class="alert alert-info">Шаги подтверждаются по порядку. Внешние действия не выполняются автоматически; указывайте только номер акта или заявки, без паролей, ключей и иных секретов. Встроенные проверки не подтверждают внешние системы.</div>
+  <div class="card mb-3"><div class="card-body"><h3 class="h5">Чек-лист</h3>
+    {% for step in row.steps %}
+      <section class="border-bottom py-2">
+        <h4 class="h6">{{ step.position }}. {{ steps_catalog[step.code][0] }} {% if step.state == 'confirmed' %}<span class="badge text-bg-success">Подтверждено</span>{% else %}<span class="badge text-bg-secondary">Ожидает</span>{% endif %}</h4>
+        {% if step.state == 'confirmed' %}<p class="small text-muted mb-1">{{ step.actor_name }} · {{ step.confirmed_at.strftime('%d.%m.%Y %H:%M') }} UTC{% if step.evidence_no %} · {{ "Складская выдача" if step.evidence_kind == "warehouse" else "Акт/заявка" }} № {{ step.evidence_no }}{% endif %}</p>
+        {% elif row.state == 'active' and can_act and approve and step == next_step %}
+        <form method="post" class="row g-2 align-items-end">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}"><input type="hidden" name="action" value="confirm"><input type="hidden" name="step" value="{{ step.code }}">
+          {% if steps_catalog[step.code][1] == 'issuance' %}<div class="col-md-4"><label for="evidence_kind" class="form-label">Подтверждение выдачи</label><select class="form-select" name="evidence_kind" id="evidence_kind"><option value="warehouse">№ операции выдачи на складе</option><option value="act">Новая выдача не требуется, № акта</option></select></div>{% endif %}
+          {% if steps_catalog[step.code][1] in ('manual', 'assets_clear', 'issuance') %}<div class="col-md-4"><label class="form-label" for="evidence">Номер подтверждения</label><input id="evidence" class="form-control" type="number" min="1" max="999999999999" name="evidence_no" required></div>{% endif %}
+          <div class="col-auto"><div class="form-check"><input class="form-check-input" type="checkbox" id="step-confirm" name="confirm" value="1" required><label class="form-check-label" for="step-confirm">Действие выполнено и проверено</label></div></div>
+          <div class="col-auto"><button class="btn btn-primary btn-sm">Подтвердить шаг</button></div>
+        </form>
+        {% endif %}
+      </section>
+    {% endfor %}
+  </div></div>
+  {% if row.state == 'active' and can_act %}
+  <div class="card card-body mb-3">
+    {% if approve and not next_step %}
+      <form method="post" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}"><input type="hidden" name="action" value="complete">
+        <label><input type="checkbox" name="confirm" value="1" required> Подтверждаю завершение процесса</label><button class="btn btn-success">Завершить</button>
+      </form>
+    {% endif %}
+    <form method="post" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}"><input type="hidden" name="action" value="reassign">
+      <label for="new-owner">Новый ответственный</label><select id="new-owner" name="assignee_id" class="form-select w-auto" required>{% for owner in owners if owner.id != row.assignee_id %}<option value="{{ owner.id }}">{{ owner.display_name }}</option>{% endfor %}</select>
+      <label><input type="checkbox" name="confirm" value="1" required> Подтверждаю</label><button class="btn btn-outline-secondary">Переназначить</button>
+    </form>
+    <form method="post" class="d-flex flex-wrap align-items-center gap-2">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}"><input type="hidden" name="action" value="cancel">
+      <label><input type="checkbox" name="confirm" value="1" required> Отменить чек-лист (выполненные внешние действия не откатятся)</label><button class="btn btn-outline-danger">Отменить процесс</button>
+    </form>
+  </div>{% endif %}
+  <div class="card card-body"><h3 class="h5">Журнал действий</h3>
+    <ol class="mb-0">{% for e in row.events %}<li>{{ e.created_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ e.actor_name }} · {{ {'create':'Создан','confirm':'Подтверждение шага','reassign':'Назначение ответственного','complete':'Завершён','cancel':'Отменён'}[e.action] }} {% if e.step_code %} · {{ steps_catalog[e.step_code][0] }}{% endif %}{% if e.assignee_id %} · Ответственный № {{ e.assignee_id }}{% endif %}</li>{% endfor %}</ol>
+  </div>
+</div>
+{% endblock %}

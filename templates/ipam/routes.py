@@ -153,6 +153,9 @@ def change(subnet_id):
                 id=request.form.get('reservation_id', type=int)).first_or_404()
             db.session.delete(reservation)
         elif action == 'delete':
+            from templates.cmdb.protection import source_in_use
+            if source_in_use('network', [subnet.id]):
+                abort(409, description='Подсеть связана с CMDB. Сначала удалите связи и элемент карты.')
             if IpReservation.query.filter_by(subnet_id=subnet.id).first():
                 abort(409, description='Сначала снимите резервы.')
             if request.form.get('confirm') != subnet.cidr:

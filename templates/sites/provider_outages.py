@@ -12,6 +12,8 @@ from templates.auth.admin_scope import admin_csrf
 from templates.auth.session_security import browser_csrf_token
 from templates.availability.incident_tickets import create_ticket, add_observation, unique_site, duration_text
 from templates.base.module_registry import is_module_enabled
+from templates.changes.models import ChangeDeferral
+from templates.changes.service import active_deferral, defer_ticket, deferrals_for, due_deferrals, matching_deferral, observe_planned, release
 from templates.helpdesk.scope import is_staff, staff_for, visible_tickets
 from templates.roles.database_roles import read_roles_for_user
 from templates.roles.permissions import Role
@@ -88,7 +90,7 @@ def _authorized(rule, provider):
             and (is_provider_superadmin(actor) or provider.organization_id in provider_organization_ids(actor)))
 
 
-def _automatic_ticket(provider, row):
+def _automatic_ticket(provider, row, now=None):
     """Provider is locked before the episode; never infer cause from probe results."""
     if row.cause != 'provider_confirmed' or row.ended_at is not None or provider.organization_id != row.organization_id:
         return
@@ -97,7 +99,9 @@ def _automatic_ticket(provider, row):
     rule = db.session.get(ProviderOutageAutomation, provider.id)
     if not _authorized(rule, provider):
         return
-    now = now_utc()
+    now = now or now_utc()
+    if defer_ticket('provider', row, provider.id, now):
+        return
     site = unique_site('providers', provider.id, provider.organization_id)
     ticket = create_ticket(provider.organization_id, site, f'Интернет-канал: простой · {row.provider_name}',
                            'Недоступность канала зарегистрирована ответственным сотрудником. '
@@ -106,6 +110,30 @@ def _automatic_ticket(provider, row):
                            now, 'provider_monitoring')
     if ticket:
         db.session.add(ProviderOutageTicket(outage_id=row.id, ticket_id=ticket.id))
+        release(matching_deferral('provider', row, provider.id), now, 'ticket')
+
+
+def resume_deferred_providers(now):
+    """A confirmed open outage remains actionable after the original window."""
+    if not is_module_enabled('helpdesk') or not is_module_enabled('sites') or not is_module_enabled('providers'):
+        return
+    candidates = [(r.source_id, r.organization_id, r.resource_id)
+                  for r in due_deferrals('provider', now)]
+    for outage_id, org_id, resource_id in candidates:
+        provider = Provider.query.filter_by(id=int(resource_id), organization_id=org_id).with_for_update().first()
+        row = (ProviderOutage.query.filter_by(id=outage_id, organization_id=org_id, provider_id=provider.id)
+               .populate_existing().with_for_update().first() if provider else None)
+        deferred = ChangeDeferral.query.filter_by(source_kind='provider', source_id=outage_id).populate_existing().with_for_update().first()
+        if deferred and deferred.released_at is None and not active_deferral(deferred, now):
+            if not row or deferred.observed_at != row.started_at or row.ended_at is not None or row.cause != 'provider_confirmed':
+                release(deferred, now, 'closed')
+            elif db.session.get(ProviderOutageTicket, row.id):
+                release(deferred, now, 'linked')
+            elif not _authorized(db.session.get(ProviderOutageAutomation, provider.id), provider):
+                release(deferred, now, 'disabled')
+            else:
+                _automatic_ticket(provider, row, now=now)
+        db.session.commit()
 
 
 def configure(provider_id):
@@ -183,6 +211,7 @@ def journal():
                               history=history, can_manage=can_manage(), csrf=browser_csrf_token(),
                               can_automate=can_automate(), automation=automation, recurrence=recurrence,
                               links=links, tickets=tickets, duration=duration_text, now=now,
+                              maintenance=deferrals_for('provider', rows, now),
                               request_keys={p.id: str(uuid4()) for p in providers}))
     response.cache_control.no_store = True
     return response
@@ -215,6 +244,7 @@ def open_outage(provider_id):
     try:
         db.session.flush()
         audit(row, 'open')
+        observe_planned('provider', row, provider.id, now_utc())
         _automatic_ticket(provider, row)
         db.session.commit()
     except IntegrityError:
@@ -238,6 +268,7 @@ def close_outage(outage_id):
     revised = row.cause == 'provider_confirmed' and final_cause == 'unknown'
     row.ended_at, row.cause, row.closed_by = ended, final_cause, get_current_user().id
     audit(row, 'close')
+    release(matching_deferral('provider', row, row.provider_id), now_utc(), 'closed')
     link = db.session.get(ProviderOutageTicket, row.id)
     if link:
         add_observation(link.ticket_id, row.organization_id, now_utc(), 'provider_monitoring',

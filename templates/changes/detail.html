@@ -1,0 +1,75 @@
+{% extends 'base/base.html' %}
+{% block title %}Изменение №{{ change.id }}{% endblock %}
+{% macro do_action(op, title, css='outline-primary', note=False) %}
+<form method="post" action="{{ url_for('changes.action', change_id=change.id) }}" class="d-inline-flex flex-wrap align-items-center gap-2">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ change.revision }}"><input type="hidden" name="action" value="{{ op }}">
+    {% if note %}<input class="form-control form-control-sm" name="note" placeholder="Причина / результат" aria-label="Причина / результат: {{ title }}" required maxlength="1000">{% endif %}
+    <button class="btn btn-{{ css }} btn-sm">{{ title }}</button>
+</form>
+{% endmacro %}
+{% block content %}
+<a href="{{ url_for('changes.index') }}">← Все изменения</a>
+<header class="mt-2 mb-3">
+    <h1 class="h3 text-break mb-1">№{{ change.id }} · {{ change.title }}</h1>
+    <span class="text-muted">{{ organization.name }} · Ревизия {{ change.revision }}</span>
+    <span class="badge bg-secondary">{{ states[change.status] }}</span>
+    <span class="badge {% if change.risk == 'high' %}bg-danger{% elif change.risk == 'medium' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">Риск: {{ risks[change.risk] }}</span>
+</header>
+{% if change.status == 'in_progress' and change.window_start <= now < change.window_end %}
+<div class="alert alert-warning">Активное окно: автоматические заявки по новым наблюдениям выбранных активов могут быть отложены. Аварии и сигналы не скрываются.</div>
+{% elif change.status in ('review','approved','in_progress') and now >= change.window_end %}
+<div class="alert alert-danger">Окно истекло: задержка автоматических заявок и эскалаций не действует.</div>
+{% elif change.status == 'approved' %}
+<div class="alert alert-info">План согласован, но работы ещё не начаты. Автоматический мониторинг не подавляется.</div>
+{% endif %}
+<div class="row g-3 mb-3">
+    <section class="col-lg-7"><div class="card h-100 p-3">
+        <h2 class="h5">План работ</h2>
+        {% for label,value in [('Обоснование риска',change.risk_reason),('Влияние',change.impact),('Исполнение',change.plan),('Откат',change.rollback_plan)] %}
+        <h3 class="h6 mt-3">{{ label }}</h3><div class="text-break">{{ value }}</div>{% endfor %}
+    </div></section>
+    <section class="col-lg-5"><div class="card h-100 p-3">
+        <h2 class="h5">Окно и активы</h2>
+        <dl class="small">
+            <dt>Окно UTC</dt><dd>{{ stamp(change.window_start) }} — {{ stamp(change.window_end) }}</dd>
+            <dt>Согласовано</dt><dd>{{ stamp(change.approved_at) }}</dd><dt>Фактический старт</dt><dd>{{ stamp(change.started_at) }}</dd><dt>Завершение</dt><dd>{{ stamp(change.ended_at) }}</dd>
+        </dl>
+        <h3 class="h6">Активы</h3>
+        <ul class="mb-0">{% for asset in change.assets %}<li>{{ kinds[asset.kind] }} · {{ asset.label }}</li>{% endfor %}</ul>
+    </div></section>
+</div>
+<section class="card p-3 mb-3"><h2 class="h5">Чек-лист</h2>
+    <div class="list-group list-group-flush">{% for item in change.checklist %}
+    <div class="list-group-item bg-transparent d-flex align-items-center justify-content-between gap-2">
+        <span class="text-break"><i class="bi {{ 'bi-check-circle-fill text-success' if item.done else 'bi-circle text-muted' }} me-2"></i>{{ item.text }}</span>
+        {% if manage and change.status == 'in_progress' %}<form method="post" action="{{ url_for('changes.action', change_id=change.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ change.revision }}"><input type="hidden" name="action" value="check"><input type="hidden" name="check" value="{{ loop.index0 }}"><input type="hidden" name="done" value="{{ 'no' if item.done else 'yes' }}"><button class="btn btn-sm btn-outline-secondary">{{ 'Снять' if item.done else 'Выполнено' }}</button>
+        </form>{% endif %}
+    </div>{% endfor %}</div>
+</section>
+<section class="card p-3 mb-3"><h2 class="h5">Действия</h2><div class="d-flex flex-wrap align-items-center gap-3">
+    {% if manage and change.status == 'draft' %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('changes.edit', change_id=change.id) }}">Редактировать</a>{{ do_action('submit','На согласование','primary') }}{% endif %}
+    {% if manage and change.status == 'review' %}{{ do_action('withdraw','Отозвать в черновик','outline-secondary') }}{% endif %}
+    {% if approve and not own and change.status in ('review','approved') %}
+        {% if change.status == 'review' %}{{ do_action('approve','Согласовать','success') }}{% endif %}
+        {{ do_action('return','Вернуть на доработку','outline-warning',true) }}
+    {% elif approve and own and change.status == 'review' %}<span class="text-muted">Нужно согласование другого сотрудника, не участвовавшего в подготовке.</span>{% endif %}
+    {% if manage and change.status == 'approved' and change.window_start <= now < change.window_end %}{{ do_action('start','Начать работы','primary') }}{% endif %}
+    {% if manage and change.status in ('draft','review','approved') %}{{ do_action('cancel','Отменить','outline-danger',true) }}{% endif %}
+    {% if manage and change.status == 'in_progress' %}
+        {{ do_action('complete','Завершить','success',true) }}
+        {{ do_action('rollback','Зарегистрировать выполненный откат','outline-danger',true) }}
+    {% endif %}
+</div></section>
+<section class="card p-3 mb-3"><h2 class="h5">Наблюдения в период работ</h2>
+<p class="small text-muted">Журнал сохраняет исходные наблюдения. При окончании окна незакрытые аварии снова допускают автоматизацию по действующим правилам. ККМ требует нового корректного наблюдения.</p>
+<ul class="mb-0">{% for event in deferrals %}<li>{{ kinds[event.source_kind] }} · наблюдение №{{ event.source_id }} · {{ stamp(event.observed_at) }} · {% if event.auto_deferred %}{{ ('Отсрочка завершена ' ~ stamp(event.released_at)) if event.released_at else 'Зафиксирована отсрочка; действие зависит от текущего окна' }}{% else %}Отметка плановой работы без отсрочки автозаявки{% endif %}</li>{% else %}<li class="text-muted">Связанные наблюдения не зарегистрированы.</li>{% endfor %}</ul></section>
+<section class="card p-3"><h2 class="h5">История (последние 100 событий)</h2>
+<ul class="mb-0">{% for event in events %}<li>{{ stamp(event.created_at) }} · {{ event.actor }} · {{ {'create':'Создано','edit':'Изменён план','submit':'Отправлено','approve':'Согласовано','return':'Возвращено','withdraw':'Отозвано','start':'Начаты работы','check':'Чек-лист','complete':'Завершено','rollback':'Откат','cancel':'Отменено'}.get(event.action,event.action) }} · ревизия {{ event.revision }} {% if event.note %}<span class="text-break">· {{ event.note }}</span>{% endif %}
+{% if event.snapshot %}<details class="small mt-1"><summary>Снимок плана на момент события</summary>
+<p class="text-break mb-1">{{ event.snapshot.title }} · {{ risks[event.snapshot.risk] }} · {{ event.snapshot.window_start }} — {{ event.snapshot.window_end }} UTC</p>
+<p class="text-break mb-1">Риск: {{ event.snapshot.risk_reason }} · Влияние: {{ event.snapshot.impact }}</p>
+<p class="text-break mb-1">План: {{ event.snapshot.plan }} · Откат: {{ event.snapshot.rollback_plan }}</p>
+<ul>{% for point in event.snapshot.checklist %}<li>{{ point }}</li>{% endfor %}{% for asset in event.snapshot.assets %}<li>{{ kinds[asset.kind] }} · {{ asset.label }}</li>{% endfor %}</ul>
+</details>{% endif %}</li>{% endfor %}</ul></section>
+{% endblock %}

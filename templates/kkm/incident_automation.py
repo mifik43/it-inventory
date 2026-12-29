@@ -37,6 +37,7 @@ from templates.availability.incident_tickets import (
 )
 from templates.availability.service import utcnow
 from templates.base.module_registry import is_module_enabled
+from templates.changes.service import active_deferral, defer_ticket, deferrals_for, matching_deferral, observe_planned, release
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.helpdesk.scope import visible_tickets
@@ -95,6 +96,7 @@ def _finish(watch, now, *, stopped):
     if row and row.organization_id == watch.organization_id and row.site_id == watch.site_id:
         row.ended_at = max(row.confirmed_at, now)
         row.stopped = stopped
+        release(matching_deferral('kkm', row, watch.object_id), now, 'closed')
         add_observation(row.ticket_id, row.organization_id, now, 'kkm_monitoring',
                         'Контроль ККМ прекращён; восстановление не подтверждено' if stopped
                         else 'ККМ: получен корректный ответ API; статус заявки не изменён')
@@ -117,6 +119,21 @@ def _allowed(obj):
 def _label(obj):
     from .kkm_service import safe_value
     return str(safe_value(obj, f"{obj['city']} · {obj['name']}"))[:200]
+
+
+def _automatic_ticket(watch, site, incident, now):
+    if incident.ticket_id or not is_module_enabled('helpdesk'):
+        return
+    if defer_ticket('kkm', incident, watch.object_id, now, site_id=watch.site_id, revision=watch.revision):
+        return
+    ticket = create_ticket(site.organization_id, site, f'ККМ: нет ответа · {incident.object_name}',
+                           'Два независимых опроса ККМ с интервалом не менее минуты не получили '
+                           'сетевого ответа. Это недоступность API из сети мониторинга, '
+                           'а не установленная причина сбоя кассы или провайдера.',
+                           now, 'kkm_monitoring')
+    if ticket:
+        incident.ticket_id = ticket.id
+        release(matching_deferral('kkm', incident, watch.object_id), now, 'ticket')
 
 
 def record_observation(obj, state, began, finished):
@@ -164,8 +181,17 @@ def record_observation(obj, state, began, finished):
     elif state == 'up':
         watch.suspect_at = None
         _finish(watch, finished, stopped=False)
-    elif not _open_incident(oid):
-        if watch.suspect_at is None or finished - watch.suspect_at > MAX_CONFIRM:
+    else:
+        incident = _open_incident(oid)
+        if incident:
+            # A fresh non-cached down observation is required after the window;
+            # never create a new ticket just because KKM polling stopped.
+            deferred = matching_deferral('kkm', incident, watch.object_id)
+            if (deferred and deferred.auto_deferred and deferred.released_at is None and incident.organization_id == site.organization_id
+                    and incident.site_id == site.id and not active_deferral(
+                        deferred, finished, site_id=watch.site_id, revision=watch.revision)):
+                _automatic_ticket(watch, site, incident, finished)
+        elif watch.suspect_at is None or finished - watch.suspect_at > MAX_CONFIRM:
             watch.suspect_at = finished
         elif began - watch.suspect_at >= MIN_CONFIRM:
             label = _label(current)
@@ -173,13 +199,8 @@ def record_observation(obj, state, began, finished):
                                    organization_id=site.organization_id, started_at=watch.suspect_at,
                                    confirmed_at=finished)
             db.session.add(incident)
-            ticket = create_ticket(site.organization_id, site, f'ККМ: нет ответа · {label}',
-                                   'Два независимых опроса ККМ с интервалом не менее минуты не получили '
-                                   'сетевого ответа. Это недоступность API из сети мониторинга, '
-                                   'а не установленная причина сбоя кассы или провайдера.',
-                                   finished, 'kkm_monitoring')
-            if ticket:
-                incident.ticket_id = ticket.id
+            observe_planned('kkm', incident, watch.object_id, finished, site_id=watch.site_id, revision=watch.revision)
+            _automatic_ticket(watch, site, incident, finished)
             watch.suspect_at = None
     db.session.commit()
 
@@ -297,7 +318,7 @@ def journal():
     response = make_response(render_template('kkm/incidents.html', days=days, now=now, page=page,
         watched=watched, watch_page=watch_page, candidates=candidates, candidate_page=candidate_page,
         manage=can_manage(), csrf=browser_csrf_token(), tickets=tickets, repetitions=repetitions,
-        duration=duration_text))
+        duration=duration_text, maintenance=deferrals_for('kkm', page.items, now)))
     response.cache_control.no_store = True
     return response
 

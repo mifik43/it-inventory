@@ -1,0 +1,12 @@
+{% extends 'cmdb/base.html' %}
+{% block cmdb_content %}
+<h1 class="h3">Добавить: {{ label }}</h1>
+{% if kind == 'service' %}
+<form method="post" class="card p-3 cmdb-form"><input type="hidden" name="csrf_token" value="{{ csrf }}"><label class="form-label" for="service-name">Название ИТ-сервиса</label><input id="service-name" name="name" class="form-control mb-2" maxlength="160" required placeholder="Например: Оплата на кассе"><p class="small text-muted">Укажите только название. Не вводите пароли, адреса подключения или другую закрытую информацию.</p><button class="btn btn-primary align-self-start">Добавить сервис</button></form>
+{% else %}
+<p class="text-muted">Доступны только действующие записи данной организации, которых ещё нет на карте. {% if kind == 'kkm' %}Нужна однозначная привязка в паспорте объекта; поиск по ID записи ККМ.{% endif %}</p>
+<form method="get" class="d-flex flex-wrap gap-2 mb-3"><input type="search" class="form-control cmdb-search" name="q" value="{{ term }}" maxlength="100" aria-label="Поиск источника" placeholder="{{ 'ID ККМ' if kind == 'kkm' else 'Название' }}"><button class="btn btn-outline-primary">Найти</button></form>
+<div class="list-group">{% for row in rows %}<form method="post" class="list-group-item d-flex gap-2 flex-wrap align-items-center justify-content-between"><span class="text-break">{{ row.name }} <small class="text-muted d-block">ID: {{ row.id }}</small></span><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="source_id" value="{{ row.id }}"><button class="btn btn-outline-primary btn-sm">Добавить на карту</button></form>{% else %}<div class="list-group-item">Нет доступных записей.</div>{% endfor %}</div>
+<nav class="d-flex gap-3 mt-3" aria-label="Страницы источников">{% if page > 1 %}<a href="{{ url_for('cmdb.create', oid=org.id, kind=kind, q=term, page=page-1) }}">Назад</a>{% endif %}<span>Страница {{ page }}</span>{% if more %}<a href="{{ url_for('cmdb.create', oid=org.id, kind=kind, q=term, page=page+1) }}">Далее</a>{% endif %}</nav>
+{% endif %}
+{% endblock %}

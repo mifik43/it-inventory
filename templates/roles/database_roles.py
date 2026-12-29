@@ -59,6 +59,11 @@ def _ensure_permissions(db):
                                      .where(ORMPermission.name == previous[p].value)).all()
                 for role in holders:
                     role.permissions.append(permission)
+            # ITSM is a new privileged workspace; only the full built-in
+            # administration role gets the new rights on first registration.
+            if p.value in permissions.ITSM_RIGHT_NAMES:
+                for role in db.scalars(select(ORMRole).where(ORMRole.name == 'SuperAdmin')):
+                    role.permissions.append(permission)
             # Seed built-in roles once on upgrade. Later revocations must survive restarts.
             if p in (permissions.Permissions.audit_view, permissions.Permissions.sites_read, permissions.Permissions.sites_manage,
                      permissions.Permissions.helpdesk_submit, permissions.Permissions.helpdesk_manage, permissions.Permissions.social_approve,

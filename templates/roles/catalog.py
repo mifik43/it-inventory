@@ -30,9 +30,15 @@ GROUPS = (
         P.expenses_view, P.expenses_manage,
     )),
     ('Задачи, знания и документы', (
-        P.todo_read, P.todo_manage, P.todo_submit, P.articles_read, P.articles_manage, P.notes_read, P.notes_manage,
+        P.todo_read, P.todo_manage, P.todo_submit, P.todo_assigned_work, P.articles_read, P.articles_manage, P.notes_read, P.notes_manage,
         P.checklist_read, P.checklist_manage, P.checklist_export, P.documents_read,
         P.documents_manage, P.documents_approve,
+    )),
+    ('ITSM · Управление сервисами', (
+        P.change_read, P.change_manage, P.change_approve, P.cmdb_read, P.cmdb_manage,
+        P.recurring_tasks_read, P.recurring_tasks_manage,
+        P.employee_lifecycle_read, P.employee_lifecycle_manage, P.employee_lifecycle_approve,
+        P.itsm_knowledge_read, P.itsm_knowledge_manage, P.itsm_knowledge_approve, P.itsm_report_read,
     )),
     ('Сотрудники и графики', (P.shifts_read, P.shifts_manage, P.time_tracking_read, P.time_tracking_manage)),
     ('Маркетинг и публикации', (
@@ -48,6 +54,22 @@ LEGACY = frozenset({
 })
 LEGACY_NAMES = frozenset(p.value for p in LEGACY)
 DETAILS = {
+    P.todo_assigned_work: 'Только назначенные через расписание задачи: просмотр, комментарии, завершение или возвращение в работу. Не даёт права менять, переносить или удалять задачу.',
+    P.change_read: 'Планы и журнал работ только в конкретной выбранной организации.',
+    P.change_manage: 'Требуется чтение изменений; подготовка работ, фактический старт и завершение. Не разрешает согласовать свой план или запускать команды.',
+    P.change_approve: 'Требуется чтение изменений; независимое согласование. Автор и редакторы собственного плана не могут его согласовать.',
+    P.cmdb_read: 'Только доступные организации и источники, для которых есть отдельные права чтения; без сетевого сканирования.',
+    P.cmdb_manage: 'Требуется просмотр CMDB; управление связями без изменения первичных карточек активов.',
+    P.recurring_tasks_read: 'Расписания и просрочки в выбранной организации при включённых задачах.',
+    P.recurring_tasks_manage: 'Создание расписаний, ответственное лицо с действующим доступом; автоматическое создание задач проверяет права повторно.',
+    P.employee_lifecycle_read: 'Требуется также просмотр пользователей. Только разрешённые организации, данные сотрудников без паролей.',
+    P.employee_lifecycle_manage: 'Управление чек-листами с проверкой делегирования; не меняет учетные записи автоматически.',
+    P.employee_lifecycle_approve: 'Подтверждение проверенных шагов с отдельным доступом к сотруднику; не подменяет управление пользователями.',
+    P.itsm_knowledge_read: 'Требуется управление HelpDesk; только внутренняя база решений доступных организаций.',
+    P.itsm_knowledge_manage: 'Подготовка проверяемых решений по закрытым заявкам. Чаты и файлы не копируются.',
+    P.itsm_knowledge_approve: 'Независимое одобрение решения; автор и редакторы не могут одобрить свой текст. Без доступа заявителей.',
+    P.itsm_report_read: 'Агрегированный отчёт только по рабочей области; каждый источник проверяет отдельное право чтения.',
+
     P.todo_submit: 'Создание задач и переписка только по своим задачам в доступной организации; не даёт прав менять статус других задач.',
     P.todo_read: 'Просмотр списка и карточек задач; комментарии открываются только автору с правом подачи или администратору задач.',
     P.todo_manage: 'Управление задачами, датами и статусами, комментарии в пределах рабочей организации.',

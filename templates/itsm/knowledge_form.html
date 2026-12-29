@@ -1,0 +1,19 @@
+{% extends 'base/base.html' %}
+{% block title %}Подготовить решение HelpDesk{% endblock %}
+{% block content %}
+<div class="container py-3">
+  <a href="{{ url_for('itsm_knowledge.index') }}">← База решений</a>
+  <h1 class="h3 mt-3">{{ 'Редактировать' if row else 'Подготовить' }} решение</h1>
+  <p>Источник: заявка <a href="{{ url_for('helpdesk.detail', ticket_id=ticket_id) }}">№{{ ticket_id }}</a>. Опишите общий способ проверки и устранения без копирования переписки.</p>
+  <form method="post" class="card p-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    {% if row %}<input type="hidden" name="version" value="{{ row.version }}">{% endif %}
+    <label class="mb-3">Нейтральное название<input class="form-control" name="title" required maxlength="160" minlength="3" value="{{ row.title if row else '' }}"></label>
+    <label class="mb-3">Ключевые слова<input class="form-control" name="keywords" required maxlength="240" value="{{ row.keywords if row else '' }}"></label>
+    <label class="mb-3">Проверенный способ устранения<textarea class="form-control" name="solution" rows="8" required maxlength="5000" minlength="10">{{ row.solution if row else '' }}</textarea></label>
+    <label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="safe_confirmation" value="yes" required><span class="form-check-label">Я написал общую инструкцию, не добавлял персональные данные, пароли, токены, закрытую переписку и содержимое вложений.</span></label>
+    <button class="btn btn-primary align-self-start">Сохранить черновик</button>
+  </form>
+  <p class="small text-muted mt-2">После любого редактирования потребуется новое одобрение. Инструкция доступна только уполномоченным сотрудникам поддержки своей области организаций.</p>
+</div>
+{% endblock %}

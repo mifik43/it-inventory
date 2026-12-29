@@ -43,6 +43,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         # Simulate the original device_equipment table in this disposable database.
         db.session.execute(text('ALTER TABLE device_equipment DROP COLUMN port, DROP COLUMN server_identity, DROP COLUMN remote_options'))
         db.session.execute(text('DROP TABLE device_outages, device_monitors, device_profiles'))
+        db.session.execute(text('DROP TABLE cmdb_dependencies, cmdb_items'))
         db.session.execute(text('DROP TABLE ip_reservations, ip_subnets'))
         db.session.execute(text('DROP TABLE deadline_events, service_deadlines'))
         db.session.execute(text('DROP TABLE printer_events'))
@@ -113,6 +114,7 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         """)).scalars())
         assert {'chat_attachment', 'chat_community', 'chat_pinned_message', 'chat_room_preference', 'chat_push_subscription', 'chat_folder', 'chat_folder_room'} <= tables
         assert {'inventory_checks', 'inventory_lines'} <= tables
+        assert {'cmdb_items', 'cmdb_dependencies', 'itsm_changes', 'itsm_change_events', 'itsm_change_assets', 'itsm_change_deferrals', 'recurring_task_templates', 'recurring_task_occurrences', 'employee_lifecycles', 'employee_lifecycle_steps', 'employee_lifecycle_events', 'itsm_helpdesk_solutions', 'itsm_helpdesk_solution_reuses'} <= tables
         assert {'device_outages', 'device_monitors', 'device_profiles'} <= tables
         assert {'ip_subnets', 'ip_reservations'} <= tables
         assert {'service_deadlines', 'deadline_events', 'remote_access_events', 'remote_allowed_networks', 'remote_network_changes'} <= tables

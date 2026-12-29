@@ -47,6 +47,7 @@
         <div class="col-6 col-md-3">
             {% if monitor %}
             <span class="badge {{ 'bg-danger' if monitor.state == 'down' else 'bg-success' if monitor.state == 'up' else 'bg-secondary' }}">{{ states[monitor.state] }}</span>
+{% set planned = maintenance.get(device.id) %}{% include 'changes/_deferral_badge.html' %}
             <div class="small text-muted">{{ 'Тайм-аут ' ~ monitor.timeout_minutes ~ ' мин' if monitor.timeout_minutes else 'Только события' }}</div>
             {% else %}<span class="text-muted">Без контроля</span>{% endif %}
         </div>

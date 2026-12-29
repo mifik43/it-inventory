@@ -39,6 +39,10 @@ def atomic_save_json(filepath, data):
                 os.unlink(tmp.name)
 
 
+class RegistryConflict(RuntimeError):
+    """Registry mutation would remove a CMDB-linked object."""
+
+
 class RegistryError(RuntimeError):
     """Sanitized failure: never include file contents, credentials or encryption key."""
 
@@ -116,6 +120,9 @@ def _write_objects(conn, objects, old=None):
     ids = {obj['id'] for obj in objects}
     removed = set(previous) - ids
     if removed:
+        from templates.cmdb.protection import source_in_use
+        if source_in_use('kkm', removed, connection=conn):
+            raise RegistryConflict('Объект ККМ связан с CMDB. Сначала удалите связи и элемент карты.')
         conn.execute(delete(table).where(table.c.object_id.in_(removed)))
     for i, obj in enumerate(objects):
         oid = obj['id']

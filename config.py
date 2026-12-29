@@ -17,6 +17,7 @@ class Config:
     SECRET_KEY = os.environ.get('SECRET_KEY')
     PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN')
     MONITOR_WATCHDOG = os.getenv('MONITOR_WATCHDOG', 'true').lower() in ('true', '1', 'yes')
+    RECURRING_TASKS_BACKGROUND = os.getenv('RECURRING_TASKS_BACKGROUND', 'false' if os.getenv('ALLOW_DESTRUCTIVE_TEST_DB') == '1' else 'true').lower() in ('true', '1', 'yes')
     BACKUP_STATUS_DIR = os.getenv('BACKUP_STATUS_DIR') or Path(__file__).resolve().parent / 'backup-status'
     BACKUP_MAX_AGE_HOURS = os.getenv('BACKUP_MAX_AGE_HOURS', '36')
     RESTORE_MAX_AGE_HOURS = os.getenv('RESTORE_MAX_AGE_HOURS', '192')
@@ -36,7 +37,7 @@ class Config:
     POSTGRES_PORT = os.environ.get('POSTGRES_PORT', '5432')
     POSTGRES_DB = os.environ.get('POSTGRES_DB', 'it_inventory')
     POSTGRES_USER = os.environ.get('POSTGRES_USER', 'postgres')
-    POSTGRES_PASSWORD = "REDACTED_FROM_HISTORY"
+    POSTGRES_PASSWORD = os.environ.get('POSTGRES_PASSWORD')
     SQLALCHEMY_ENGINE_OPTIONS = {
         'pool_size': 10,
         'pool_recycle': 3600,

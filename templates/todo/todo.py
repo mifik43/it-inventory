@@ -1,7 +1,7 @@
 from datetime import date, datetime
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
-from sqlalchemy import case, func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
@@ -12,6 +12,7 @@ from templates.base.list_pagination import list_page
 from templates.base.organization_utils import ALL_ORGANIZATIONS, selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions, permissions_required
 from templates.roles.permissions import Permissions
+from templates.recurring_tasks.models import RecurringTaskOccurrence
 from templates.sites.scope import sites_for_records
 from templates.todo.scope import search_tasks, selected_tasks
 
@@ -19,24 +20,50 @@ bluprint_todo_routes = Blueprint("todo", __name__)
 
 STATUSES = ('новая', 'в работе', 'отложена', 'выполнена')
 PRIORITIES = ('низкий', 'средний', 'высокий', 'критичный')
-TASK_ACCESS = [Permissions.todo_read, Permissions.todo_manage, Permissions.todo_submit]
+TASK_ACCESS = [Permissions.todo_read, Permissions.todo_manage, Permissions.todo_submit, Permissions.todo_assigned_work]
+
+
+def _assigned_query(user_id):
+    return RecurringTaskOccurrence.query.filter_by(assignee_id=user_id).join(
+        Todo, and_(Todo.id == RecurringTaskOccurrence.todo_id,
+                   Todo.organization_id == RecurringTaskOccurrence.organization_id))
 
 
 def _visible_tasks():
     query = selected_tasks()
     rights = get_current_user_permissions()
     if Permissions.todo_read not in rights and Permissions.todo_manage not in rights:
-        # A requester does not acquire visibility into coworkers' tasks even
-        # within the same organization.
-        query = query.filter(Todo.created_by_id == get_current_user().id)
+        actor = get_current_user().id
+        predicates = []
+        if Permissions.todo_submit in rights:
+            predicates.append(Todo.created_by_id == actor)
+        if Permissions.todo_assigned_work in rights:
+            assigned = _assigned_query(actor).with_entities(RecurringTaskOccurrence.todo_id)
+            predicates.append(Todo.id.in_(assigned.statement))
+        query = query.filter(or_(*predicates) if predicates else Todo.id.is_(None))
     return query
 
 
-def _can_comment(task):
+def _is_assigned(task):
+    return (Permissions.todo_assigned_work in get_current_user_permissions() and
+            _assigned_query(get_current_user().id).filter(Todo.id == task.id).first() is not None)
+
+
+def _can_comment(task, assigned=None):
     rights = get_current_user_permissions()
     return (Permissions.todo_manage in rights or
-            (Permissions.todo_submit in rights and task.created_by_id == get_current_user().id))
+            (Permissions.todo_submit in rights and task.created_by_id == get_current_user().id) or
+            (_is_assigned(task) if assigned is None else assigned))
 
+
+def _status_task(todo_id):
+    # Only the administrator or a currently assigned operator with the
+    # specific right can change completion status. No broad edit/delete grant.
+    query = (selected_tasks() if Permissions.todo_manage in get_current_user_permissions() else _visible_tasks()).filter_by(id=todo_id).with_for_update(of=Todo)
+    task = query.first_or_404()
+    if Permissions.todo_manage not in get_current_user_permissions() and not _is_assigned(task):
+        abort(403)
+    return task
 
 
 @bluprint_todo_routes.route('/todo')
@@ -70,7 +97,13 @@ def todo():
         case({'критичный': 1, 'высокий': 2, 'средний': 3}, value=Todo.priority, else_=4),
         Todo.due_date.asc().nullslast(), Todo.created_at.desc(), Todo.id.desc(),
     ))
-    comment_ids = [task.id for task in pagination.items if _can_comment(task)]
+    rights = get_current_user_permissions()
+    assigned_ids = set()
+    if Permissions.todo_assigned_work in rights and pagination.items:
+        assigned_ids = {row[0] for row in _assigned_query(get_current_user().id)
+                        .filter(Todo.id.in_([task.id for task in pagination.items]))
+                        .with_entities(Todo.id).all()}
+    comment_ids = [task.id for task in pagination.items if _can_comment(task, task.id in assigned_ids)]
     counts = dict(db.session.query(TodoComment.todo_id, func.count(TodoComment.id))
                   .filter(TodoComment.todo_id.in_(comment_ids)).group_by(TodoComment.todo_id).all()) if comment_ids else {}
     rights = get_current_user_permissions()
@@ -83,7 +116,8 @@ def todo():
         sites_by_record=sites_for_records('todo', pagination.items),
         can_manage=Permissions.todo_manage in rights,
         can_create=Permissions.todo_manage in rights or Permissions.todo_submit in rights,
-        comment_counts=counts,
+        comment_counts=counts, assigned_ids=assigned_ids,
+        can_status=Permissions.todo_manage in rights or Permissions.todo_assigned_work in rights,
     )
 
 
@@ -101,7 +135,7 @@ def _commit(message):
         db.session.commit()
     except SQLAlchemyError:
         db.session.rollback()
-        logger.exception('Ошибка сохранения задачи')
+        logger.warning('Ошибка сохранения задачи')
         flash('Не удалось сохранить изменения задачи.', 'error')
         return False
     flash(message, 'success')
@@ -139,6 +173,9 @@ def task_form(task=None, *, site=None):
         start = request.form.get('start_date', task.start_date.isoformat() if task and task.start_date else '').strip()
         if not can_manage and org_id is None:
             abort(403)
+        if task is not None and task.organization_id != org_id:
+            if RecurringTaskOccurrence.query.filter_by(todo_id=task.id).first():
+                abort(400, description='Нельзя перенести повторяющуюся задачу в другую организацию.')
         if task is not None and task.organization_id != org_id and db.session.query(TodoComment.id).filter_by(todo_id=task.id).first():
             abort(400, description='Нельзя перенести задачу с перепиской в другую организацию.')
 
@@ -205,18 +242,18 @@ def delete_todo(todo_id):
 
 
 @bluprint_todo_routes.post('/complete_todo/<int:todo_id>')
-@permissions_required(Permissions.todo_manage)
+@permissions_required([Permissions.todo_manage, Permissions.todo_assigned_work])
 def complete_todo(todo_id):
-    task = selected_tasks().filter_by(id=todo_id).first_or_404()
+    task = _status_task(todo_id)
     _set_status(task, 'выполнена')
     _commit('Задача выполнена.')
     return redirect(url_for('todo.todo'))
 
 
 @bluprint_todo_routes.post('/reopen_todo/<int:todo_id>')
-@permissions_required(Permissions.todo_manage)
+@permissions_required([Permissions.todo_manage, Permissions.todo_assigned_work])
 def reopen_todo(todo_id):
-    task = selected_tasks().filter_by(id=todo_id).first_or_404()
+    task = _status_task(todo_id)
     _set_status(task, 'в работе')
     _commit('Задача возвращена в работу.')
     return redirect(url_for('todo.todo'))
@@ -252,5 +289,8 @@ def detail(todo_id):
     comments = list_page(TodoComment.query.filter_by(todo_id=task.id)
                          .options(joinedload(TodoComment.author))
                          .order_by(TodoComment.created_at.desc(), TodoComment.id.desc())) if can_comment else None
-    return render_template('todo/detail.html', task=task, comments=comments, can_comment=can_comment,
+    occurrence = RecurringTaskOccurrence.query.filter_by(todo_id=task.id, organization_id=task.organization_id).first()
+    responsible = occurrence.assignee.display_name if occurrence and occurrence.assignee and occurrence.assignee.organization_id == task.organization_id else None
+    return render_template('todo/detail.html', task=task, comments=comments, can_comment=can_comment, responsible=responsible,
+                           can_status=Permissions.todo_manage in get_current_user_permissions() or _is_assigned(task),
                            can_manage=Permissions.todo_manage in get_current_user_permissions())

@@ -1,0 +1,19 @@
+{% extends "base/base.html" %}
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h2 class="h4 mb-0"><i class="bi bi-person-check"></i> Жизненный цикл сотрудника</h2>
+    {% if manage %}<a class="btn btn-primary" href="{{ url_for('employee_lifecycle.create') }}">Новый процесс</a>{% endif %}
+  </div>
+  <div class="alert alert-info">Чек-листы приёма, перевода и увольнения. Изменения оборудования, учётных записей и доступов выполняются отдельно в защищённых разделах.</div>
+  <nav class="nav nav-tabs mb-3" aria-label="Статус">
+    {% for key, label in states.items() %}<a href="{{ url_for('employee_lifecycle.index', state=key) }}" class="nav-link {{ 'active' if state == key }}">{{ label }}</a>{% endfor %}
+  </nav>
+  <div class="table-responsive"><table class="table table-hover align-middle"><thead><tr><th>Процесс</th><th>Сотрудник</th><th>Организация</th><th>Ответственный</th><th>Создан</th></tr></thead><tbody>
+  {% for row in page.items %}
+    <tr><td><a href="{{ url_for('employee_lifecycle.detail', case_id=row.id) }}">№ {{ row.id }} · {{ kinds[row.kind] }}</a></td><td>{{ row.employee_name }}</td><td>{{ row.organization.name }}{% if row.destination %} → {{ row.destination.name }}{% endif %}</td><td>{{ row.assignee_name }}</td><td>{{ row.created_at.strftime('%d.%m.%Y') }}</td></tr>
+  {% else %}<tr><td colspan="5" class="text-muted text-center py-4">Процессов нет.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="d-flex gap-2">{% if page.has_prev %}<a class="btn btn-outline-secondary" href="{{ url_for('employee_lifecycle.index', state=state, page=page.prev_num) }}">Назад</a>{% endif %}{% if page.has_next %}<a class="btn btn-outline-secondary" href="{{ url_for('employee_lifecycle.index', state=state, page=page.next_num) }}">Далее</a>{% endif %}</div>
+</div>
+{% endblock %}

@@ -1,0 +1,28 @@
+{% extends 'base/base.html' %}
+{% block title %}Решение HelpDesk{% endblock %}
+{% block content %}
+<div class="container py-3">
+  <a href="{{ url_for('itsm_knowledge.index') }}">← База решений</a>
+  <article class="card p-3 mt-3">
+    <h1 class="h3">{{ row.title }}</h1>
+    <p class="small text-muted">Источник: <a href="{{ url_for('helpdesk.detail', ticket_id=row.source_ticket_id) }}">заявка №{{ row.source_ticket_id }}</a> · {{ state }} · редакция {{ row.version }}</p>
+    {% if row.status == 'published' and not verified %}<p class="alert alert-warning">Закрытие исходной заявки изменилось. Старая редакция исключена из подсказок. Подготовьте новый черновик для повторной проверки.</p>{% endif %}
+    {% if verified %}<p>Подтверждённых повторных применений этой редакции: {{ reused }}</p>{% endif %}
+    <p><strong>Ключевые слова:</strong> {{ row.keywords }}</p>
+    <pre class="text-wrap mb-0">{{ row.solution }}</pre>
+  </article>
+  <div class="d-flex gap-2 flex-wrap mt-3">
+    {% if can_manage %}<a class="btn btn-outline-primary" href="{{ url_for('itsm_knowledge.edit', solution_id=row.id) }}">Изменить / новый черновик</a>{% endif %}
+    {% if can_retire and row.status != 'retired' %}
+      <form method="post" action="{{ url_for('itsm_knowledge.retire', solution_id=row.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}"><button class="btn btn-outline-danger">Снять с публикации</button></form>
+    {% endif %}
+  </div>
+  {% if can_approve and row.status == 'draft' %}
+  <form method="post" action="{{ url_for('itsm_knowledge.approve', solution_id=row.id) }}" class="card p-3 mt-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ row.version }}">
+    <label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="confirmed" value="yes" required><span class="form-check-label">Проверил применимость способа по закрытой заявке и отсутствие секретов, персональных данных и переписки.</span></label>
+    <button class="btn btn-success align-self-start">Одобрить для внутреннего использования</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

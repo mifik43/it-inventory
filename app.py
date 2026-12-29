@@ -222,6 +222,15 @@ from templates.news.routes import news_bp
 app.register_blueprint(news_bp)
 from templates.search.routes import search_bp
 app.register_blueprint(search_bp)
+from templates.changes.routes import changes_bp
+from templates.cmdb.routes import cmdb_bp
+from templates.recurring_tasks.routes import recurring_tasks_bp
+from templates.employee_lifecycle.routes import employee_lifecycle_bp
+from templates.itsm.knowledge import itsm_knowledge_bp
+from templates.itsm.report import itsm_report_bp
+for blueprint in (changes_bp, cmdb_bp, recurring_tasks_bp, employee_lifecycle_bp, itsm_knowledge_bp, itsm_report_bp):
+    app.register_blueprint(blueprint)
+
 
 
 @app.before_request
@@ -270,6 +279,8 @@ register_chat_handlers(socketio)
 from templates.kkm.kkm_service import start_background_poller
 start_background_poller(app)
 start_watchdog(app)
+from templates.recurring_tasks.worker import start_background_scheduler
+start_background_scheduler(app)
 
 # ========== ОСНОВНЫЕ МАРШРУТЫ ==========
 

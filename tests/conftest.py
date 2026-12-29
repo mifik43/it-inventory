@@ -18,6 +18,7 @@ def test_env(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "SECRET_KEY", "test-only")
     monkeypatch.setattr(config, "PUBLIC_ORIGIN", "http://localhost")
     monkeypatch.setattr(config, "MONITOR_WATCHDOG", False)
+    monkeypatch.setattr(config, "RECURRING_TASKS_BACKGROUND", False)
     monkeypatch.setenv("POSTGRES_HOST", "localhost")
     monkeypatch.setenv("POSTGRES_PORT", "5432")
     monkeypatch.setenv("POSTGRES_DB", "test_db")

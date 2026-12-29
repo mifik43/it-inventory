@@ -9,10 +9,15 @@
                 <h1 class="h3 text-break mb-2">{{ task.title }}</h1>
                 {% if can_manage %}<a class="btn btn-outline-primary" href="{{ url_for('todo.edit_todo', todo_id=task.id) }}">Редактировать</a>{% endif %}
             </div>
+            {% if can_status %}<form class="mb-2" method="post" action="{{ url_for('todo.reopen_todo' if task.is_completed else 'todo.complete_todo', todo_id=task.id) }}">
+                {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
+                <button class="btn btn-sm {{ 'btn-outline-warning' if task.is_completed else 'btn-outline-success' }}">{{ 'Вернуть в работу' if task.is_completed else 'Отметить выполненной' }}</button>
+            </form>{% endif %}
             <p class="text-break" data-ui="observer-text">{{ task.description or 'Описание отсутствует' }}</p>
             <dl class="row mb-0">
                 <dt class="col-sm-3">Организация</dt><dd class="col-sm-9">{{ task.organization.name if task.organization else 'Не указана' }}</dd>
                 <dt class="col-sm-3">Автор задачи</dt><dd class="col-sm-9">{{ task.creator.display_name if task.creator else 'Не указан' }}</dd>
+                {% if responsible %}<dt class="col-sm-3">Ответственный</dt><dd class="col-sm-9">{{ responsible }}</dd>{% endif %}
                 <dt class="col-sm-3">Статус</dt><dd class="col-sm-9">{{ task.status }}</dd>
                 <dt class="col-sm-3">Приоритет</dt><dd class="col-sm-9">{{ task.priority }}</dd>
                 <dt class="col-sm-3">Начало задачи</dt><dd class="col-sm-9">{{ task.start_date.strftime('%d.%m.%Y') if task.start_date else 'Не указано' }}</dd>

@@ -1,0 +1,7 @@
+{% if planned %}
+    {% if not planned.auto_deferred %}
+        <span class="badge {% if planned.active %}bg-warning text-dark{% else %}bg-secondary{% endif %}">Наблюдение в период плановых работ</span>
+    {% elif planned.active %}<span class="badge bg-warning text-dark">Плановые работы · автозаявка отложена</span>
+    {% elif planned.released %}<span class="badge bg-secondary">Была отсрочка на время работ</span>
+    {% else %}<span class="badge bg-warning text-dark">Окно работ завершено · ожидается проверка автозаявки</span>{% endif %}
+{% endif %}

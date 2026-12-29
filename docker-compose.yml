@@ -3,7 +3,7 @@ services:
     image: postgres:15
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD:"REDACTED_FROM_HISTORY"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a persistent PostgreSQL password}
       POSTGRES_DB: it_inventory
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -28,7 +28,7 @@ services:
       POSTGRES_PORT: "5432"
       POSTGRES_DB: it_inventory
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD:"REDACTED_FROM_HISTORY"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a persistent PostgreSQL administrator password}
       APP_POSTGRES_USER: ${APP_POSTGRES_USER:-inventory_app}
       APP_POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set a distinct persistent application PostgreSQL password}
       BACKUP_POSTGRES_USER: ${BACKUP_POSTGRES_USER:-inventory_backup}
@@ -79,6 +79,7 @@ services:
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       MONITOR_WATCHDOG: ${MONITOR_WATCHDOG:-true}
+      RECURRING_TASKS_BACKGROUND: ${RECURRING_TASKS_BACKGROUND:-true}
       KKM_POLLER_ENABLED: ${KKM_POLLER_ENABLED:-false}
       BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-36}
       RESTORE_MAX_AGE_HOURS: ${RESTORE_MAX_AGE_HOURS:-192}
@@ -119,7 +120,7 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_USER: ${APP_POSTGRES_USER:-inventory_app}
-      POSTGRES_PASSWORD:"REDACTED_FROM_HISTORY"
+      POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set a distinct persistent application PostgreSQL password}
       POSTGRES_DB: it_inventory
     volumes:
       - inventory_instance:/app/instance

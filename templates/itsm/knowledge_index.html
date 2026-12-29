@@ -1,0 +1,22 @@
+{% extends 'base/base.html' %}
+{% block title %}База решений HelpDesk{% endblock %}
+{% block content %}
+<div class="container-fluid py-3">
+  <h1 class="h3">База решений HelpDesk</h1>
+  <p class="text-muted">Внутренние проверенные инструкции. Откройте закрытую заявку, чтобы подготовить новую обезличенную запись. Текст переписки и вложения не копируются.</p>
+  <form method="get" class="d-flex flex-wrap gap-2 mb-3">
+    <label class="flex-grow-1">Тема или ключевые слова<input class="form-control" type="search" name="q" value="{{ term }}" maxlength="100"></label>
+    {% if moderates %}<label>Статус<select class="form-select" name="status"><option value="all" {% if status=='all' %}selected{% endif %}>Все</option>{% for key, label in states.items() %}<option value="{{ key }}" {% if status==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
+    <button class="btn btn-primary align-self-end">Найти</button>
+  </form>
+  <div class="list-group">
+    {% for row in page.items %}
+      <a class="list-group-item list-group-item-action" href="{{ url_for('itsm_knowledge.detail', solution_id=row.id) }}"><strong>{{ row.title }}</strong><div class="small text-muted">Заявка №{{ row.source_ticket_id }} · {{ states[row.status] }} · {{ row.keywords }}</div></a>
+    {% else %}<p class="text-muted">Нет доступных решений.</p>{% endfor %}
+  </div>
+  <nav class="mt-3 d-flex gap-2">
+    {% if page.has_prev %}<a class="btn btn-outline-secondary" href="{{ url_for('itsm_knowledge.index', page=page.prev_num, q=term, status=status) }}">Назад</a>{% endif %}
+    {% if page.has_next %}<a class="btn btn-outline-secondary" href="{{ url_for('itsm_knowledge.index', page=page.next_num, q=term, status=status) }}">Далее</a>{% endif %}
+  </nav>
+</div>
+{% endblock %}

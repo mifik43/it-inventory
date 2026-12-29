@@ -314,7 +314,7 @@ def test_site_permissions_upgrade_preserves_later_revocation():
                                                      'news_manage', 'news_publish_global', 'social_approve', 'social_publish', 'social_accounts_manage',
                                                      'social_analytics', 'social_analytics_manage', 'chat_access',
                                                      'organizations_observe_all', 'organizations_observe_children', 'helpdesk_observe',
-                                                     'kkm_operate', 'kkm_networks_manage', 'todo_submit'}
+                                                     'kkm_operate', 'kkm_networks_manage', 'todo_submit', 'todo_assigned_work', 'change_read', 'change_manage', 'change_approve', 'cmdb_read', 'cmdb_manage', 'recurring_tasks_read', 'recurring_tasks_manage', 'employee_lifecycle_read', 'employee_lifecycle_manage', 'employee_lifecycle_approve', 'itsm_knowledge_read', 'itsm_knowledge_manage', 'itsm_knowledge_approve', 'itsm_report_read'}
         assert {p.name for p in reader.permissions} == {'sites_read', 'warehouse_read', 'inventory_read', 'chat_access'}
         reader.permissions.clear()
         admin.permissions.remove(next(p for p in admin.permissions if p.name == 'audit_view'))

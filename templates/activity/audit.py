@@ -18,7 +18,9 @@ from templates.base.requirements import (
 from templates.roles.permissions import Permissions as P
 
 audit_bp = Blueprint('audit', __name__, url_prefix='/audit')
+from templates.recurring_tasks.models import RecurringTaskTemplate
 DIRECT = {
+    RecurringTaskTemplate: 'Повторяющиеся задачи',
     m.Device: 'Устройства', m.Site: 'Объекты', m.Ticket: 'Заявки', m.Todo: 'Задачи',
     m.Provider: 'Провайдеры', m.GuestWifi: 'Гостевой Wi-Fi', m.SoftwareCube: 'Программы',
     m.StockItem: 'Расходники', m.StockMovement: 'Движение на складе',
@@ -37,10 +39,16 @@ RELATED = {
 }
 RESOURCES = {model.__tablename__: label for model, label in DIRECT.items()}
 RESOURCES.update({model.__tablename__: data[0] for model, data in RELATED.items()})
+RESOURCES.update(change='Плановые изменения', cmdb_items='CMDB: активы', cmdb_dependencies='CMDB: зависимости', employee_lifecycle='Жизненный цикл сотрудников', itsm_solution='База решений ITSM', recurring_task_templates='Повторяющиеся задачи')
 RESOURCES.update(accounts='Вход и выход', connections='Удалённые подключения', vault='Выдача пароля',
                  organizations='Организации', roles='Роли', user_permissions='Права и учётные записи',
                  remote_networks='Разрешённые подсети удалённого доступа', provider_outage='Простои интернет-каналов')
-ACTIONS = {'create': 'Создание', 'update': 'Изменение', 'delete': 'Удаление',
+ACTIONS = {'edit':'Редактирование', 'submit':'Подача на согласование', 'approve':'Согласование', 'reject':'Возврат на доработку', 'return':'Возврат на доработку',
+           'withdraw':'Отзыв', 'start':'Начало работ', 'complete':'Завершение', 'rollback':'Откат',
+           'cancel':'Отмена', 'check':'Пункт чек-листа', 'confirm':'Подтверждение шага',
+           'reassign':'Переназначение', 'draft_created':'Черновик решения', 'draft_updated':'Изменение решения', 'draft_edited':'Изменение решения', 'published':'Опубликовано',
+           'approved':'Одобрено', 'retired':'Отозвано', 'reused':'Решение применено повторно',
+           'create': 'Создание', 'update': 'Изменение', 'delete': 'Удаление',
            'login': 'Вход', 'logout': 'Выход', 'mfa_enabled': 'MFA включена', 'mfa_disabled': 'MFA отключена',
            'mfa_verified': 'Второй фактор подтверждён', 'mfa_failed': 'Неудачная проверка MFA',
            'mfa_recovery_replaced': 'Заменены резервные коды', 'open': 'Открытие события', 'close': 'Закрытие события', 'connect': 'Выдана ссылка Guacamole', 'reveal': 'Выдан пароль'}

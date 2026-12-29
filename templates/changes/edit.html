@@ -1,0 +1,33 @@
+{% extends 'base/base.html' %}
+{% block title %}План изменения{% endblock %}
+{% block content %}
+<a href="{{ url_for('changes.detail', change_id=change.id) if change else url_for('changes.index') }}">← Назад</a>
+<h1 class="h3 mt-2 mb-1">{{ 'Редактировать черновик' if change else 'Новое изменение' }}</h1>
+<p class="text-muted">{{ organization.name }} · время UTC, а не время браузера.</p>
+<div class="alert alert-info">Автоматические заявки могут быть отложены только по выбранным активам, после независимого согласования и фактического старта работ в пределах окна. Наблюдения и аварии остаются в журнале. Изменение само не выполняет работы.</div>
+<form method="get" class="row g-2 mb-3">
+    <div class="col-md-6"><input class="form-control" name="q" value="{{ q }}" maxlength="100" placeholder="Поиск доступных активов" aria-label="Поиск активов перед заполнением"></div>
+    <div class="col-auto"><button class="btn btn-outline-secondary">Найти активы</button></div>
+    <div class="col-auto text-muted small align-self-center">До 300 результатов каждого типа. Ищите перед заполнением формы.</div>
+</form>
+<form method="post" class="card p-3 p-md-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    {% if change %}<input type="hidden" name="revision" value="{{ change.revision }}">{% endif %}
+    <div class="row g-3">
+        <div class="col-md-8"><label class="form-label" for="change-title">Название</label><input id="change-title" class="form-control" name="title" value="{{ change.title if change else '' }}" maxlength="200" required></div>
+        <div class="col-md-4"><label class="form-label" for="risk">Уровень риска</label><select id="risk" class="form-select" name="risk" required>{% for key,label in risks.items() %}<option value="{{ key }}" {% if change and change.risk == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><label class="form-label" for="window-start">Начало окна (UTC)</label><input id="window-start" type="datetime-local" class="form-control" name="window_start" value="{{ change.window_start.strftime('%Y-%m-%dT%H:%M') if change else '' }}" required></div>
+        <div class="col-md-6"><label class="form-label" for="window-end">Конец окна (UTC)</label><input id="window-end" type="datetime-local" class="form-control" name="window_end" value="{{ change.window_end.strftime('%Y-%m-%dT%H:%M') if change else '' }}" required></div>
+        {% for name,label,limit in [('risk_reason','Обоснование риска',2000),('impact','Влияние на работу пользователей и системы',4000),('plan','План исполнения',4000),('rollback_plan','План отката',4000)] %}
+        <div class="col-md-6"><label class="form-label" for="{{ name }}">{{ label }}</label><textarea class="form-control" id="{{ name }}" name="{{ name }}" rows="4" maxlength="{{ limit }}" required>{{ change[name] if change else '' }}</textarea></div>
+        {% endfor %}
+        <div class="col-md-6"><label class="form-label" for="checklist">Чек-лист (одна строка — один пункт; до 30)</label><textarea id="checklist" name="checklist" class="form-control" rows="8" maxlength="9030" required>{% if change %}{{ change.checklist | map(attribute='text') | join('\n') }}{% endif %}</textarea></div>
+        <div class="col-md-6"><label class="form-label" for="assets">Обслуживаемые активы (1–50, Ctrl/Cmd или Shift для нескольких)</label>
+            {% set selected = [] %}{% if change %}{% for asset in change.assets %}{% set _ = selected.append(asset.kind ~ ':' ~ asset.resource_id) %}{% endfor %}{% endif %}
+            <select class="form-select" id="assets" name="assets" size="9" multiple required>{% for key, label in assets.items() %}<option value="{{ key }}" {% if key in selected %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            {% if not assets %}<p class="small text-warning mt-1">Нет доступных активов. Проверьте права, модули и привязки.</p>{% endif %}
+        </div>
+    </div>
+    <div class="mt-3"><button class="btn btn-primary">Сохранить черновик</button></div>
+</form>
+{% endblock %}

@@ -60,6 +60,7 @@
                 {% if outage.ended_at %}
                 <div>{{ 'Контроль отключён' if outage.stopped else 'Связь восстановлена' }} · {{ moscow(outage.ended_at) }} МСК</div>
                 {% else %}<span class="text-danger">Авария продолжается</span>{% endif %}
+{% set planned = maintenance.get(outage.id) %}{% include 'changes/_deferral_badge.html' %}
                 {% if outage.ticket_id in tickets %}<a class="d-block mt-1" href="{{ url_for('helpdesk.detail', ticket_id=outage.ticket_id) }}">Заявка №{{ outage.ticket_id }} →</a>{% endif %}
             </div>
             {% else %}<p class="text-muted mb-0">Аварий пока нет.</p>{% endfor %}

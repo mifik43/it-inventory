@@ -251,7 +251,7 @@ def create_tasks_link():
         icon="bi-check-square", name="Задачи",
         url="todo.todo",
         urls_to_be_active=['todo.todo', 'todo.add_todo', 'todo.edit_todo', 'todo.detail'],
-        permissions=[Permissions.todo_manage, Permissions.todo_read, Permissions.todo_submit],
+        permissions=[Permissions.todo_manage, Permissions.todo_read, Permissions.todo_submit, Permissions.todo_assigned_work],
         module_key="todo",
     )
 
@@ -598,6 +598,26 @@ def create_main_menu():
     transfer(management, monitoring, ("monitoring.health", "monitoring.index", "db_monitoring.index"))
 
     work.add_item(create_tasks_link())
+    itsm = DropDownMenu("bi-wrench-adjustable-circle", "ITSM · Сервисы")
+    itsm.add_item(link("bi-calendar2-check", "Управление изменениями", "changes.index",
+                       ["changes.index", "changes.detail", "changes.create", "changes.edit"], [Permissions.change_read], "changes"))
+    itsm.add_item(link("bi-diagram-3", "CMDB · Карта зависимостей", "cmdb.index",
+                       ["cmdb.index", "cmdb.detail", "cmdb.create", "cmdb.edit"], [Permissions.cmdb_read], "cmdb"))
+    if is_module_enabled("todo"):
+        itsm.add_item(link("bi-arrow-repeat", "Повторяющиеся задачи", "recurring_tasks.index",
+                           ["recurring_tasks.index", "recurring_tasks.detail", "recurring_tasks.create", "recurring_tasks.edit"],
+                           [Permissions.recurring_tasks_read, Permissions.recurring_tasks_manage], "recurring_tasks"))
+    if Permissions.users_read in get_current_user_permissions():
+        itsm.add_item(link("bi-person-check", "Жизненный цикл сотрудников", "employee_lifecycle.index",
+                           ["employee_lifecycle.index", "employee_lifecycle.detail", "employee_lifecycle.create"], [Permissions.employee_lifecycle_read], "employee_lifecycle"))
+    if is_module_enabled("helpdesk") and Permissions.helpdesk_manage in get_current_user_permissions():
+        itsm.add_item(link("bi-journal-check", "База решений HelpDesk", "itsm_knowledge.index",
+                           ["itsm_knowledge.index", "itsm_knowledge.detail", "itsm_knowledge.create", "itsm_knowledge.edit"],
+                           [Permissions.itsm_knowledge_read], "itsm"))
+    itsm.add_item(link("bi-bar-chart-line", "Отчёт руководителя IT", "itsm_report.index",
+                       ["itsm_report.index"], [Permissions.itsm_report_read], "itsm"))
+    work.add_item(itsm)
+
     work.add_item(create_checklist_menu())
     work.add_item(link("bi-folder2-open", "Документооборот", "documents.index",
                        ["documents.index", "documents.create", "documents.view", "documents.my_approvals",

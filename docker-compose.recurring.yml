@@ -1,0 +1,30 @@
+# Opt-in overlay: one independent worker, no ports, no external network.
+# docker compose -f docker-compose.yml -f docker-compose.recurring.yml up -d recurring-worker
+services:
+  app:
+    environment:
+      RECURRING_TASKS_BACKGROUND: "false"
+  recurring-worker:
+    image: it-inventory:local
+    pull_policy: never
+    command: ["python", "-m", "templates.recurring_tasks.worker", "--apply", "--watch"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: it_inventory
+      POSTGRES_USER: ${APP_POSTGRES_USER:-inventory_app}
+      POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?Set a distinct persistent application PostgreSQL password}
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - postgres_network
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+      - /home/inventory:uid=10001,gid=10001,mode=0700,size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    restart: unless-stopped

@@ -1,0 +1,45 @@
+{% extends 'base/base.html' %}
+{% from 'base/list_pagination.html' import controls %}
+{% block title %}{{ record.title }} · Расписание{% endblock %}
+{% block content %}
+<a class="btn btn-link px-0" href="{{ url_for('recurring_tasks.index') }}">← К расписаниям</a>
+<div class="card card-body mb-3">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h1 class="h3">{{ record.title }}</h1>
+        {% if can_manage %}<div class="d-flex gap-2">
+        <a class="btn btn-outline-primary" href="{{ url_for('recurring_tasks.edit', record_id=record.id) }}">Редактировать</a>
+        <form method="post" action="{{ url_for('recurring_tasks.enabled', record_id=record.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="version" value="{{ record.version }}"><input type="hidden" name="enabled" value="{{ '0' if record.enabled else '1' }}">
+            <button type="submit" class="btn btn-outline-secondary">{{ 'Отключить' if record.enabled else 'Включить' }}</button>
+        </form></div>{% endif %}
+    </div>
+    {% if record.blocked_reason %}<div class="alert alert-warning">{{ block_reasons.get(record.blocked_reason, 'Нужна проверка') }}</div>{% endif %}
+    <p>{{ record.description }}</p>
+    <dl class="row mb-0">
+        <dt class="col-sm-3">Организация</dt><dd class="col-sm-9">{{ record.organization.name }}</dd>
+        <dt class="col-sm-3">Тип</dt><dd class="col-sm-9">{{ kinds[record.kind] }}</dd>
+        <dt class="col-sm-3">Периодичность</dt><dd class="col-sm-9">{{ cadences[record.cadence] }}{% if record.cadence == 'monthly' %}, число {{ record.anchor_day }}{% endif %}</dd>
+        <dt class="col-sm-3">Следующая дата UTC</dt><dd class="col-sm-9">{{ record.next_run.strftime('%d.%m.%Y') }}</dd>
+        <dt class="col-sm-3">Ответственный</dt><dd class="col-sm-9">{{ record.assignee.display_name if record.assignee and record.assignee.organization_id==record.organization_id and record.assignee.is_active else 'Недоступен' }}</dd>
+        <dt class="col-sm-3">Срок выполнения</dt><dd class="col-sm-9">Срок в календарных днях: {{ record.due_days }}</dd>
+        <dt class="col-sm-3">Состояние</dt><dd class="col-sm-9">{{ 'Активно' if record.enabled else 'Отключено' }}</dd>
+    </dl>
+</div>
+<div class="card table-responsive">
+<h2 class="h5 card-header">История созданных задач</h2>
+<table class="table align-middle mb-0">
+<thead><tr><th>Дата UTC</th><th>Задача</th><th>Ответственный</th><th>Срок</th><th>Состояние</th><th>Эскалация UTC</th></tr></thead>
+<tbody>
+{% for row in page.items %}
+{% set task = row.todo if row.todo and row.todo.organization_id == row.organization_id else none %}
+<tr><td>{{ row.scheduled_on.strftime('%d.%m.%Y') }}</td>
+<td>{% if task %}{% if can_open_todo %}<a href="{{ url_for('todo.detail', todo_id=task.id) }}">{{ task.title }}</a>{% else %}{{ task.title }}{% endif %}{% else %}Удалена или недоступна{% endif %}</td>
+<td>{{ row.assignee.display_name if row.assignee and row.assignee.organization_id == row.organization_id and row.assignee.is_active else 'Недоступен' }}</td>
+<td>{{ task.due_date.strftime('%d.%m.%Y') if task and task.due_date else '—' }}</td>
+<td>{{ task.status if task else '—' }}</td>
+<td>{% if row.escalated_at %}<span class="badge {{ 'text-bg-warning' if task and not task.is_completed and task.status!='выполнена' and task.due_date and task.due_date<today else 'text-bg-secondary' }}">{{ row.escalated_at.strftime('%d.%m.%Y %H:%M') }}</span>{% else %}—{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="text-muted text-center p-4">Задачи ещё не созданы</td></tr>{% endfor %}
+</tbody></table>
+</div>
+{{ controls(page, 'recurring_tasks.detail', {'record_id':record.id}, 'Задачи') }}
+{% endblock %}

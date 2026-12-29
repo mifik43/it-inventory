@@ -19,6 +19,8 @@ from models import (
     db,
 )
 from templates.base.module_registry import is_module_enabled
+from templates.changes.models import ChangeDeferral
+from templates.changes.service import active_deferral, defer_ticket, due_deferrals, matching_deferral, observe_planned, release, suppress_escalation
 from templates.helpdesk.scope import RESPONSE_MINUTES, overdue_response
 from templates.helpdesk.sla import overdue_resolution, resolution_deadline
 from templates.helpdesk.workflow import record_event
@@ -68,6 +70,8 @@ def report_outage(device, outage, now, *, actor_id=None):
         return linked_ticket(device, outage)
     if outage.ended_at is not None or not is_module_enabled('helpdesk'):
         return None
+    if actor_id is None and defer_ticket('device', outage, device.id, now):
+        return None
     reason = REASONS[outage.reason]
     ticket = Ticket(organization_id=device.organization_id, device_id=device.id, site=active_site(device),
                     title=f'Нет связи · {device.name}'[:200], description=reason,
@@ -78,6 +82,8 @@ def report_outage(device, outage, now, *, actor_id=None):
     changes = 'Заявка создана из Центра аварий' if actor_id else 'Мониторинг создал заявку'
     record_event(ticket, TicketEvent(source='monitoring', changes=changes, author_id=actor_id))
     outage.ticket_id = ticket.id
+    if actor_id is None:
+        release(matching_deferral('device', outage, device.id), now, 'ticket')
     return ticket
 
 
@@ -87,6 +93,7 @@ def finish_outage(device, now, *, stopped=False):
     outage = history(device).filter_by(ended_at=None).with_for_update().one()
     outage.ended_at = now
     outage.stopped = stopped
+    release(matching_deferral('device', outage, device.id), now, 'closed')
     if outage.ticket_id:
         ticket = Ticket.query.filter_by(id=outage.ticket_id, organization_id=device.organization_id,
                                         device_id=device.id).with_for_update().first()
@@ -112,27 +119,65 @@ def escalation_exists(message):
                           TicketEvent.source.in_(('monitoring', 'incident_sla')), TicketEvent.changes == message)
 
 
+def resume_deferred_devices(now):
+    if not enabled() or not is_module_enabled('helpdesk'):
+        return
+    # Source lock first, deferral lock second, matching receive/manual linkage.
+    candidates = [(r.source_id, r.organization_id, r.resource_id)
+                  for r in due_deferrals('device', now)]
+    for outage_id, org_id, resource_id in candidates:
+        current = db.session.query(DeviceMonitor, Device).join(Device, SAME_DEVICE).filter(
+            DeviceMonitor.device_id == int(resource_id), DeviceMonitor.organization_id == org_id,
+        ).with_for_update().first()
+        outage = (history(current[1]).filter_by(id=outage_id).populate_existing().with_for_update().first()
+                  if current else None)
+        deferred = ChangeDeferral.query.filter_by(source_kind='device', source_id=outage_id).populate_existing().with_for_update().first()
+        if deferred and deferred.released_at is None and not active_deferral(deferred, now):
+            if not current or not outage or deferred.observed_at != outage.started_at or outage.ended_at is not None or current[0].state != 'down':
+                release(deferred, now, 'closed')
+            elif outage.ticket_id is not None:
+                release(deferred, now, 'linked')
+            elif not current[0].auto_ticket:
+                release(deferred, now, 'disabled')
+            else:
+                report_outage(current[1], outage, now)
+        db.session.commit()
+
+
 def check_escalations(now=None):
     """Escalate each overdue SLA once to eligible organization support staff."""
     if not is_module_enabled('monitoring') or not is_module_enabled('helpdesk'):
         return 0
     now = now or utcnow()
     count = 0
+    resume_deferred_devices(now)
+    if is_module_enabled('sites') and is_module_enabled('providers'):
+        from templates.sites.provider_outages import resume_deferred_providers
+        resume_deferred_providers(now)
     sources = []
     if enabled():
         sources.append(exists().where(DeviceOutage.ticket_id == Ticket.id,
                        DeviceOutage.organization_id == Ticket.organization_id,
                        DeviceOutage.device_id == Ticket.device_id,
                        Device.id == DeviceOutage.device_id,
-                       Device.organization_id == DeviceOutage.organization_id))
+                       Device.organization_id == DeviceOutage.organization_id,
+                       or_(DeviceOutage.ended_at.isnot(None), ~suppress_escalation(
+                           'device', DeviceOutage.id, DeviceOutage.organization_id, DeviceOutage.device_id,
+                           now, source_model=DeviceOutage))))
     if is_module_enabled('sites') and is_module_enabled('kkm'):
         sources.append(exists().where(KKMIncident.ticket_id == Ticket.id,
                        KKMIncident.organization_id == Ticket.organization_id,
-                       KKMIncident.site_id == Ticket.site_id))
+                       KKMIncident.site_id == Ticket.site_id,
+                       or_(KKMIncident.ended_at.isnot(None), ~suppress_escalation(
+                           'kkm', KKMIncident.id, KKMIncident.organization_id, KKMIncident.object_id,
+                           now, source_model=KKMIncident, kkm_site=KKMIncident.site_id))))
     if is_module_enabled('sites') and is_module_enabled('providers'):
         sources.append(exists().where(ProviderOutageTicket.ticket_id == Ticket.id,
                        ProviderOutageTicket.outage_id == ProviderOutage.id,
-                       ProviderOutage.organization_id == Ticket.organization_id))
+                       ProviderOutage.organization_id == Ticket.organization_id,
+                       or_(ProviderOutage.ended_at.isnot(None), ~suppress_escalation(
+                           'provider', ProviderOutage.id, ProviderOutage.organization_id, ProviderOutage.provider_id,
+                           now, source_model=ProviderOutage))))
     if not sources:
         return 0
     linked = or_(*sources)
@@ -147,7 +192,7 @@ def check_escalations(now=None):
             # Recheck after the lock: concurrent staff may have resolved the
             # ticket, or another watchdog may already have written the event.
             for overdue, message in thresholds:
-                due = Ticket.query.filter(Ticket.id == ticket.id, overdue(now),
+                due = Ticket.query.filter(Ticket.id == ticket.id, linked, overdue(now),
                                           ~escalation_exists(message)).first()
                 if due is None:
                     continue
@@ -169,6 +214,7 @@ def receive(monitor, device, state, now, *, timeout=False):
         outage = DeviceOutage(device_id=device.id, organization_id=device.organization_id,
                               started_at=now, reason='timeout' if timeout else 'reported')
         db.session.add(outage)
+        observe_planned('device', outage, device.id, now)
         if monitor.auto_ticket and is_module_enabled('helpdesk'):
             report_outage(device, outage, now)
     if state == 'up':

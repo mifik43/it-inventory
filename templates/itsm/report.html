@@ -1,0 +1,68 @@
+{% extends 'base/base.html' %}
+{% block title %}Отчёт руководителя IT{% endblock %}
+{% block content %}
+{% macro support(count) %}
+  <p class="mb-1">Создано за период: {{ count.created }} · из них решено/закрыто сейчас: {{ count.finished }} · открыто сейчас: {{ count.queue }}</p>
+  <p class="mb-1">Просрочено сейчас: ответ {{ count.queue_response_overdue }}, решение {{ count.queue_resolution_overdue }}.</p>
+  <p class="mb-1">SLA ответа: {% if compliance(count, 'response') is none %}нет данных{% else %}{{ compliance(count, 'response') }}% (измерено {{ count.response_met + count.response_late + count.response_overdue }}){% endif %}; SLA решения: {% if compliance(count, 'resolution') is none %}нет данных{% else %}{{ compliance(count, 'resolution') }}% (измерено {{ count.resolution_met + count.resolution_late + count.resolution_overdue }}){% endif %}.</p>
+  <p class="mb-1">Без учитываемого срока/отметки: ответ {{ count.response_unknown }}, решение {{ count.resolution_unknown }}. Записанные трудозатраты по заявкам периода: {{ count.spent_minutes }} мин.</p>
+{% endmacro %}
+{% macro outages(data, device=false) %}
+  {% if not data or not data.episodes %}<p class="text-muted">Нет зарегистрированных интервалов (это не подтверждает безотказную работу).</p>
+  {% else %}<p>{{ data.episodes }} событий · {{ minute(data.seconds) }} мин наблюдавшихся интервалов · повторных событий сверх первого {{ data.repeat_episodes }}.</p>
+    <ul>{% for key, seconds in data.causes.items() %}<li>{{ key }}: {{ data.cause_episodes[key] }} событий, {{ minute(seconds) }} мин.</li>{% endfor %}</ul>
+    {% if device %}<p class="small">Закрыто остановкой наблюдения: {{ data.stopped }}. Это не подтверждённое восстановление устройства.</p>{% endif %}
+  {% endif %}
+{% endmacro %}
+<div class="container-fluid py-3">
+  <h1 class="h3">Отчёт руководителя IT</h1>
+  <p class="text-muted">Только выбранная область организаций. Каждый источник проверяется независимо. Период дат включительно по Москве (UTC+3); текущий день ограничен временем формирования отчёта. Денежные проводки, тарифы, трудозатраты и простои не складываются.</p>
+  <form method="get" class="d-flex flex-wrap gap-3 mb-4 align-items-end">
+      <label>Начало<input class="form-control" type="date" name="start" value="{{ start_date }}" required></label>
+      <label>Конец<input class="form-control" type="date" name="end" value="{{ end_date }}" required></label>
+      <label>Месяц фактических расходов<input class="form-control" type="month" name="month" value="{{ month }}" required></label>
+      <button class="btn btn-primary">Показать</button>
+  </form>
+  {% for org in organizations %}
+  <section class="card p-3 mb-3">
+    <h2 class="h5">{{ org.name }}</h2>
+    {% if costs is not none and org.id in costs %}
+      <h3 class="h6 mt-3">Фактические общие ИТ-расходы организации · {{ month }}</h3>
+      {% set cost=costs[org.id] %}<p>{% if cost.total is none %}Нет записанных проводок{% else %}{{ money(cost.total) }} ₽ · проводок {{ cost.records }}{% endif %}</p>
+      <p class="small text-muted">В бухгалтерском журнале нет прямого отнесения этих проводок на отдельные объекты. Они не распределяются расчётным путём.</p>
+    {% else %}<p class="text-muted">Нет разрешённого источника общих расходов.</p>{% endif %}
+    {% if tickets is not none %}
+      {% set count=tickets.organizations[org.id] %}
+      <h3 class="h6 mt-3">HelpDesk · загрузка и SLA</h3>
+      {{ support(count) }}
+      {% if tickets.repeat_access %}<p>Возможные повторные проблемы: {{ count.repeat_groups }} групп, {{ count.repeat_tickets }} повторных заявок сверх первой.</p>{% else %}<p class="text-muted">Нет доступа к привязкам устройств/объектов для повторов.</p>{% endif %}
+      <p class="small text-muted">Повтор — совпадающая нормализованная тема и разрешённая явная привязка устройства (или объекта). Это кандидаты на повтор, не подтверждённая причина. Метрики SLA относятся к заявкам, созданным за период, по текущим отметкам; ожидающие и неизвестные результаты из процента исключены.</p>
+      <h4 class="h6">Текущий исполнитель</h4>
+      <ul>{% for oid, name, data in tickets.assignees if oid == org.id %}<li>{{ name }}: очередь {{ data.queue }}, создано {{ data.created }}, трудозатраты заявок периода {{ data.spent_minutes }} мин.</li>{% else %}<li>Нет записей.</li>{% endfor %}</ul>
+      <p class="small text-muted">Текущая назначенность — не историческая атрибуция выполненной работы.</p>
+    {% else %}<p class="text-muted">Нет доступа к служебным показателям HelpDesk.</p>{% endif %}
+    {% if device_outages is not none %}
+       <h3 class="h6 mt-3">Простои устройств</h3>{{ outages(device_outages.get(org.id), true) }}
+       <p class="small text-muted">Причина регистрации — сигнал источника или истечение ожидания, не установленная физическая причина.</p>
+    {% endif %}
+    {% if provider_outages is not none and org.id in provider_outages %}
+       <h3 class="h6 mt-3">Простои интернет-каналов</h3>{{ outages(provider_outages[org.id]) }}
+       <p class="small text-muted">Ручные наблюдения; сбой устройства не доказывает аварию провайдера.</p>
+    {% endif %}
+    <p class="small text-muted">Интервалы обрезаны по границам выбранного периода. Суммы по отдельным устройствам и каналам не означают единый простой объекта или SLA 24×7.</p>
+    {% if can_sites %}
+    <h3 class="h6 mt-3">Объекты</h3>
+    <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Название</th><th>Текущий тариф связи</th><th>Трудозатраты / заявки</th><th>Группы повторов</th></tr></thead><tbody>
+    {% for site in sites if site.organization_id == org.id %}
+      <tr><td>{{ site.name }}{% if site.archived %} (архив){% endif %}</td>
+      <td>{% set rate=tariffs.get(site.id) if tariffs is not none else none %}{% if rate and rate.known %}{{ tariff_money(rate.amount) }} ₽/мес. ({{ rate.known }} тарифов){% else %}Нет доступных записей{% endif %}{% if rate and (rate.unknown or rate.ambiguous) %}<div class="small text-muted">Без цены {{ rate.unknown }}, неоднозначно {{ rate.ambiguous }}</div>{% endif %}</td>
+      <td>{% if tickets is not none %}{{ tickets.sites[site.id].spent_minutes }} мин. / {{ tickets.sites[site.id].created }}{% else %}Нет доступа{% endif %}</td>
+      <td>{% if tickets is not none and tickets.repeat_access %}{{ tickets.sites[site.id].repeat_groups }}{% else %}Нет данных{% endif %}</td></tr>
+    {% else %}<tr><td colspan="4">Нет доступных объектов.</td></tr>{% endfor %}
+    </tbody></table></div>
+    <p class="small text-muted">Текущие записанные тарифы только активных провайдеров с однозначной привязкой к активному объекту. Это не фактические расходы и не историческая стоимость. Денежная оценка трудозатрат не выдумывается.</p>
+    {% endif %}
+  </section>
+  {% else %}<p class="text-muted">Нет доступных организаций.</p>{% endfor %}
+</div>
+{% endblock %}

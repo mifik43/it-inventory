@@ -80,6 +80,24 @@ class Permissions(enum.Enum):
     todo_read = 'todo_read'
     todo_manage = 'todo_manage'
     todo_submit = 'todo_submit'
+    todo_assigned_work = 'todo_assigned_work'
+
+    # ITSM: отдельные права, без автоматического наследования обычными ролями.
+    change_read = 'change_read'
+    change_manage = 'change_manage'
+    change_approve = 'change_approve'
+    cmdb_read = 'cmdb_read'
+    cmdb_manage = 'cmdb_manage'
+    recurring_tasks_read = 'recurring_tasks_read'
+    recurring_tasks_manage = 'recurring_tasks_manage'
+    employee_lifecycle_read = 'employee_lifecycle_read'
+    employee_lifecycle_manage = 'employee_lifecycle_manage'
+    employee_lifecycle_approve = 'employee_lifecycle_approve'
+    itsm_knowledge_read = 'itsm_knowledge_read'
+    itsm_knowledge_manage = 'itsm_knowledge_manage'
+    itsm_knowledge_approve = 'itsm_knowledge_approve'
+    itsm_report_read = 'itsm_report_read'
+
 
     # Смены
     shifts_manage = 'shifts_manage'
@@ -223,6 +241,22 @@ class Permissions(enum.Enum):
             Permissions.todo_read: "Чтение списка задач",
             Permissions.todo_manage: "Управление списком задач",
             Permissions.todo_submit: "Создание своих задач и комментарии к ним",
+            Permissions.todo_assigned_work: "Работа только с назначенными задачами",
+            Permissions.change_read: "Просмотр плановых изменений",
+            Permissions.change_manage: "Управление плановыми изменениями",
+            Permissions.change_approve: "Независимое согласование изменений",
+            Permissions.cmdb_read: "Просмотр карты зависимостей IT",
+            Permissions.cmdb_manage: "Управление картой зависимостей IT",
+            Permissions.recurring_tasks_read: "Просмотр повторяющихся задач",
+            Permissions.recurring_tasks_manage: "Управление повторяющимися задачами",
+            Permissions.employee_lifecycle_read: "Просмотр жизненного цикла сотрудников",
+            Permissions.employee_lifecycle_manage: "Управление жизненным циклом сотрудников",
+            Permissions.employee_lifecycle_approve: "Подтверждение шагов жизненного цикла",
+            Permissions.itsm_knowledge_read: "Чтение базы решений",
+            Permissions.itsm_knowledge_manage: "Подготовка решений",
+            Permissions.itsm_knowledge_approve: "Одобрение решений",
+            Permissions.itsm_report_read: "Отчёт руководителя IT",
+
             Permissions.shifts_read: "Чтение графика смен",
             Permissions.shifts_manage: "Управление графиком смен",
 
@@ -335,6 +369,8 @@ class Role:
 # РОЛИ ПО УМОЛЧАНИЮ
 # ============================================================
 
+ITSM_RIGHT_NAMES = frozenset({'todo_assigned_work','change_read','change_manage','change_approve','cmdb_read','cmdb_manage','recurring_tasks_read','recurring_tasks_manage','employee_lifecycle_read','employee_lifecycle_manage','employee_lifecycle_approve','itsm_knowledge_read','itsm_knowledge_manage','itsm_knowledge_approve','itsm_report_read'})
+
 def create_full_access_role():
     role = Role(id=None, name="SuperAdmin",
                 description="Роль админа по умолчанию", permissions=set())
@@ -349,6 +385,6 @@ def create_read_only_role():
     role = Role(id=None, name="Reader",
                 description="Роль с правами только на чтение", permissions=set())
     for p in Permissions:
-        if p.value.endswith('read') or p is Permissions.chat_access:
+        if (p.value.endswith('read') and p.value not in ITSM_RIGHT_NAMES) or p is Permissions.chat_access:
             role.add_permission(p)
     return role

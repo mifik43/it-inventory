@@ -31,6 +31,7 @@
 {% for row in active %}
 <div class="border-bottom py-3"><strong>{{ row.provider_name }}</strong> · начало {{ row.started_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ 'Подтверждена провайдером' if row.cause == 'provider_confirmed' else 'Причина не установлена' }}
 <div>Интервал наблюдения: {{ duration(row.started_at, now) }} · Эпизодов за 30 дней: {{ recurrence.get((row.provider_id, row.organization_id), 0) }}</div>
+{% set planned = maintenance.get(row.id) %}{% include 'changes/_deferral_badge.html' %}
 {% set ticket = tickets.get(links.get(row.id)) %}
 {% if ticket and ticket.organization_id == row.organization_id %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">Заявка №{{ ticket.id }}</a>{% endif %}
 {% if can_manage %}
@@ -54,6 +55,7 @@
 </section>
 <section class="card p-3"><h2 class="h5">История наблюдений</h2>
 {% for row in history.items %}<div class="border-bottom py-2"><strong>{{ row.provider_name }}</strong> · {{ row.started_at.strftime('%d.%m.%Y %H:%M') }} – {{ row.ended_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ '%.1f'|format((row.ended_at-row.started_at).total_seconds()/60) }} мин · {{ 'Подтверждена провайдером' if row.cause == 'provider_confirmed' else 'Причина не установлена' }} · Эпизодов за 30 дней: {{ recurrence.get((row.provider_id, row.organization_id), 0) }}
+{% set planned = maintenance.get(row.id) %}{% include 'changes/_deferral_badge.html' %}
 {% set ticket=tickets.get(links.get(row.id)) %}
 {% if ticket and ticket.organization_id == row.organization_id %}<a href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">Заявка №{{ ticket.id }}</a>{% endif %}
 </div>

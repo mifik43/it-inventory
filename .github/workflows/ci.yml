@@ -131,7 +131,7 @@ jobs:
           if [ "$status" -gt 1 ]; then exit "$status"; fi
           python scripts/check_vulnerability_report.py python "$RUNNER_TEMP/python-vulns.json"
       - name: Check focused lint
-        run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py
+        run: ruff check tests/conftest.py tests/test_migrations.py tests/test_todo_search.py tests/test_devices_list.py templates/devices/devices.py tests/test_cmdb.py tests/test_employee_lifecycle.py tests/test_itsm_changes.py tests/test_itsm_knowledge_report.py tests/test_recurring_tasks.py
       - name: Run tests (SQLite + isolated PostgreSQL)
         run: |
           # Docker-smoke also verifies pg_dump with the exact server image. If a
@@ -142,6 +142,17 @@ jobs:
               export TEST_PG_DUMP="$(command -v pg_dump)"
             fi
           fi
+          python - <<'PYRECUR'
+          import os, psycopg2
+          conn=psycopg2.connect(host="127.0.0.1", port=5432, dbname="test_db",
+                                user=os.environ["POSTGRES_USER"], password=os.environ["POSTGRES_PASSWORD"])
+          conn.autocommit=True
+          with conn.cursor() as cur:
+              cur.execute("CREATE DATABASE recurring_test")
+          conn.close()
+          PYRECUR
+          export ALLOW_RECURRING_TEST_DB=1
+          export RECURRING_TEST_DATABASE_URL="postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:5432/recurring_test"
           python -m pytest -q
       - name: Bounded concurrent HTTP load smoke (separate synthetic PostgreSQL)
         timeout-minutes: 5
@@ -173,6 +184,7 @@ jobs:
           python tests/org_observer_browser.py
           python tests/provider_kkm_sync_browser.py
           python tests/news_browser_smoke.py
+          python tests/cmdb_browser.py
           python tests/network_map_browser.py
           python tests/helpdesk_sla_browser_smoke.py
           python tests/helpdesk_statistics_browser.py

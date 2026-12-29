@@ -1,0 +1,25 @@
+{% extends 'base/base.html' %}
+{% from 'base/list_pagination.html' import controls %}
+{% block title %}Повторяющиеся задачи{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">Повторяющиеся задачи</h1>
+    {% if can_manage %}<a class="btn btn-primary" href="{{ url_for('recurring_tasks.create') }}">Создать расписание</a>{% endif %}
+</header>
+{% if escalated_count %}<div class="alert alert-warning">Эскалации просрочки: <strong>{{ escalated_count }}</strong> невыполненных задач в выбранных организациях.</div>{% endif %}
+<p class="text-muted">Расписания создают обычные задачи со сроком и ответственным. Все даты — UTC.</p>
+<div class="card table-responsive">
+<table class="table table-hover align-middle mb-0">
+<thead><tr><th>Название / тип</th><th>Организация</th><th>Период</th><th>Следующая дата UTC</th><th>Ответственный</th><th>Состояние</th></tr></thead>
+<tbody>
+{% for row in page.items %}
+<tr><td><a href="{{ url_for('recurring_tasks.detail', record_id=row.id) }}">{{ row.title }}</a><div class="small text-muted">{{ kinds[row.kind] }}</div></td>
+<td>{{ row.organization.name }}</td><td>{{ cadences[row.cadence] }}</td><td>{{ row.next_run.strftime('%d.%m.%Y') }}</td>
+<td>{{ row.assignee.display_name if row.assignee and row.assignee.organization_id == row.organization_id and row.assignee.is_active else 'Недоступен' }}</td>
+<td>{% if row.enabled %}<span class="badge text-bg-success">Активно</span>{% else %}<span class="badge text-bg-secondary">Отключено</span>{% endif %}
+{% if row.blocked_reason %}<div class="text-danger small">{{ block_reasons.get(row.blocked_reason, 'Нужна проверка') }}</div>{% endif %}</td></tr>
+{% else %}<tr><td class="text-center text-muted p-4" colspan="6">Расписания не найдены</td></tr>{% endfor %}
+</tbody></table>
+</div>
+{{ controls(page, 'recurring_tasks.index', {}, 'Расписания') }}
+{% endblock %}

@@ -70,6 +70,7 @@
     <div class="small text-muted">Первое наблюдение {{ row.started_at.strftime('%d.%m.%Y %H:%M') }} UTC · Подтверждение {{ row.confirmed_at.strftime('%d.%m.%Y %H:%M') }} UTC
         {% if row.ended_at %} · Завершение {{ row.ended_at.strftime('%d.%m.%Y %H:%M') }} UTC{% endif %}</div>
     <div>Интервал наблюдения: {{ duration(row.started_at, row.ended_at or now) }} · Эпизодов объекта за период: {{ repetitions.get((row.object_id, row.organization_id), 0) }}</div>
+{% set planned = maintenance.get(row.id) %}{% include 'changes/_deferral_badge.html' %}
     {% set ticket=tickets.get(row.ticket_id) %}
     {% if ticket and ticket.organization_id == row.organization_id and ticket.site_id == row.site_id %}
     <a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('helpdesk.detail', ticket_id=ticket.id) }}">Заявка №{{ ticket.id }}</a>

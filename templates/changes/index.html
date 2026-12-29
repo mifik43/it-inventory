@@ -1,0 +1,36 @@
+{% extends 'base/base.html' %}
+{% block title %}Управление изменениями{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div><h1 class="h3 mb-1"><i class="bi bi-calendar-range me-2"></i>Управление изменениями</h1>
+    <p class="text-muted mb-0">Плановые работы, оценка риска, независимое согласование и откат · все даты UTC.</p></div>
+    {% if organization and manage %}<a class="btn btn-primary" href="{{ url_for('changes.new') }}"><i class="bi bi-plus-lg"></i> Создать изменение</a>{% endif %}
+</header>
+{% if not organization %}
+<div class="alert alert-info mb-0">Выберите конкретную организацию в меню сайта. Изменения не отображаются и не создаются в режиме «Все организации».</div>
+{% else %}
+<p class="text-muted">{{ organization.name }}</p>
+<form method="get" class="row g-2 align-items-center mb-3">
+    <div class="col-md-4"><select class="form-select" name="status" aria-label="Статус">
+    <option value="all">Все статусы</option>
+    {% for key, label in states.items() %}<option value="{{ key }}" {% if view == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></div><div class="col-auto"><button class="btn btn-outline-primary">Фильтр</button></div>
+</form>
+<section class="card"><div class="list-group list-group-flush">
+    {% for item in page.items %}
+    <article class="list-group-item py-3 bg-transparent"><div class="row align-items-center gy-2">
+        <div class="col-md"><a class="fw-semibold text-break" href="{{ url_for('changes.detail', change_id=item.id) }}">№{{ item.id }} · {{ item.title }}</a>
+        <div class="small text-muted">Окно: {{ stamp(item.window_start) }} — {{ stamp(item.window_end) }}</div></div>
+        <div class="col-md-2"><span class="badge {% if item.risk == 'high' %}bg-danger{% elif item.risk == 'medium' %}bg-warning text-dark{% else %}bg-secondary{% endif %}">Риск: {{ risks[item.risk] }}</span></div>
+        <div class="col-md-3"><span class="badge {% if item.status == 'in_progress' %}bg-primary{% elif item.status == 'completed' %}bg-success{% elif item.status == 'rollback' %}bg-danger{% else %}bg-secondary{% endif %}">{{ states[item.status] }}</span>
+        {% if item.status in ('review','approved','in_progress') and now >= item.window_end %}<div class="small text-danger">Окно истекло</div>{% endif %}</div>
+    </div></article>
+    {% else %}<p class="text-muted p-4 mb-0">Изменений нет.</p>{% endfor %}
+</div></section>
+{% if page.pages > 1 %}<nav class="mt-3 d-flex gap-3 justify-content-center">
+{% if page.has_prev %}<a href="{{ url_for('changes.index', status=view, page=page.prev_num) }}">← Назад</a>{% endif %}
+<span>{{ page.page }} / {{ page.pages }}</span>
+{% if page.has_next %}<a href="{{ url_for('changes.index', status=view, page=page.next_num) }}">Далее →</a>{% endif %}
+</nav>{% endif %}
+{% endif %}
+{% endblock %}

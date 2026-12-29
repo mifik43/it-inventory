@@ -28,6 +28,11 @@ def _clear_changed_module_flags(orm_session):
 # Список всех модулей системы.
 # Ключ используется как идентификатор, display_name — отображаемое имя.
 MODULES = [
+    {'key': 'changes', 'name': 'ITSM · Плановые изменения', 'icon': 'bi-calendar2-check'},
+    {'key': 'cmdb', 'name': 'ITSM · Карта зависимостей', 'icon': 'bi-diagram-3'},
+    {'key': 'recurring_tasks', 'name': 'ITSM · Повторяющиеся задачи', 'icon': 'bi-arrow-repeat'},
+    {'key': 'employee_lifecycle', 'name': 'ITSM · Жизненный цикл сотрудников', 'icon': 'bi-person-check'},
+    {'key': 'itsm', 'name': 'ITSM · База решений и отчёты', 'icon': 'bi-journal-check'},
     {'key': 'news', 'name': 'Корпоративные новости', 'icon': 'bi-newspaper'},
     {'key': 'deadlines', 'name': 'Сроки и ТО', 'icon': 'bi-calendar-check'},
     {'key': 'ipam', 'name': 'IPAM · Подсети и адреса', 'icon': 'bi-diagram-3'},
@@ -64,6 +69,8 @@ MODULES = [
 ]
 
 BLUEPRINT_MODULES = {
+    'changes': 'changes', 'cmdb': 'cmdb', 'recurring_tasks': 'recurring_tasks',
+    'employee_lifecycle': 'employee_lifecycle', 'itsm_knowledge': 'itsm', 'itsm_report': 'itsm',
     'news': 'news',
     'deadlines': 'deadlines',
     'ipam': 'ipam',

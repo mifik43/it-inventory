@@ -2,6 +2,7 @@ from datetime import datetime
 
 from flask import render_template, request, redirect, url_for, flash, Blueprint, abort
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, load_only
 
 from templates.base.database_helper import db
@@ -427,13 +428,19 @@ def edit_provider(provider_id):
 @permissions_required([Permissions.providers_manage])
 def delete_provider(provider_id):
     provider = _get_visible_provider_or_404(provider_id)
+    from templates.cmdb.protection import source_in_use
+    if source_in_use('provider', [provider.id]):
+        abort(409, description='Провайдер связан с CMDB. Сначала удалите связи и элемент карты.')
     try:
         db.session.delete(provider)
         db.session.commit()
         flash('Провайдер успешно удалён!', 'success')
-    except Exception as e:
+    except IntegrityError:
         db.session.rollback()
-        flash(f'Ошибка при удалении: {str(e)}', 'error')
+        abort(409, description='Провайдер связан с другими записями.')
+    except Exception:
+        db.session.rollback()
+        flash('Не удалось удалить провайдера.', 'error')
     return redirect(url_for('providers.providers'))
 
 

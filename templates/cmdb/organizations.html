@@ -1,0 +1,6 @@
+{% extends 'cmdb/base.html' %}
+{% block cmdb_content %}
+<h1 class="h3">Карта зависимостей сервисов</h1>
+<p class="text-muted">Выберите организацию. Каждая карта изолирована; связи между организациями не создаются.</p>
+{% if organizations %}<form method="get" class="d-flex gap-2 flex-wrap"><select required name="organization_id" class="form-select w-auto" aria-label="Организация">{% for item in organizations %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</select><button class="btn btn-primary">Открыть карту</button></form>{% else %}<div class="alert alert-info">Нет доступных организаций.</div>{% endif %}
+{% endblock %}
