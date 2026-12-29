@@ -4,60 +4,61 @@
 <div class="row">
     <div class="col-md-8">
         <h2>Добавить новое устройство</h2>
+        {% if form_error %}<p role="alert" class="alert alert-warning">{{ form_error }}</p>{% endif %}
         
         <form method="POST">
             <div class="row">
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label for="name" class="form-label">Название устройства *</label>
-                        <input type="text" class="form-control" id="name" name="name" required>
+                        <input type="text" class="form-control" id="name" name="name" required{% if submitted %} value="{{ submitted.get('name', '') }}"{% endif %}>
                     </div>
                     
                     <div class="mb-3">
                         <label for="model" class="form-label">Модель</label>
-                        <input type="text" class="form-control" id="model" name="model" placeholder="Например: XPS 13 9310">
+                        <input type="text" class="form-control" id="model" name="model" placeholder="Например: XPS 13 9310"{% if submitted %} value="{{ submitted.get('model', '') }}"{% endif %}>
                     </div>
                     
                     <div class="mb-3">
                         <label for="type" class="form-label">Тип устройства *</label>
                         <select class="form-select" id="type" name="type" required>
-                            <option value="">Выберите тип</option>
-                            <option value="Ноутбук">Ноутбук</option>
-                            <option value="ПК">Стационарный ПК</option>
-                            <option value="Монитор">Монитор</option>
-                            <option value="Принтер">Принтер</option>
-                            <option value="МФУ">МФУ</option>
-                            <option value="Сканер">Сканер</option>
-                            <option value="Сервер">Сервер</option>
-                            <option value="Сетевое оборудование">Сетевое оборудование</option>
-                            <option value="Телефон">IP-телефон</option>
-                            <option value="Мини ПК">Мини ПК</option>
-                            <option value="Одноплатный компьютер">Одноплатный компьютер</option>
-                            <option value="ИБП">Источник бесперебойного питания</option>
-                            <option value="Другое">Другое</option>
+                            <option value=""{% if submitted and submitted.get('type') == '' %} selected{% endif %}>Выберите тип</option>
+                            <option value="Ноутбук"{% if submitted and submitted.get('type') == 'Ноутбук' %} selected{% endif %}>Ноутбук</option>
+                            <option value="ПК"{% if submitted and submitted.get('type') == 'ПК' %} selected{% endif %}>Стационарный ПК</option>
+                            <option value="Монитор"{% if submitted and submitted.get('type') == 'Монитор' %} selected{% endif %}>Монитор</option>
+                            <option value="Принтер"{% if submitted and submitted.get('type') == 'Принтер' %} selected{% endif %}>Принтер</option>
+                            <option value="МФУ"{% if submitted and submitted.get('type') == 'МФУ' %} selected{% endif %}>МФУ</option>
+                            <option value="Сканер"{% if submitted and submitted.get('type') == 'Сканер' %} selected{% endif %}>Сканер</option>
+                            <option value="Сервер"{% if submitted and submitted.get('type') == 'Сервер' %} selected{% endif %}>Сервер</option>
+                            <option value="Сетевое оборудование"{% if submitted and submitted.get('type') == 'Сетевое оборудование' %} selected{% endif %}>Сетевое оборудование</option>
+                            <option value="Телефон"{% if submitted and submitted.get('type') == 'Телефон' %} selected{% endif %}>IP-телефон</option>
+                            <option value="Мини ПК"{% if submitted and submitted.get('type') == 'Мини ПК' %} selected{% endif %}>Мини ПК</option>
+                            <option value="Одноплатный компьютер"{% if submitted and submitted.get('type') == 'Одноплатный компьютер' %} selected{% endif %}>Одноплатный компьютер</option>
+                            <option value="ИБП"{% if submitted and submitted.get('type') == 'ИБП' %} selected{% endif %}>Источник бесперебойного питания</option>
+                            <option value="Другое"{% if submitted and submitted.get('type') == 'Другое' %} selected{% endif %}>Другое</option>
                         </select>
                     </div>
                     
                     <div class="mb-3">
                         <label for="serial_number" class="form-label">Серийный номер</label>
-                        <input type="text" class="form-control" id="serial_number" name="serial_number" placeholder="Если есть">
+                        <input type="text" class="form-control" id="serial_number" name="serial_number" placeholder="Если есть"{% if submitted %} value="{{ submitted.get('serial_number', '') }}"{% endif %}>
                     </div>
                 </div>
                 
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label for="mac_address" class="form-label">MAC-адрес</label>
-                        <input type="text" class="form-control" id="mac_address" name="mac_address" placeholder="00:1B:44:11:3A:B7">
+                        <input type="text" class="form-control" id="mac_address" name="mac_address" placeholder="00:1B:44:11:3A:B7"{% if submitted %} value="{{ submitted.get('mac_address', '') }}"{% endif %}>
                     </div>
                     
                     <div class="mb-3">
                         <label for="ip_address" class="form-label">IP-адрес</label>
-                        <input type="text" class="form-control" id="ip_address" name="ip_address" placeholder="192.168.1.100">
+                        <input type="text" class="form-control" id="ip_address" name="ip_address" placeholder="192.168.1.100"{% if submitted %} value="{{ submitted.get('ip_address', '') }}"{% endif %}>
                     </div>
                     
                     <div class="mb-3">
                         <label for="location" class="form-label">Местоположение *</label>
-                        <input type="text" class="form-control" id="location" name="location" required>
+                        <input type="text" class="form-control" id="location" name="location" required{% if submitted %} value="{{ submitted.get('location', '') }}"{% endif %}>
                     </div>
                 </div>
             </div>
@@ -67,18 +68,18 @@
                     <div class="mb-3">
                         <label for="status" class="form-label">Статус *</label>
                         <select class="form-select" id="status" name="status" required>
-                            <option value="В использовании">В использовании</option>
-                            <option value="На складе">На складе</option>
-                            <option value="В ремонте">В ремонте</option>
-                            <option value="Списано">Списано</option>
-                            <option value="Резерв">Резерв</option>
+                            <option value="В использовании"{% if submitted and submitted.get('status') == 'В использовании' %} selected{% endif %}>В использовании</option>
+                            <option value="На складе"{% if submitted and submitted.get('status') == 'На складе' %} selected{% endif %}>На складе</option>
+                            <option value="В ремонте"{% if submitted and submitted.get('status') == 'В ремонте' %} selected{% endif %}>В ремонте</option>
+                            <option value="Списано"{% if submitted and submitted.get('status') == 'Списано' %} selected{% endif %}>Списано</option>
+                            <option value="Резерв"{% if submitted and submitted.get('status') == 'Резерв' %} selected{% endif %}>Резерв</option>
                         </select>
                     </div>
                 </div>
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label for="assigned_to" class="form-label">Закреплено за</label>
-                        <input type="text" class="form-control" id="assigned_to" name="assigned_to" placeholder="ФИО сотрудника">
+                        <input type="text" class="form-control" id="assigned_to" name="assigned_to" placeholder="ФИО сотрудника"{% if submitted %} value="{{ submitted.get('assigned_to', '') }}"{% endif %}>
                     </div>
                 </div>
             </div>
@@ -100,7 +101,7 @@
             
             <div class="mb-3">
                 <label for="specifications" class="form-label">Характеристики</label>
-                <textarea class="form-control" id="specifications" name="specifications" rows="3" placeholder="Процессор, RAM, HDD, особенности конфигурации..."></textarea>
+                <textarea class="form-control" id="specifications" name="specifications" rows="3" placeholder="Процессор, RAM, HDD, особенности конфигурации...">{{ submitted.get('specifications', '') }}</textarea>
             </div>
             
             <button type="submit" class="btn btn-primary">Добавить устройство</button>

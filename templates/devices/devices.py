@@ -191,6 +191,32 @@ def card(device_id):
     return render_device_card(device)
 
 
+def _device_submitted(org_id, device=None, *, tracked=False):
+    # Keep only values belonging to this submitted form. Never query a
+    # conflicting record, and do not echo tampered disabled warehouse fields.
+    values = {key: request.form.get(key, '') for key in (
+        'name', 'model', 'type', 'serial_number', 'mac_address', 'ip_address',
+        'location', 'status', 'assigned_to', 'specifications',
+    )}
+    if tracked and device is not None:
+        for key in ('location', 'status', 'assigned_to'):
+            values[key] = getattr(device, key) or ''
+    values['organization_id'] = org_id
+    return values
+
+
+def _device_write_failure(error):
+    # Database exceptions include statements/parameters and may contain
+    # confidential inventory fields. Do not send or log their string form.
+    db.session.rollback()
+    logger.warning('Не удалось сохранить устройство (%s)', type(error).__name__)
+    if isinstance(error, IntegrityError):
+        return (('Не удалось сохранить устройство. Проверьте серийный номер и обязательные поля. '
+                'Введённые данные оставлены в форме.'), 409)
+    return (('Не удалось сохранить устройство. Повторите попытку позже. '
+            'Введённые данные оставлены в форме.'), 503)
+
+
 @bluprint_devices_routes.route('/add_device', methods=['GET', 'POST'])
 @permissions_required([Permissions.devices_manage])
 def add_device():
@@ -212,6 +238,7 @@ def add_device():
 
         # Определяем организацию
         org_id = require_org(request.form.get('organization_id', current_org_id), organizations)
+        submitted = _device_submitted(org_id)
 
         try:
             device = Device(
@@ -233,11 +260,13 @@ def add_device():
             logger.info(f"Устройство добавлено: {device.name}, организация_id={org_id}")
             return redirect(url_for('devices.devices'))
         except Exception as e:  # noqa: BLE001 - Preserve rollback on any write failure.
-            db.session.rollback()
-            flash(f'Ошибка при добавлении устройства: {e!s}', 'error')
-            logger.error(f"Ошибка добавления устройства: {e!s}")
+            message, status_code = _device_write_failure(e)
+            return render_template('devices/add_device.html', organizations=organizations_for_user(),
+                                   current_org_id=org_id, submitted=submitted,
+                                   form_error=message), status_code
 
-    return render_template('devices/add_device.html', organizations=organizations, current_org_id=current_org_id)
+    return render_template('devices/add_device.html', organizations=organizations, current_org_id=current_org_id,
+                           submitted={})
 
 @bluprint_devices_routes.route('/edit_device/<int:device_id>', methods=['GET', 'POST'])
 @permissions_required([Permissions.devices_manage])
@@ -260,6 +289,7 @@ def edit_device(device_id):
             abort(409, description='Перед переносом устройства удалите привязанное оборудование.')
         if org_id != device.organization_id and db.session.get(DeviceMonitor, device.id):
             abort(409, description='Перед переносом устройства отключите мониторинг доступности.')
+        submitted = _device_submitted(org_id, device, tracked=tracked)
         device.name = request.form['name']
         device.model = request.form.get('model', '')
         device.type = request.form['type']
@@ -281,11 +311,15 @@ def edit_device(device_id):
             logger.info(f"Устройство обновлено: id={device.id}, name={device.name}")
             return redirect(url_for('devices.devices'))
         except Exception as e:  # noqa: BLE001 - Preserve rollback on any write failure.
-            db.session.rollback()
-            flash(f'Ошибка при обновлении устройства: {e!s}', 'error')
-            logger.error(f"Ошибка обновления устройства id={device.id}: {e!s}")
+            message, status_code = _device_write_failure(e)
+            # Recheck the authorized device after rollback before rendering.
+            device = scoped_devices().filter(Device.id == device_id).first_or_404()
+            return render_template('devices/edit_device.html', device=device,
+                                   organizations=organizations_for_user(), tracked=is_tracked(device.id),
+                                   submitted=submitted, form_error=message), status_code
 
-    return render_template('devices/edit_device.html', device=device, organizations=organizations, tracked=tracked)
+    return render_template('devices/edit_device.html', device=device, organizations=organizations, tracked=tracked,
+                           submitted={})
 
 @bluprint_devices_routes.post('/delete_device/<int:device_id>')
 @permissions_required([Permissions.devices_manage])
