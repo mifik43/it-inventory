@@ -23,7 +23,8 @@
 <form method="GET" action="{{ url_for('devices.devices') }}" class="row g-2 mb-4">
     <div class="col-12 col-lg-5">
         <label class="visually-hidden" for="device-search">Поиск устройств</label>
-        <input id="device-search" type="search" maxlength="100" name="q" class="form-control" placeholder="Название, модель, серийный номер, IP, MAC, сотрудник..." value="{{ search_query }}">
+        <input id="device-search" type="search" maxlength="100" name="q" class="form-control" placeholder="Название, модель, серийный номер, IP, MAC, сотрудник{% if site_search_available %}, площадка{% endif %}..." value="{{ search_query }}">
+        {% if site_search_available %}<div class="form-text">Также ищет по названию, городу и адресу привязанных активных площадок.</div>{% endif %}
     </div>
     <div class="col-6 col-lg-2">
         <label class="visually-hidden" for="device-status">Статус</label>

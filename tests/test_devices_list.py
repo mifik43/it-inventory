@@ -4,7 +4,7 @@ import pytest
 from flask import Flask, g
 from jinja2 import ChoiceLoader, DictLoader
 
-from models import Device, Organization, User, db
+from models import SITE_LINKS, Device, ModuleSettings, Organization, Site, User, db
 from templates.devices.devices import bluprint_devices_routes
 from templates.roles.permissions import Permissions as P
 
@@ -20,6 +20,7 @@ def device_list_app():
     app.register_blueprint(bluprint_devices_routes)
     app.add_url_rule('/export/<data_type>', endpoint='export_data', view_func=lambda data_type: '')
     app.add_url_rule('/import/<data_type>', endpoint='import_data', view_func=lambda data_type: '')
+    app.add_url_rule('/sites/<site_id>', endpoint='sites.detail', view_func=lambda site_id: '')
     db.init_app(app)
     permissions = [P.devices_read]
 
@@ -127,3 +128,44 @@ def test_device_search_matches_mac_formats(device_list_app, term):
     html = app.test_client().get('/devices', query_string={'q': term}).text
     assert 'Найдено устройств: 1</p>' in html
     assert 'SN-01' in html and 'aa:11:22:33:44:55' in html
+
+
+def test_search_devices_by_visible_site_location(device_list_app):
+    app, permissions = device_list_app
+    with app.app_context():
+        db.session.add_all([
+            Site(id=10, name='Площадка Северная', organization_id=1, city='Чита', address='Ул. Синтетическая 12'),
+            Site(id=11, name='Площадка Северная вторая', organization_id=1, city='Чита'),
+            Site(id=12, name='Архив Северная', organization_id=1, archived=True),
+            Site(id=20, name='Чужая секретная площадка', organization_id=2, city='Чита'),
+        ])
+        db.session.flush()
+        table = SITE_LINKS['devices']
+        first = Device.query.filter_by(serial_number='SN-00').one()
+        second = Device.query.filter_by(serial_number='SN-01').one()
+        foreign = Device.query.filter_by(serial_number='FOREIGN-1').one()
+        db.session.execute(table.insert(), [
+            {'site_id': 10, 'resource_id': first.id},
+            {'site_id': 11, 'resource_id': first.id},
+            {'site_id': 12, 'resource_id': second.id},
+            {'site_id': 20, 'resource_id': foreign.id},
+            {'site_id': 20, 'resource_id': second.id},  # stale cross-org link
+        ])
+        db.session.commit()
+    client = app.test_client()
+    for term in ('Северная', 'Чита', 'Синтетическая'):
+        assert 'Найдено устройств: 0</p>' in client.get('/devices', query_string={'q': term}).text
+    permissions.append(P.sites_read)
+    for term in ('Северная', 'Чита', 'Синтетическая'):
+        response = client.get('/devices', query_string={'q': term, 'type': 'Компьютер'})
+        assert response.status_code == 200 and 'Найдено устройств: 1</p>' in response.text
+        assert 'SN-00' in response.text and 'SN-01' not in response.text
+        assert 'FOREIGN-1' not in response.text and 'Чужая секретная площадка' not in response.text
+    for term in ('Архив', 'секретная', '%', '_'):
+        assert 'Найдено устройств: 0</p>' in client.get('/devices', query_string={'q': term}).text
+    with app.app_context():
+        db.session.add(ModuleSettings(module_key='sites', display_name='Площадки', is_enabled=False))
+        db.session.commit()
+    assert 'Найдено устройств: 0</p>' in client.get('/devices?q=Северная').text
+    assert 'Найдено устройств: 1</p>' in client.get('/devices?q=SN-00').text
+    assert client.post('/devices').status_code == 405

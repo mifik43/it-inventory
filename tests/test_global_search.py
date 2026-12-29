@@ -5,6 +5,7 @@ from flask import Flask
 from jinja2 import ChoiceLoader, DictLoader
 
 from models import (
+    SITE_LINKS,
     Device,
     Document,
     DocumentApprovalRoute,
@@ -13,6 +14,7 @@ from models import (
     ModuleSettings,
     Organization,
     Provider,
+    Site,
     SoftwareCube,
     Todo,
     User,
@@ -52,6 +54,7 @@ def global_search_app():
     app.register_blueprint(bluprint_todo_routes)
     app.add_url_rule('/export/<data_type>', endpoint='export_data', view_func=lambda data_type: '')
     app.add_url_rule('/import/<data_type>', endpoint='import_data', view_func=lambda data_type: '')
+    app.add_url_rule('/sites/<site_id>', endpoint='sites.detail', view_func=lambda site_id: '')
     database.init_app(app)
     with app.app_context():
         database.create_all()
@@ -329,3 +332,36 @@ def test_reminders_bound_visible_sample_but_keep_exact_counts(global_search_app)
         result = dashboard_reminders(access, [1], day, 'upcoming')
         assert result['view_total'] == 75 and len(result['items']) == REMINDER_LIMIT
         assert all(item['due'] == day + timedelta(days=1) for item in result['items'])
+
+
+def test_global_device_search_matches_same_active_site_as_device_list(global_search_app):
+    app = global_search_app
+    with app.app_context():
+        role = Role(None, 'Site-aware search', permissions={P.sites_read})
+        save_role(role, db=database.session, commit=False)
+        database.session.flush()
+        database.session.add(UserRole(user_id=1, role_id=role.id))
+        database.session.add_all([
+            Site(id=10, name='Площадка Синтетическая', city='Магнитогорск', address='Набережная 123', organization_id=1),
+            Site(id=20, name='Площадка Синтетическая', city='Магнитогорск', address='Набережная 123', organization_id=2),
+        ])
+        database.session.flush()
+        local = Device.query.filter_by(organization_id=1).one()
+        other = Device.query.filter_by(organization_id=2).one()
+        table = SITE_LINKS['devices']
+        database.session.execute(table.insert(), [
+            {'site_id': 10, 'resource_id': local.id},
+            {'site_id': 20, 'resource_id': other.id},
+            {'site_id': 20, 'resource_id': local.id},
+        ])
+        database.session.commit()
+    scoped, reader = search_client(app, 1), search_client(app, 2)
+    for term in ('Синтетическая', 'Магнитогорск', 'Набережная'):
+        response = scoped.get('/search/', query_string={'q': term, 'section': 'devices'})
+        assert response.status_code == 200 and 'Маршрутизатор Альфа' in response.text
+        assert 'Маршрутизатор Бета' not in response.text
+        assert 'Маршрутизатор Альфа' in scoped.get('/devices', query_string={'q': term}).text
+        assert 'Маршрутизатор Альфа' not in reader.get('/search/', query_string={'q': term, 'section': 'devices'}).text
+    with scoped.session_transaction() as state:
+        state['current_org_id'] = 'all'
+    assert scoped.get('/search/?q=Альфа&section=devices').status_code == 403

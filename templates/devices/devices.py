@@ -25,6 +25,7 @@ from sqlalchemy.orm import contains_eager, joinedload
 
 from logger import logger
 from models import (
+    SITE_LINKS,
     Device,
     DeviceEquipment,
     DeviceMonitor,
@@ -33,6 +34,7 @@ from models import (
     PasswordFolder,
     PrinterEvent,
     RemoteAccessEvent,
+    Site,
     User,
     VaultReadEvent,
 )
@@ -82,7 +84,7 @@ from templates.devices.remote_networks import (
 from templates.password_manager.access import visible_entries
 from templates.password_manager.crypto import decrypt_password
 from templates.roles.permissions import Permissions
-from templates.sites.scope import sites_for_records
+from templates.sites.scope import sites_for_records, visible_sites
 from templates.warehouse.scope import is_tracked, tracked_ids
 
 bluprint_devices_routes = Blueprint("devices", __name__)
@@ -112,12 +114,31 @@ def require_org(value, organizations):
     return int(value)
 
 
-def search_devices(query, term, *, extra_columns=(), extra_filters=()):
+def can_search_linked_sites():
+    return (Permissions.sites_read in get_current_user_permissions()
+            and is_module_enabled('sites'))
+
+
+def _linked_site_search(term):
+    """Only active, visible, same-organization links may match a device."""
+    table = SITE_LINKS['devices']
+    return visible_sites().join(table, table.c.site_id == Site.id).filter(
+        Site.archived.is_(False),
+        table.c.resource_id == Device.id,
+        Site.organization_id == Device.organization_id,
+        or_(*(column.icontains(term, autoescape=True)
+              for column in (Site.name, Site.city, Site.address))),
+    ).correlate(Device).exists()
+
+
+def search_devices(query, term, *, extra_columns=(), extra_filters=(), include_sites=False):
     filters = [column.icontains(term, autoescape=True) for column in (
         Device.name, Device.model, Device.serial_number, Device.assigned_to,
         Device.ip_address, Device.location, Device.type, Device.mac_address, *extra_columns,
     )]
     filters.extend(extra_filters)
+    if include_sites and can_search_linked_sites():
+        filters.append(_linked_site_search(term))
     label = re.fullmatch(r'IT-([0-9]{1,10})', term, re.IGNORECASE)
     if label:
         filters.append(Device.id == int(label[1]))
@@ -136,9 +157,10 @@ def devices():
     search_query = request.args.get('q', '').strip()[:100]
     status_filter = request.args.get('status', '').strip()[:50]
     type_filter = request.args.get('type', '').strip()[:50]
+    selected_organization_scope()  # Match the card and site scopes; reject stale selections.
     query = selected_devices()
     if search_query:
-        query = search_devices(query, search_query)
+        query = search_devices(query, search_query, include_sites=True)
     if status_filter:
         query = query.filter(Device.status == status_filter)
     if type_filter:
@@ -149,6 +171,7 @@ def devices():
     return render_template(
         'devices/devices.html', devices=pagination.items, pagination=pagination,
         search_query=search_query, status_filter=status_filter, type_filter=type_filter,
+        site_search_available=can_search_linked_sites(),
         statuses=[row[0] for row in selected_devices().with_entities(Device.status).distinct().order_by(Device.status).all() if row[0]],
         device_types=[row[0] for row in selected_devices().with_entities(Device.type).distinct().order_by(Device.type).all() if row[0]],
         sites_by_record=sites_for_records('devices', pagination.items),

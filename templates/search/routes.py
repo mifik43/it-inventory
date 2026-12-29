@@ -17,6 +17,7 @@ from models import (
     Todo,
 )
 from templates.base.module_registry import is_module_enabled
+from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.cubes.cubes import selected_cubes
 from templates.devices.devices import search_devices, selected_devices
@@ -81,8 +82,9 @@ def index():
                        'list_url': url_for(list_endpoint, q=term, **params) if list_endpoint else None})
 
     if enabled('devices'):
+        selected_organization_scope()
         add_results(
-            'devices', search_devices(selected_devices(), term).order_by(Device.name, Device.id),
+            'devices', search_devices(selected_devices(), term, include_sites=True).order_by(Device.name, Device.id),
             'Устройство', lambda d: url_for('devices.card', device_id=d.id), lambda d: d.name,
             lambda d: (d.model, d.serial_number, d.ip_address, d.mac_address, d.location),
             list_endpoint='devices.devices',
