@@ -14,7 +14,18 @@ os.environ['KKM_POLLER_ENABLED']='false'
 os.environ['MONITOR_WATCHDOG']='false'
 
 from config import config
-from models import Device, IpSubnet, Organization, Permission, Provider, Role, Site, User, UserRole, db
+from models import (
+    Device,
+    IpSubnet,
+    Organization,
+    Permission,
+    Provider,
+    Role,
+    Site,
+    User,
+    UserRole,
+    db,
+)
 from templates.auth.policy import hash_password
 
 
@@ -30,7 +41,7 @@ def main():
         raise RuntimeError('Browser regression requires the isolated test database.')
     from app import app
     from templates.base.database_helper import init_db
-    from templates.cmdb.models import CmdbItem, CmdbDependency
+    from templates.cmdb.models import CmdbDependency, CmdbItem
     from templates.kkm import kkm_config
     with tempfile.TemporaryDirectory(prefix='cmdb-browser-') as tmp:
         app.instance_path=tmp
@@ -53,7 +64,8 @@ def main():
             db.session.flush()
             db.session.add_all([UserRole(user_id=user.id,role_id=manager.id),UserRole(user_id=observer.id,role_id=reader.id),
                 Provider(name='Internet line',service_type='WAN',object_location='Office',organization_id=oid,lk_password_encrypted='browser-provider-secret'),
-                Device(name='Edge router',organization_id=oid,type='router',location='Office',ip_address='192.0.2.3'),
+                Device(name='Edge router',organization_id=oid,type='router',model='Router-A',location='Office',ip_address='192.0.2.3'),
+                Device(name='Edge router',organization_id=oid,type='router',model='Router-B',location='Office',ip_address='192.0.2.4'),
                 Device(name='Foreign device',organization_id=foreign.id,type='router',location='Other'),
                 IpSubnet(name='Local network',organization_id=oid,cidr='192.0.2.0/24'),
                 Site(name='POS site',organization_id=oid)])
@@ -85,6 +97,13 @@ def main():
                     page.get_by_role('link',name='+ '+label,exact=True).click()
                     expect(page.get_by_text('Foreign device',exact=True)).to_have_count(0)
                     assert 'browser-provider-secret' not in page.content() and '192.0.2.3' not in page.content()
+                    if label == 'Устройство':
+                        expect(page.get_by_text('Router-A',exact=False)).to_be_visible()
+                        expect(page.get_by_text('Router-B',exact=False)).to_be_visible()
+                        page.get_by_role('searchbox',name='Поиск источника').fill('192.0.2.3')
+                        page.get_by_role('button',name='Найти').click()
+                        expect(page.get_by_text('Router-A',exact=False)).to_be_visible()
+                        expect(page.get_by_text('Router-B',exact=False)).to_have_count(0)
                     row=page.locator('.cmdb-page .list-group-item').filter(has_text=name)
                     row.get_by_role('button',name='Добавить на карту').click()
                     expect(page.get_by_role('heading',name=name,exact=True)).to_be_visible()

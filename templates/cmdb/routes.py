@@ -223,7 +223,16 @@ def create(oid, kind):
         column = KKMRegistryObject.object_id if kind == 'kkm' else MODELS[kind].id
         linked = db.session.query(getattr(CmdbItem, kind + '_id')).filter_by(organization_id=oid, kind=kind)
         query = source_query(kind, oid).filter(column.not_in(linked.statement))
-        if term:
+        if kind == 'device':
+            # Reuse the inventory search, but retain the CMDB source projection:
+            # no IP, MAC, serial, employee or credential values are returned.
+            # source_query already requires devices_read and the exact organization.
+            from templates.devices.devices import search_devices
+            device_model = MODELS['device']
+            if term:
+                query = search_devices(query, term)
+            query = query.add_columns(device_model.model, device_model.type)
+        elif term:
             query = query.filter((column if kind == 'kkm' else MODELS[kind].name).icontains(term, autoescape=True))
         order = (column,) if kind == 'kkm' else (MODELS[kind].name, column)
         found = query.order_by(*order).offset((page-1)*PAGE_SIZE).limit(PAGE_SIZE+1).all()
@@ -232,6 +241,10 @@ def create(oid, kind):
         if kind == 'kkm':
             names = kkm_labels([r.id for r in found])
             rows = [{'id': r.id, 'name': names[r.id]} for r in found if r.id in names]
+        elif kind == 'device':
+            rows = [{'id': r.id, 'name': r.name,
+                     'identity': ' · '.join(v for v in (r.model, r.type) if v)}
+                    for r in found]
         else:
             rows = [{'id': r.id, 'name': r.name} for r in found]
     return render_template('cmdb/create.html', org=org, kind=kind, label=LABELS[kind], rows=rows,

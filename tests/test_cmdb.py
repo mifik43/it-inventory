@@ -351,3 +351,62 @@ def test_stale_cleanup_keeps_moved_source_and_valid_hidden_links(app, portal):
         assert db.session.get(CmdbItem, provider) is not None
         assert CmdbDependency.query.count() == 1
         assert AuditEvent.query.filter_by(resource='cmdb_items', record_id=moved, action='delete').count() == 1
+
+
+def test_device_picker_search_and_identity_remain_scoped(app, portal):
+    with app.app_context():
+        first = db.session.get(Device, 1)
+        first.name = 'Same router'
+        first.model = 'Model-A'
+        first.type = 'router'
+        first.serial_number = 'SYNTH-ONE'
+        first.mac_address = '02:00:5e:10:00:01'
+        foreign = db.session.get(Device, 2)
+        foreign.name = 'Same router'
+        foreign.model = 'Foreign-model'
+        foreign.ip_address = '198.51.100.2'
+        foreign.serial_number = 'SYNTH-FOREIGN'
+        foreign.mac_address = '02:00:5e:10:00:02'
+        db.session.add(Device(id=3, name='Same router', model='Model-C', type='router',
+                              organization_id=1, location='Desk', serial_number='SYNTH-THREE',
+                              ip_address='192.0.2.146', mac_address='02:00:5e:10:00:03'))
+        db.session.commit()
+    path = BASE + '/new/device'
+    result = portal.get(path)
+    assert 'Model-A' in result.text and 'Model-C' in result.text
+    assert '192.0.2.143' not in result.text and 'SYNTH-ONE' not in result.text
+    assert '02:00:5e:10:00:01' not in result.text and 'Foreign-model' not in result.text
+    for term in ('192.0.2.143', 'SYNTH-ONE', '02-00-5e-10-00-01', 'IT-1', 'Model-A'):
+        response = portal.get(path, query_string={'q': term})
+        assert response.status_code == 200 and 'name="source_id" value="1"' in response.text
+        assert 'name="source_id" value="3"' not in response.text
+        assert 'name="source_id" value="2"' not in response.text
+    for term in ('SYNTH-FOREIGN', '198.51.100.2', '02-00-5e-10-00-02', '%', '_'):
+        response = portal.get(path, query_string={'q': term})
+        assert response.status_code == 200 and 'Нет доступных записей' in response.text
+        assert 'name="source_id"' not in response.text
+    assert portal.post(path, data={'source_id': '1'}).status_code == 400
+    assert post(portal, path, source_id=2).status_code == 404
+    add(portal, 'device', 1)
+    assert 'Нет доступных записей' in portal.get(path, query_string={'q': '192.0.2.143'}).text
+    set_rights(app, 'Reader', 'cmdb_read', 'cmdb_manage')
+    restricted = login(app, 3)
+    assert restricted.get(BASE).status_code == 200  # establish a valid CSRF token
+    for term in ('Same router', '192.0.2.143', 'SYNTH-ONE', '02-00-5e-10-00-01'):
+        assert restricted.get(path, query_string={'q': term}).status_code == 403
+    assert post(restricted, path, source_id=3).status_code == 403
+
+
+def test_device_picker_search_preserves_bounded_pages(app, portal):
+    with app.app_context():
+        db.session.add_all(Device(id=100+i, name=f'Duplicate {i:02d}', model='Inventory-Match',
+                                  type='router', organization_id=1, location='Office')
+                           for i in range(26))
+        db.session.commit()
+    path = BASE + '/new/device'
+    first = portal.get(path, query_string={'q': 'Inventory-Match'}).text
+    assert first.count('name="source_id"') == 25
+    assert 'q=Inventory-Match' in first and 'page=2' in first
+    second = portal.get(path, query_string={'q': 'Inventory-Match', 'page': 2}).text
+    assert second.count('name="source_id"') == 1
+    assert 'Duplicate 25' in second and 'Duplicate 00' not in second
