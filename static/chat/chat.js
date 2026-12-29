@@ -2479,19 +2479,29 @@
   };
   window.deleteOwn = deleteOwn;
   // ---------- создание ----------
-  let pendingCreate = null;
+  let pendingCreate = null, creatingRoom = false, preparingRoom = false;
+  const createRoomStatus = document.getElementById('create-room-status');
+  function setCreatingRoom(value) {
+    creatingRoom = value;
+    document.getElementById('create-overlay').setAttribute('aria-busy', String(value));
+    document.querySelectorAll('#create-overlay button, #create-users-list input').forEach(control => control.disabled = value);
+  }
   async function openCreateRoomDialog() {
+    if(pendingCreate || creatingRoom || preparingRoom)return;
     const name = prompt('Название чата:');
     if (!name) return;
     const isPrivate = confirm('Сделать чат приватным?\nОК — приватный, Отмена — публичный');
+    preparingRoom = true;
     let users;
     try { users = await api('/api/users'); }
-    catch (e) { alert('Не удалось загрузить пользователей: ' + e.message); return; }
+    catch (e) { preparingRoom=false; alert('Не удалось загрузить пользователей: ' + e.message); return; }
     users = users.filter(u => u.id !== ME);
     let contactIds = new Set();
     try { contactIds = new Set((await api('/api/contacts')).map(c => c.user_id)); }
     catch (e) {}
     pendingCreate = { name, isPrivate };
+    preparingRoom = false;
+    createRoomStatus.textContent = '';
     renderCreateDialog(users, contactIds);
   }
 
@@ -2516,29 +2526,42 @@
     overlay.style.display = 'flex';
   }
   function closeCreateDialog() {
+    if(creatingRoom)return;
     const overlay = document.getElementById('create-overlay');
     if (overlay) overlay.style.display = 'none';
     pendingCreate = null;
   }
   async function submitCreateRoom() {
-    if (!pendingCreate) return;
+    if (!pendingCreate || creatingRoom) return;
     const memberIds = [...document.querySelectorAll(
       '#create-users-list input[type=checkbox]:checked'
     )].map(cb => parseInt(cb.value, 10));
+    const draft = pendingCreate;
+    setCreatingRoom(true);
+    createRoomStatus.textContent = 'Создаём чат…';
+    let created;
     try {
-      const r = await api('/api/rooms', {
+      created = await api('/api/rooms', {
         method: 'POST',
         body: JSON.stringify({
-          name: pendingCreate.name, is_group: true,
-          is_private: pendingCreate.isPrivate,
+          name: draft.name, is_group: true,
+          is_private: draft.isPrivate,
           member_ids: memberIds,
         }),
       });
-      closeCreateDialog();
-      await loadRooms();
-      await openRoom(r.id);
     } catch (e) {
-      alert('Не удалось создать чат: ' + e.message);
+      createRoomStatus.textContent = 'Не удалось создать чат: ' + e.message;
+      setCreatingRoom(false);
+      return;
+    }
+    setCreatingRoom(false);
+    closeCreateDialog();
+    try {
+      await loadRooms();
+      if (!rooms.some(room => room.id === created.id)) throw new Error('Список пока не обновился');
+      await openRoom(created.id);
+    } catch (_) {
+      status('Чат создан. Обновите список чатов, чтобы открыть его.');
     }
   }
 

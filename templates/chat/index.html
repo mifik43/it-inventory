@@ -160,7 +160,8 @@
 
   <div id="create-overlay" role="dialog" aria-label="Участники нового чата"><div>
     <b>Выберите участников</b><div id="create-users-list"></div>
-    <button onclick="submitCreateRoom()">Создать</button><button onclick="closeCreateDialog()">Отмена</button>
+    <p id="create-room-status" role="status" aria-live="polite"></p>
+    <button id="create-room-submit" type="button" onclick="submitCreateRoom()">Создать</button><button id="create-room-cancel" type="button" onclick="closeCreateDialog()">Отмена</button>
   </div></div>
   <div id="add-member-overlay" role="dialog" aria-label="Добавить участников"><div>
     <h3>Добавить участников</h3><input id="add-member-search" type="search" placeholder="Поиск по имени">

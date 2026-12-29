@@ -1,5 +1,5 @@
 from .broadcast import can_broadcast, can_add_cross_org_chat_members, register_broadcast
-from flask import Blueprint, render_template, request, jsonify, abort, Response
+from flask import Blueprint, render_template, request, jsonify, abort, Response, current_app
 import json
 import secrets
 import base64
@@ -591,29 +591,28 @@ def api_create_room():
                     role="member",
                 )
             )
+        # Snapshot response before commit expires ORM objects. The successful DB
+        # transaction is independent of best-effort live notification delivery.
+        room_id, room_name, room_org_id = room.id, room.name, room.organization_id
         db.session.commit()
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        # ИСПРАВЛЕНО: детали ошибки БД больше не утекают клиенту
-        print(f"[chat] ошибка создания комнаты: {type(e).__name__}: {e}")
+        # Driver exceptions may include the private room name and membership.
+        current_app.logger.error("Не удалось сохранить новый чат")
         return jsonify({"error": "Не удалось создать чат, попробуйте позже"}), 500
 
-    # Уведомляем каждого приглашённого — у него сразу появится чат в списке
     from templates.chat.chat_events import notify_member_added
 
     for mid in member_ids:
-        notify_member_added(room.organization_id, room.id, mid)
+        try:
+            notify_member_added(room_org_id, room_id, mid)
+        except Exception:
+            # A failed notification cannot turn a committed room into a failed
+            # creation response and entice the sender to create a duplicate.
+            db.session.rollback()
+            current_app.logger.warning("Чат создан, оперативное уведомление не доставлено")
 
-    return (
-        jsonify(
-            {
-                "id": room.id,
-                "name": room.name,
-                "member_ids": member_ids,
-            }
-        ),
-        201,
-    )
+    return jsonify(id=room_id, name=room_name, member_ids=member_ids), 201
 
 
 @bluprint_chat_routes.route("/api/rooms/<int:room_id>/members", methods=["GET"])

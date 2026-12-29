@@ -1607,3 +1607,45 @@ def test_corporate_chat_permission_revokes_http_socket_and_invites(chat):
     assert recipient.get('/chat/api/rooms').status_code == 403
     assert sender.post('/chat/api/dm/2').status_code == 404
     assert 2 not in {row['id'] for row in sender.get('/chat/api/users').json}
+
+
+def test_create_room_rollback_does_not_log_private_sql_values(chat, monkeypatch, capsys, caplog):
+    from sqlalchemy.exc import IntegrityError
+    app, _ = chat
+    owner = signed_in(app, 1)
+    recipient = signed_in(app, 2)
+    def failure():
+        raise IntegrityError('synthetic private room insert', {'name': 'SYNTHETIC-PRIVATE-ROOM'}, RuntimeError('synthetic failure'))
+    with monkeypatch.context() as patch:
+        patch.setattr(db.session, 'commit', failure)
+        failed = owner.post('/chat/api/rooms', json={'name':'SYNTHETIC-PRIVATE-ROOM', 'is_group':True, 'is_private':True, 'member_ids':[2]})
+    assert failed.status_code == 500
+    captured = capsys.readouterr()
+    assert 'SYNTHETIC-PRIVATE-ROOM' not in failed.text + captured.out + captured.err + caplog.text
+    assert 'synthetic private room insert' not in failed.text + captured.out + captured.err + caplog.text
+    with app.app_context():
+        assert ChatRoom.query.count() == 0
+        assert ChatRoomMember.query.count() == 0
+    assert recipient.get('/chat/api/rooms').json == []
+    created = owner.post('/chat/api/rooms', json={'name':'SYNTHETIC-PRIVATE-ROOM', 'is_group':True, 'is_private':True, 'member_ids':[2]})
+    assert created.status_code == 201
+    assert recipient.get('/chat/api/rooms').json[0]['id'] == created.json['id']
+    assert signed_in(app, 3).get(f'/chat/api/rooms/{created.json["id"]}/members').status_code == 403
+
+
+def test_create_room_committed_even_if_live_notification_fails(chat, monkeypatch, caplog, capsys):
+    from templates.chat import chat_events
+    app, _ = chat
+    owner = signed_in(app, 1)
+    recipient = signed_in(app, 2)
+    def fail(*args):
+        raise RuntimeError('SYNTHETIC-NOTIFICATION-PRIVATE-DETAIL')
+    monkeypatch.setattr(chat_events, 'notify_member_added', fail)
+    created = owner.post('/chat/api/rooms', json={'name':'Committed private room', 'is_group':True, 'is_private':True, 'member_ids':[2]})
+    assert created.status_code == 201
+    assert recipient.get('/chat/api/rooms').json[0]['id'] == created.json['id']
+    with app.app_context():
+        assert ChatRoom.query.count() == 1
+        assert ChatRoomMember.query.count() == 2
+    captured = capsys.readouterr()
+    assert 'SYNTHETIC-NOTIFICATION-PRIVATE-DETAIL' not in created.text + captured.out + captured.err + caplog.text
