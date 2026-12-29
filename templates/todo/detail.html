@@ -1,0 +1,50 @@
+{% extends "base/base.html" %}
+{% from 'base/list_pagination.html' import controls %}
+{% block content %}
+<div class="container-fluid">
+    <a class="btn btn-link px-0" href="{{ url_for('todo.todo', show_completed='true') }}">← К списку задач</a>
+    <div class="card shadow-sm mb-3">
+        <div class="card-body">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h1 class="h3 text-break mb-2">{{ task.title }}</h1>
+                {% if can_manage %}<a class="btn btn-outline-primary" href="{{ url_for('todo.edit_todo', todo_id=task.id) }}">Редактировать</a>{% endif %}
+            </div>
+            <p class="text-break" data-ui="observer-text">{{ task.description or 'Описание отсутствует' }}</p>
+            <dl class="row mb-0">
+                <dt class="col-sm-3">Организация</dt><dd class="col-sm-9">{{ task.organization.name if task.organization else 'Не указана' }}</dd>
+                <dt class="col-sm-3">Автор задачи</dt><dd class="col-sm-9">{{ task.creator.display_name if task.creator else 'Не указан' }}</dd>
+                <dt class="col-sm-3">Статус</dt><dd class="col-sm-9">{{ task.status }}</dd>
+                <dt class="col-sm-3">Приоритет</dt><dd class="col-sm-9">{{ task.priority }}</dd>
+                <dt class="col-sm-3">Начало задачи</dt><dd class="col-sm-9">{{ task.start_date.strftime('%d.%m.%Y') if task.start_date else 'Не указано' }}</dd>
+                <dt class="col-sm-3">Срок выполнения</dt><dd class="col-sm-9">{{ task.due_date.strftime('%d.%m.%Y') if task.due_date else 'Не указан' }}</dd>
+            </dl>
+        </div>
+    </div>
+    {% if can_comment %}
+    <section class="card shadow-sm" id="comments">
+        <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-chat-dots"></i><h2 class="h5 mb-0">Комментарии</h2><span class="badge text-bg-secondary">{{ comments.total }}</span></div>
+        <div class="card-body">
+            <form method="post" action="{{ url_for('todo.detail', todo_id=task.id) }}" class="mb-4">
+                {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
+                <label for="body" class="form-label">Добавить комментарий</label>
+                <textarea class="form-control" id="body" name="body" rows="3" required maxlength="5000">{{ request.form.get('body', '') }}</textarea>
+                <button class="btn btn-primary mt-2" type="submit"><i class="bi bi-send"></i> Отправить</button>
+            </form>
+            {% for comment in comments.items %}
+            <article class="card mb-2">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <strong>{{ comment.author.display_name if comment.author else 'Удалённый пользователь' }}</strong>
+                        {% if task.created_by_id and comment.author_id == task.created_by_id %}<span class="badge text-bg-secondary">Автор задачи</span>{% endif %}
+                        <time class="text-muted small" datetime="{{ comment.created_at.isoformat() }}Z">{{ comment.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>
+                    </div>
+                    <div class="text-break" data-ui="observer-text">{{ comment.body }}</div>
+                </div>
+            </article>
+            {% else %}<p class="text-muted mb-0">Комментариев пока нет.</p>{% endfor %}
+            {{ controls(comments, 'todo.detail', {'todo_id': task.id, '_anchor': 'comments'}, 'Комментарии') }}
+        </div>
+    </section>
+    {% else %}<div class="alert alert-secondary">Переписка доступна автору задачи и администраторам с правом управления задачами.</div>{% endif %}
+</div>
+{% endblock %}

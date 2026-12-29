@@ -21,6 +21,9 @@ def todo_app():
         DictLoader({'base/base.html': '{% block content %}{% endblock %}'}),
         app.jinja_loader,
     ])
+    from templates.auth.session_security import enforce_browser_security, browser_csrf_token
+    app.before_request(enforce_browser_security)
+    app.jinja_env.globals['browser_action_csrf'] = browser_csrf_token
     app.register_blueprint(bluprint_todo_routes)
     db.init_app(app)
 
@@ -39,6 +42,7 @@ def todo_app():
         db.session.commit()
 
     client = app.test_client()
+    client.environ_base['HTTP_ORIGIN'] = 'http://localhost'
     with app.app_context():
         user = db.session.get(User, 1)
         with client.session_transaction() as session:
@@ -171,3 +175,135 @@ def test_task_lifecycle_and_overdue_dates(todo_app):
     assert client.post(f'/delete_todo/{tid}').status_code == 302
     with app.app_context():
         assert db.session.get(Todo, tid) is None
+
+def login_todo_user(app, user_id):
+    from auth_fixture import fixture_login
+    client = app.test_client()
+    client.environ_base['HTTP_ORIGIN'] = 'http://localhost'
+    with app.app_context():
+        user = db.session.get(User, user_id)
+        with client.session_transaction() as state:
+            state.update(user_id=user_id, credential_stamp=credential_stamp(user))
+            fixture_login(client, state)
+    return client
+
+
+def test_task_submitter_admin_and_readonly_comment_isolation(todo_app):
+    from models import TodoComment
+    app, reader = todo_app
+    with app.app_context():
+        db.session.add(Organization(id=2, name='Другой филиал'))
+        db.session.add_all([
+            User(id=2, username='creator', password_hash='unused', organization_id=1),
+            User(id=3, username='peer', password_hash='unused', organization_id=1),
+            User(id=4, username='admin-todo', password_hash='unused', organization_id=1),
+            User(id=5, username='other-admin', password_hash='unused', organization_id=2),
+        ])
+        submitter = Role(None, 'Task submitter', permissions={P.todo_submit})
+        manager = Role(None, 'Task administrator', permissions={P.todo_read, P.todo_manage})
+        save_role(submitter, db=db.session)
+        save_role(manager, db=db.session)
+        db.session.add_all([UserRole(user_id=uid, role_id=submitter.id) for uid in (2, 3)])
+        db.session.add_all([UserRole(user_id=uid, role_id=manager.id) for uid in (4, 5)])
+        db.session.add(Todo(id=10, title='Чужой филиал', organization_id=2))
+        db.session.commit()
+    creator = login_todo_user(app, 2)
+    peer = login_todo_user(app, 3)
+    admin = login_todo_user(app, 4)
+    other_admin = login_todo_user(app, 5)
+    assert 'Заменить маршрутизатор' not in creator.get('/todo').text
+    assert creator.get('/todo/1').status_code == 404
+    assert creator.post('/add_todo', data={'title': 'Запрос автора', 'organization_id': '2'}).status_code == 403
+    response = creator.post('/add_todo', data={'title': 'Запрос автора', 'start_date': '2026-12-29',
+                                              'due_date': '2027-01-02', 'status': 'выполнена',
+                                              'created_by_id': 3})
+    assert response.status_code == 302
+    with app.app_context():
+        task = Todo.query.filter_by(title='Запрос автора').one()
+        tid = task.id
+        assert task.created_by_id == 2 and task.organization_id == 1
+        assert task.status == 'новая' and not task.is_completed
+        assert task.start_date == date(2026, 12, 29)
+    path = f'/todo/{tid}'
+    assert path in creator.get('/todo').text
+    assert '29.12.2026' in creator.get(path).text
+    assert 'Запрос автора' not in peer.get('/todo').text
+    assert peer.get(path).status_code == peer.post(path, data={'body': 'нет'}).status_code == 404
+    with app.app_context():
+        viewer = Role(None, 'Peer with list visibility', permissions={P.todo_read})
+        save_role(viewer, db=db.session)
+        db.session.add(UserRole(user_id=3, role_id=viewer.id))
+        db.session.commit()
+    assert peer.get(path).status_code == 200 and 'Добавить комментарий' not in peer.get(path).text
+    assert peer.post(path, data={'body': 'чужая переписка'}).status_code == 403
+    assert other_admin.get(path).status_code == other_admin.post(path, data={'body': 'нет'}).status_code == 404
+    assert reader.get(path).status_code == 200 and 'Добавить комментарий' not in reader.get(path).text
+    assert reader.post(path, data={'body': 'наблюдатель'}).status_code == 403
+    assert creator.get(f'/edit_todo/{tid}').status_code == 403
+    assert creator.post(f'/complete_todo/{tid}').status_code == 403
+    assert creator.post(path, data={'body': ' '}).status_code == 200
+    assert creator.post(path, data={'body': 'x' * 5001}).status_code == 200
+    assert creator.post(path, data={'body': 'x' * 70000}).status_code == 413
+    assert creator.post(path, data={'body': 'csrf'}, headers={'Origin': 'https://other.invalid'}).status_code == 403
+    assert creator.post(path, data={'body': '<b>Подробности</b>', 'author_id': 4}).status_code == 302
+    response = admin.post(path, data={'body': 'Принято в работу'}, follow_redirects=True)
+    assert response.status_code == 200 and 'Принято в работу' in response.text
+    assert '&lt;b&gt;Подробности&lt;/b&gt;' in response.text and '<b>Подробности</b>' not in response.text
+    assert 'creator' in response.text and 'admin-todo' in response.text
+    assert 'Принято в работу' in creator.get(path).text
+    assert 'Принято в работу' not in reader.get(path).text
+    with app.app_context():
+        comments = TodoComment.query.order_by(TodoComment.id).all()
+        assert [(c.todo_id, c.author_id) for c in comments] == [(tid, 2), (tid, 4)]
+    assert admin.post(f'/delete_todo/{tid}').status_code == 302
+    with app.app_context():
+        assert db.session.get(Todo, tid) is None
+        assert TodoComment.query.count() == 0
+
+
+def test_start_date_validation_and_existing_tasks(todo_app):
+    app, client = todo_app
+    grant_task_role(app, P.todo_manage)
+    assert 'Начало задачи' in client.get('/add_todo').text
+    form = {'title': 'Начало', 'organization_id': '1', 'status': 'новая',
+            'start_date': '2026-12-29', 'due_date': '2027-01-01'}
+    assert client.post('/edit_todo/1', data=form).status_code == 302
+    assert '29.12.2026' in client.get('/todo/1').text
+    assert '29.12.2026' in client.get('/todo').text
+    for invalid in ('invalid', '2027-01-02'):
+        assert client.post('/edit_todo/1', data=dict(form, start_date=invalid)).status_code == 200
+        with app.app_context():
+            assert db.session.get(Todo, 1).start_date == date(2026, 12, 29)
+    assert client.post('/edit_todo/1', data=dict(form, start_date='')).status_code == 302
+    with app.app_context():
+        assert db.session.get(Todo, 1).start_date is None
+        assert db.session.get(Todo, 1).created_by_id is None  # never invent the legacy author
+        assert db.session.get(Todo, 2).start_date is None
+
+
+def test_comments_cannot_move_across_organizations(todo_app):
+    app, client = todo_app
+    grant_task_role(app, P.todo_manage, P.organizations_manage_all)
+    with app.app_context():
+        db.session.add(Organization(id=2, name='Другой филиал'))
+        db.session.commit()
+    assert client.post('/todo/1', data={'body': 'Служебное обсуждение'}).status_code == 302
+    with client.session_transaction() as state:
+        state['current_org_id'] = 'all'
+    response = client.post('/edit_todo/1', data={'title': 'Перенос', 'organization_id': '2'})
+    assert response.status_code == 400
+    with app.app_context():
+        assert db.session.get(Todo, 1).organization_id == 1
+
+def test_comment_history_is_paginated_and_not_exposed_in_readonly_view(todo_app):
+    from models import TodoComment
+    app, client = todo_app
+    grant_task_role(app, P.todo_manage)
+    with app.app_context():
+        db.session.add_all([TodoComment(todo_id=1, author_id=1, body=f'Comment fixture {i:02}') for i in range(31)])
+        db.session.commit()
+    first = client.get('/todo/1').text
+    second = client.get('/todo/1?page=2').text
+    assert 'Comment fixture 30' in first and 'Comment fixture 00' not in first
+    assert 'Comment fixture 00' in second and 'Comment fixture 30' not in second
+    assert 'Комментарии: 26–31 из 31' in second

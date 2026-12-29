@@ -106,7 +106,7 @@ SECTIONS = MappingProxyType({
         (Ticket.created_at, 'Создана'), (Ticket.updated_at, 'Обновлена'),
     )),
     'tasks': Section('Задачи', 'todo', (P.todo_read,), Todo, (
-        (Todo.title, 'Задача'), (Todo.priority, 'Приоритет'), (Todo.status, 'Статус'), (Todo.due_date, 'Срок'),
+        (Todo.title, 'Задача'), (Todo.priority, 'Приоритет'), (Todo.status, 'Статус'), (Todo.start_date, 'Начало'), (Todo.due_date, 'Срок'),
     )),
     'news': Section('Опубликованные новости', 'news', (), NewsPost, (
         (NewsPost.title, 'Заголовок'), (NewsPost.published_at, 'Опубликована'),

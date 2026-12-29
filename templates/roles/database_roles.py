@@ -68,7 +68,7 @@ def _ensure_permissions(db):
                      permissions.Permissions.inventory_read, permissions.Permissions.inventory_manage,
                      permissions.Permissions.warehouse_read, permissions.Permissions.warehouse_manage,
                      catalog.organizations_observe_all, catalog.organizations_observe_children, catalog.helpdesk_observe,
-                     catalog.kkm_operate, catalog.kkm_networks_manage):
+                     catalog.kkm_operate, catalog.kkm_networks_manage, catalog.todo_submit):
                 names = ['SuperAdmin', 'Reader'] if p.value.endswith('_read') else ['SuperAdmin']
                 for role in db.scalars(select(ORMRole).where(ORMRole.name.in_(names))):
                     role.permissions.append(permission)

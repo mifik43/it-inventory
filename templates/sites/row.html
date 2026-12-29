@@ -2,7 +2,7 @@
     {% if kind == 'todo' %}
         {% set title = row.title %}
         {% set details = ['№ ' ~ row.id, row.priority, row.status] %}
-        {% set href = url_for('todo.edit_todo', todo_id=row.id) if can_task else url_for('todo.todo', q=title[:100], show_completed='true') %}
+        {% set href = url_for('todo.detail', todo_id=row.id) %}
     {% elif kind == 'devices' %}
         {% set title = row.name %}
         {% set details = [row.model, row.serial_number, row.ip_address, row.mac_address, row.location, row.status] %}
@@ -35,6 +35,7 @@
     <div class="site-record">
         {% if picker %}<strong>{{ title }}</strong>{% else %}<a class="fw-bold" href="{{ href }}">{{ title }}</a>{% endif %}
         <div class="small text-muted">{{ details|select|join(' · ') }}</div>
+        {% if kind == 'todo' and row.start_date %}<small class="d-block text-muted">Начало · {{ row.start_date.strftime('%d.%m.%Y') }}</small>{% endif %}
         {% if kind == 'todo' and row.due_date and not row.is_completed %}
         <small class="{{ 'text-danger fw-bold' if row.due_date < today else 'text-muted' }}">
             {{ 'Просрочено' if row.due_date < today else 'Срок' }} · {{ row.due_date.strftime('%d.%m.%Y') }}

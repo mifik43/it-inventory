@@ -1,6 +1,6 @@
 from datetime import datetime
 from templates.base.database_helper import db
-from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, Float, ForeignKey, DECIMAL, Date, Time, Numeric
+from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, Float, ForeignKey, DECIMAL, Date, Time, Numeric, CheckConstraint
 from sqlalchemy.orm import relationship, backref
 
 # ============================================================
@@ -514,13 +514,30 @@ class Todo(db.Model):
     status = Column(String(50), default='новая')
     priority = Column(String(50), default='средний')
     organization_id = Column(Integer, ForeignKey('organizations.id'), nullable=True, index=True)
+    start_date = Column(Date)
     due_date = Column(Date)
+    created_by_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     completed_at = Column(DateTime)
     is_completed = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     
     organization = relationship('Organization', backref='todos')
+    creator = relationship('User', foreign_keys=[created_by_id])
+    comments = relationship('TodoComment', backref='task', cascade='all, delete-orphan')
+
+
+class TodoComment(db.Model):
+    __tablename__ = 'todo_comments'
+    __table_args__ = (CheckConstraint('length(body) BETWEEN 1 AND 5000', name='ck_todo_comments_body_length'),)
+
+    id = Column(Integer, primary_key=True)
+    todo_id = Column(Integer, ForeignKey('todos.id', ondelete='CASCADE'), nullable=False, index=True)
+    author_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    author = relationship('User')
+
 
 class EmployeeStatus(db.Model):
     """Статус сотрудника на период (отпуск, командировка и т.д.)."""

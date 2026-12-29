@@ -52,7 +52,7 @@ TOPICS = {
     'monitoring': ('Мониторинг', ('devices', 'monitoring'), (DEVICES, {P.monitoring_read})),
     'backup': ('Мониторинг', ('monitoring',), ({P.roles_manage}, {P.organizations_manage_all})),
     'kkm': ('Мониторинг', ('kkm',), ({P.organizations_manage_all}, {P.kkm_read, P.kkm_manage})),
-    'todo': ('Задачи и документы', ('todo',), ({P.todo_read, P.todo_manage},)),
+    'todo': ('Задачи и документы', ('todo',), ({P.todo_read, P.todo_manage, P.todo_submit},)),
     'checklist': ('Задачи и документы', ('checklist',), ({P.checklist_read, P.checklist_manage, P.checklist_export},)),
     'articles': ('Задачи и документы', ('articles',), ({P.articles_read, P.articles_manage},)),
     'notes': ('Задачи и документы', ('notes',), ({P.notes_read, P.notes_manage},)),

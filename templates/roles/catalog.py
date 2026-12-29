@@ -30,7 +30,7 @@ GROUPS = (
         P.expenses_view, P.expenses_manage,
     )),
     ('Задачи, знания и документы', (
-        P.todo_read, P.todo_manage, P.articles_read, P.articles_manage, P.notes_read, P.notes_manage,
+        P.todo_read, P.todo_manage, P.todo_submit, P.articles_read, P.articles_manage, P.notes_read, P.notes_manage,
         P.checklist_read, P.checklist_manage, P.checklist_export, P.documents_read,
         P.documents_manage, P.documents_approve,
     )),
@@ -48,6 +48,9 @@ LEGACY = frozenset({
 })
 LEGACY_NAMES = frozenset(p.value for p in LEGACY)
 DETAILS = {
+    P.todo_submit: 'Создание задач и переписка только по своим задачам в доступной организации; не даёт прав менять статус других задач.',
+    P.todo_read: 'Просмотр списка и карточек задач; комментарии открываются только автору с правом подачи или администратору задач.',
+    P.todo_manage: 'Управление задачами, датами и статусами, комментарии в пределах рабочей организации.',
     P.users_manage: 'Создание, редактирование и деактивация в пределах выбранной организации и собственных разрешений.',
     P.roles_read: 'Глобальный каталог ролей доступен только вместе с управлением ролями и доступом ко всем организациям.',
     P.roles_manage: 'Глобальное управление ролями требует также просмотра ролей и доступа ко всем организациям. Право нельзя использовать для выдачи недоступных разрешений.',

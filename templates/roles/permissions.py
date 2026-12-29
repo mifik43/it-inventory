@@ -79,6 +79,7 @@ class Permissions(enum.Enum):
     # Задачи
     todo_read = 'todo_read'
     todo_manage = 'todo_manage'
+    todo_submit = 'todo_submit'
 
     # Смены
     shifts_manage = 'shifts_manage'
@@ -221,6 +222,7 @@ class Permissions(enum.Enum):
 
             Permissions.todo_read: "Чтение списка задач",
             Permissions.todo_manage: "Управление списком задач",
+            Permissions.todo_submit: "Создание своих задач и комментарии к ним",
             Permissions.shifts_read: "Чтение графика смен",
             Permissions.shifts_manage: "Управление графиком смен",
 

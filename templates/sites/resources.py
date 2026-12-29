@@ -45,7 +45,7 @@ FIELDS = {
                    GuestWifi.status, GuestWifi.renewal_date),
     'cubes': (SoftwareCube.id, SoftwareCube.name, SoftwareCube.contract_number, SoftwareCube.object_location,
               SoftwareCube.status, SoftwareCube.renewal_date),
-    'todo': (Todo.id, Todo.title, Todo.status, Todo.priority, Todo.due_date, Todo.is_completed),
+    'todo': (Todo.id, Todo.title, Todo.status, Todo.priority, Todo.start_date, Todo.due_date, Todo.is_completed),
     'password_manager': (PasswordEntry.id, PasswordEntry.name, PasswordFolder.name.label('folder_name')),
     'documents': (Document.id, Document.title, Document.document_number, Document.status, Document.valid_until),
 }

@@ -5,6 +5,7 @@
         {% if site %}<a href="{{ url_for('sites.detail', site_id=site.id) }}">← {{ site.name }}</a>{% endif %}
         <h2>{{ 'Редактировать задачу' if task else ('Новая задача по объекту' if site else 'Добавить новую задачу') }}</h2>
         <form method="post" class="row g-3">
+            {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
             <div class="col-12">
                 <label for="title" class="form-label">Название задачи *</label>
                 <input class="form-control" id="title" name="title" required maxlength="200"
@@ -14,7 +15,7 @@
                 <label for="description" class="form-label">Описание</label>
                 <textarea class="form-control" id="description" name="description" rows="3">{{ request.form.get('description', (task.description or '') if task else '') }}</textarea>
             </div>
-            <div class="col-md-6">
+            {% if can_manage %}<div class="col-md-6">
                 <label for="status" class="form-label">Статус</label>
                 <select class="form-select" id="status" name="status">
                     {% set current = request.form.get('status', task.status if task else 'новая') %}
@@ -22,7 +23,7 @@
                     <option value="{{ status }}" {% if current == status %}selected{% endif %}>{{ status|capitalize }}</option>
                     {% endfor %}
                 </select>
-            </div>
+            </div>{% endif %}
             <div class="col-md-6">
                 <label for="priority" class="form-label">Приоритет</label>
                 <select class="form-select" id="priority" name="priority">
@@ -41,6 +42,11 @@
                     <option value="{{ org.id }}" {% if current|string == org.id|string %}selected{% endif %}>{{ org.name }}</option>
                     {% endfor %}
                 </select>
+            </div>
+            <div class="col-md-6">
+                <label for="start_date" class="form-label">Начало задачи</label>
+                <input type="date" class="form-control" id="start_date" name="start_date"
+                       value="{{ request.form.get('start_date', task.start_date.isoformat() if task and task.start_date else '') }}">
             </div>
             <div class="col-md-6">
                 <label for="due_date" class="form-label">Срок выполнения</label>

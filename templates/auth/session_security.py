@@ -47,6 +47,13 @@ def enforce_browser_security():
         request.max_form_memory_size = min(request.max_form_memory_size or 256 * 1024, 256 * 1024)
         if request.content_length is not None and request.content_length > request.max_content_length:
             abort(413)
+    if request.endpoint == 'todo.detail' and request.method == 'POST':
+        # A comment is <=5000 characters; cap form bytes before parsing.
+        limit = 64 * 1024
+        request.max_content_length = min(request.max_content_length or limit, limit)
+        request.max_form_memory_size = min(request.max_form_memory_size or limit, limit)
+        if request.content_length is not None and request.content_length > request.max_content_length:
+            abort(413)
     if request.endpoint in ('devices.bulk_preview', 'devices.bulk_apply'):
         limit = 16 * 1024
         request.max_content_length = min(request.max_content_length or limit, limit)

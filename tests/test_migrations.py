@@ -54,6 +54,8 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.execute(text('DROP TABLE chat_folder_room, chat_folder'))
         db.session.execute(text('DROP TABLE chat_room_preference'))
         db.session.execute(text('DROP TABLE chat_push_subscription'))
+        db.session.execute(text('DROP TABLE todo_comments'))
+        db.session.execute(text('ALTER TABLE todos DROP COLUMN start_date, DROP COLUMN created_by_id'))
         db.session.execute(text('ALTER TABLE helpdesk_events DROP COLUMN source'))
         db.session.execute(text('ALTER TABLE helpdesk_tickets DROP COLUMN resolution_due_at'))
         db.session.add_all([
@@ -70,10 +72,18 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
             "(1, 'Legacy ticket', 'Created before SLA', 'high', 'resolved', '2026-01-01', "
             "'2026-01-02', '2026-01-01 01:00:00', '2026-01-02', 3)"
         ))
+        db.session.execute(text("INSERT INTO todos (title, organization_id) VALUES ('Legacy task', 1)"))
         db.session.commit()
 
         apply_sql_migrations(app)
-        from models import Ticket
+        from models import Ticket, Todo, TodoComment
+        old_task = Todo.query.one()
+        assert old_task.start_date is None and old_task.created_by_id is None
+        from datetime import date
+        old_task.start_date = date(2026, 12, 29)
+        old_task.created_by_id = 1
+        db.session.add(TodoComment(todo_id=old_task.id, author_id=1, body='Migration smoke text'))
+        db.session.commit()
         legacy = Ticket.query.one()
         assert legacy.resolution_due_at is None and legacy.resolved_at is not None
         assert '2026-01-02' == legacy.resolved_at.strftime('%Y-%m-%d')
@@ -83,6 +93,8 @@ def test_migrations_apply_to_clean_and_populated_database(migration_database):
         db.session.commit()
         apply_sql_migrations(app)
         assert Ticket.query.one().resolution_due_at == deadline
+        assert Todo.query.one().start_date == date(2026, 12, 29)
+        assert TodoComment.query.one().body == 'Migration smoke text'
         assert db.session.get(User, 1).username == 'migration-test'
         db.session.execute(text('SELECT port, server_identity, remote_options FROM device_equipment LIMIT 1'))
         equipment = DeviceEquipment.query.one()

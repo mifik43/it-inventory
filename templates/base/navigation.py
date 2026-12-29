@@ -250,8 +250,8 @@ def create_tasks_link():
     return MenuItem(
         icon="bi-check-square", name="Задачи",
         url="todo.todo",
-        urls_to_be_active=['todo.todo', 'todo.add_todo', 'todo.edit_todo'],
-        permissions=[Permissions.todo_manage, Permissions.todo_read],
+        urls_to_be_active=['todo.todo', 'todo.add_todo', 'todo.edit_todo', 'todo.detail'],
+        permissions=[Permissions.todo_manage, Permissions.todo_read, Permissions.todo_submit],
         module_key="todo",
     )
 

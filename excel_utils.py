@@ -553,7 +553,7 @@ EXPORT_COLUMNS = {
     ],
     Todo: [
         'title', 'description', 'status', 'priority',
-        'organization_id', 'due_date', 'is_completed',
+        'organization_id', 'start_date', 'due_date', 'is_completed',
     ],
     WtwareConfig: [
         'name', 'version', 'server_ip', 'server_port', 'screen_width',

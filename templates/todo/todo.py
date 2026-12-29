@@ -1,16 +1,16 @@
 from datetime import date, datetime
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
-from sqlalchemy import case
+from sqlalchemy import case, func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
 from logger import logger
-from models import Todo
+from models import Todo, TodoComment
 from templates.base.database_helper import db
 from templates.base.list_pagination import list_page
 from templates.base.organization_utils import ALL_ORGANIZATIONS, selected_organization_scope
-from templates.base.requirements import get_current_user_permissions, permissions_required
+from templates.base.requirements import get_current_user, get_current_user_permissions, permissions_required
 from templates.roles.permissions import Permissions
 from templates.sites.scope import sites_for_records
 from templates.todo.scope import search_tasks, selected_tasks
@@ -19,14 +19,32 @@ bluprint_todo_routes = Blueprint("todo", __name__)
 
 STATUSES = ('новая', 'в работе', 'отложена', 'выполнена')
 PRIORITIES = ('низкий', 'средний', 'высокий', 'критичный')
+TASK_ACCESS = [Permissions.todo_read, Permissions.todo_manage, Permissions.todo_submit]
+
+
+def _visible_tasks():
+    query = selected_tasks()
+    rights = get_current_user_permissions()
+    if Permissions.todo_read not in rights and Permissions.todo_manage not in rights:
+        # A requester does not acquire visibility into coworkers' tasks even
+        # within the same organization.
+        query = query.filter(Todo.created_by_id == get_current_user().id)
+    return query
+
+
+def _can_comment(task):
+    rights = get_current_user_permissions()
+    return (Permissions.todo_manage in rights or
+            (Permissions.todo_submit in rights and task.created_by_id == get_current_user().id))
+
 
 
 @bluprint_todo_routes.route('/todo')
-@permissions_required(Permissions.todo_read)
+@permissions_required(TASK_ACCESS)
 def todo():
     show_completed = request.args.get('show_completed', 'false').lower() == 'true'
     term = request.args.get('q', '').strip()[:100]
-    query = selected_tasks()
+    query = _visible_tasks()
     if term:
         query = search_tasks(query, term)
 
@@ -47,11 +65,15 @@ def todo():
     in_progress = query.filter(Todo.status == 'в работе', Todo.is_completed.is_not(True)).count()
     if not show_completed:
         query = query.filter(Todo.is_completed.is_not(True))
-    pagination = list_page(query.options(joinedload(Todo.organization)).order_by(
+    pagination = list_page(query.options(joinedload(Todo.organization), joinedload(Todo.creator)).order_by(
         case({'в работе': 1, 'новая': 2, 'отложена': 3}, value=Todo.status, else_=4),
         case({'критичный': 1, 'высокий': 2, 'средний': 3}, value=Todo.priority, else_=4),
         Todo.due_date.asc().nullslast(), Todo.created_at.desc(), Todo.id.desc(),
     ))
+    comment_ids = [task.id for task in pagination.items if _can_comment(task)]
+    counts = dict(db.session.query(TodoComment.todo_id, func.count(TodoComment.id))
+                  .filter(TodoComment.todo_id.in_(comment_ids)).group_by(TodoComment.todo_id).all()) if comment_ids else {}
+    rights = get_current_user_permissions()
     return render_template(
         'todo/todo.html', todos=pagination.items, total_tasks=pagination.total,
         in_progress=in_progress, pagination=pagination,
@@ -59,7 +81,9 @@ def todo():
         search_query=term, today=date.today(), status_filter=status_filter, priority_filter=priority_filter,
         statuses=STATUSES, priorities=PRIORITIES,
         sites_by_record=sites_for_records('todo', pagination.items),
-        can_manage=Permissions.todo_manage in get_current_user_permissions(),
+        can_manage=Permissions.todo_manage in rights,
+        can_create=Permissions.todo_manage in rights or Permissions.todo_submit in rights,
+        comment_counts=counts,
     )
 
 
@@ -89,7 +113,8 @@ def task_form(task=None, *, site=None):
     if site is not None:
         selected = site.organization_id
         organizations = [org for org in organizations if org.id == selected]
-    allow_unassigned = selected == ALL_ORGANIZATIONS
+    can_manage = Permissions.todo_manage in get_current_user_permissions()
+    allow_unassigned = selected == ALL_ORGANIZATIONS and can_manage
     if not organizations and not allow_unassigned:
         abort(403, description='Для работы с задачами необходима организация.')
 
@@ -100,18 +125,32 @@ def task_form(task=None, *, site=None):
                 abort(403)
             org_id = int(org_id)
         else:
-            org_id = None if allow_unassigned else int(selected)
+            if allow_unassigned:
+                org_id = None
+            elif selected not in (ALL_ORGANIZATIONS, None):
+                org_id = int(selected)
+            else:
+                abort(400, description='Выберите организацию.')
 
         title = request.form.get('title', '').strip()
-        status = request.form.get('status', 'новая')
+        status = request.form.get('status', 'новая') if can_manage else 'новая'
         priority = request.form.get('priority', 'средний')
         due = request.form.get('due_date', '').strip()
+        start = request.form.get('start_date', task.start_date.isoformat() if task and task.start_date else '').strip()
+        if not can_manage and org_id is None:
+            abort(403)
+        if task is not None and task.organization_id != org_id and db.session.query(TodoComment.id).filter_by(todo_id=task.id).first():
+            abort(400, description='Нельзя перенести задачу с перепиской в другую организацию.')
+
         if status not in STATUSES or priority not in PRIORITIES:
             abort(400, description='Проверьте статус и приоритет задачи.')
         try:
             due_date = datetime.strptime(due, '%Y-%m-%d').date() if due else None
+            start_date = datetime.strptime(start, '%Y-%m-%d').date() if start else None
+            if start_date and due_date and start_date > due_date:
+                raise ValueError('start after due')
         except ValueError:
-            flash('Неверный формат даты.', 'error')
+            flash('Проверьте даты: начало задачи не может быть позже срока выполнения.', 'error')
         else:
             if not title or len(title) > 200:
                 flash('Введите название задачи длиной от 1 до 200 символов.', 'error')
@@ -122,6 +161,9 @@ def task_form(task=None, *, site=None):
                 record.description = request.form.get('description', '')
                 record.priority = priority
                 record.due_date = due_date
+                record.start_date = start_date
+                if task is None:
+                    record.created_by_id = get_current_user().id
                 _set_status(record, status)
                 db.session.add(record)
                 if site is not None:
@@ -129,16 +171,17 @@ def task_form(task=None, *, site=None):
                 if _commit('Задача сохранена.'):
                     if site is not None:
                         return redirect(url_for('sites.detail', site_id=site.id, _anchor='todo'))
-                    return redirect(url_for('todo.todo'))
+                    return redirect(url_for('todo.todo') if can_manage else url_for('todo.detail', todo_id=record.id))
 
     return render_template(
         'todo/form.html', task=task, site=site, organizations=organizations,
         allow_unassigned=allow_unassigned, statuses=STATUSES, priorities=PRIORITIES,
+        can_manage=can_manage,
     )
 
 
 @bluprint_todo_routes.route('/add_todo', methods=['GET', 'POST'])
-@permissions_required(Permissions.todo_manage)
+@permissions_required([Permissions.todo_manage, Permissions.todo_submit])
 def add_todo():
     return task_form()
 
@@ -146,7 +189,10 @@ def add_todo():
 @bluprint_todo_routes.route('/edit_todo/<int:todo_id>', methods=['GET', 'POST'])
 @permissions_required(Permissions.todo_manage)
 def edit_todo(todo_id):
-    return task_form(selected_tasks().filter_by(id=todo_id).first_or_404())
+    query = selected_tasks().filter_by(id=todo_id)
+    if request.method == 'POST':
+        query = query.with_for_update(of=Todo)
+    return task_form(query.first_or_404())
 
 
 @bluprint_todo_routes.post('/delete_todo/<int:todo_id>')
@@ -177,6 +223,34 @@ def reopen_todo(todo_id):
 
 
 @bluprint_todo_routes.route('/toggle_completed')
-@permissions_required(Permissions.todo_read)
+@permissions_required(TASK_ACCESS)
 def toggle_completed():
     return redirect(url_for('todo.todo', show_completed=request.args.get('show_completed', 'false')))
+
+@bluprint_todo_routes.route('/todo/<int:todo_id>', methods=['GET', 'POST'])
+@permissions_required(TASK_ACCESS)
+def detail(todo_id):
+    query = _visible_tasks().filter_by(id=todo_id)
+    if request.method == 'POST':
+        # Serialize comments against an organization change of the parent task.
+        query = query.with_for_update(of=Todo)
+    else:
+        query = query.options(joinedload(Todo.creator), joinedload(Todo.organization)).with_for_update(read=True, of=Todo)
+    task = query.first_or_404()
+    can_comment = _can_comment(task)
+    if request.method == 'POST':
+        # No writes from a read-only role, nor from a different task author.
+        if not can_comment:
+            abort(403)
+        body = request.form.get('body', '').strip()
+        if not body or len(body) > 5000:
+            flash('Введите комментарий длиной от 1 до 5000 символов.', 'error')
+        else:
+            db.session.add(TodoComment(todo_id=task.id, author_id=get_current_user().id, body=body))
+            if _commit('Комментарий добавлен.'):
+                return redirect(url_for('todo.detail', todo_id=task.id) + '#comments')
+    comments = list_page(TodoComment.query.filter_by(todo_id=task.id)
+                         .options(joinedload(TodoComment.author))
+                         .order_by(TodoComment.created_at.desc(), TodoComment.id.desc())) if can_comment else None
+    return render_template('todo/detail.html', task=task, comments=comments, can_comment=can_comment,
+                           can_manage=Permissions.todo_manage in get_current_user_permissions())
