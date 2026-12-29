@@ -110,3 +110,24 @@ def test_workspace_bounded_preview_and_disabled_module(app):
     assert staff.get('/itsm/workspace/').status_code == 404
     with app.app_context():
         assert Ticket.query.count() == 52 and Todo.query.count() == 2 and Change.query.count() == 2
+
+
+def test_problem_card_requires_both_scoped_rights_and_decorative_icon(app):
+    from templates.itsm.problems import problems_bp
+
+    app.register_blueprint(problems_bp)
+    staff = login(app, 2)
+    assert 'Управление проблемами' not in staff.get('/itsm/workspace/').text
+    with app.app_context():
+        role = Role.query.filter_by(name='workspace_operator').one()
+        problem_read = Permission.query.filter_by(name='itsm_problem_read').one()
+        role.permissions.append(problem_read)
+        db.session.commit()
+    body = staff.get('/itsm/workspace/').text
+    assert 'Управление проблемами' in body and 'href="/itsm/problems/"' in body
+    assert 'class="bi bi-bug" aria-hidden="true"' in body
+    with app.app_context():
+        role = Role.query.filter_by(name='workspace_operator').one()
+        role.permissions = [p for p in role.permissions if p.name != 'itsm_problem_read']
+        db.session.commit()
+    assert 'Управление проблемами' not in staff.get('/itsm/workspace/').text
