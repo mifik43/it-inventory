@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from sqlalchemy import and_, case, func, or_
@@ -8,11 +8,18 @@ from sqlalchemy.orm import joinedload
 from logger import logger
 from models import Todo, TodoComment
 from templates.base.database_helper import db
-from templates.base.list_pagination import list_page
-from templates.base.organization_utils import ALL_ORGANIZATIONS, selected_organization_scope
-from templates.base.requirements import get_current_user, get_current_user_permissions, permissions_required
-from templates.roles.permissions import Permissions
+from templates.base.list_pagination import PAGE_SIZES, list_page
+from templates.base.organization_utils import (
+    ALL_ORGANIZATIONS,
+    selected_organization_scope,
+)
+from templates.base.requirements import (
+    get_current_user,
+    get_current_user_permissions,
+    permissions_required,
+)
 from templates.recurring_tasks.models import RecurringTaskOccurrence
+from templates.roles.permissions import Permissions
 from templates.sites.scope import sites_for_records
 from templates.todo.scope import search_tasks, selected_tasks
 
@@ -21,6 +28,45 @@ bluprint_todo_routes = Blueprint("todo", __name__)
 STATUSES = ('новая', 'в работе', 'отложена', 'выполнена')
 PRIORITIES = ('низкий', 'средний', 'высокий', 'критичный')
 TASK_ACCESS = [Permissions.todo_read, Permissions.todo_manage, Permissions.todo_submit, Permissions.todo_assigned_work]
+
+DEADLINES = {
+    'overdue': 'Просрочено',
+    'today': 'На сегодня',
+    'week': 'Следующие 7 дней',
+    'none': 'Без срока',
+}
+
+
+def _deadline_filter(args):
+    chosen = args.get('deadline', '')
+    if len(args.getlist('deadline')) > 1 or (chosen and chosen not in DEADLINES):
+        abort(400, description='Неизвестный фильтр срока задачи.')
+    return chosen
+
+
+def _deadline_predicates(today):
+    active = Todo.is_completed.is_not(True)
+    return {
+        'overdue': and_(active, Todo.due_date < today),
+        'today': and_(active, Todo.due_date == today),
+        'week': and_(active, Todo.due_date > today, Todo.due_date <= today + timedelta(days=7)),
+        'none': and_(active, Todo.due_date.is_(None)),
+    }
+
+
+def _return_to_list():
+    # Keep only allowlisted and bounded query controls; never follow a caller-supplied URL.
+    args = request.args
+    if not any(key in args for key in ('deadline', 'q', 'status', 'priority', 'show_completed', 'per_page', 'page')):
+        return url_for('todo.todo')
+    status = args.get('status', '').strip()
+    priority = args.get('priority', '').strip()
+    size = args.get('per_page', 25, type=int)
+    return url_for('todo.todo', deadline=_deadline_filter(args), q=args.get('q', '').strip()[:100],
+                   status=status if status in STATUSES else '', priority=priority if priority in PRIORITIES else '',
+                   show_completed='true' if args.get('show_completed', '').lower() == 'true' else 'false',
+                   per_page=size if size in PAGE_SIZES else 25,
+                   page=max(1, min(100000, args.get('page', 1, type=int))))
 
 
 def _assigned_query(user_id):
@@ -71,6 +117,9 @@ def _status_task(todo_id):
 def todo():
     show_completed = request.args.get('show_completed', 'false').lower() == 'true'
     term = request.args.get('q', '').strip()[:100]
+    deadline = _deadline_filter(request.args)
+    today = date.today()
+    deadline_predicates = _deadline_predicates(today)
     query = _visible_tasks()
     if term:
         query = search_tasks(query, term)
@@ -87,9 +136,19 @@ def todo():
         query = query.filter(Todo.priority == priority_filter)
     if status_filter == 'выполнена':
         show_completed = True
-    completed = query.filter(Todo.is_completed.is_(True)).count()
-    total = query.count()
-    in_progress = query.filter(Todo.status == 'в работе', Todo.is_completed.is_not(True)).count()
+    # Compute quick-filter counts using the same scoped/search/status/priority query,
+    # before the selected deadline narrows it. No count from hidden organizations or peers.
+    deadline_counts = dict(zip(DEADLINES, query.with_entities(*[
+        func.count(case((predicate, Todo.id))) for predicate in deadline_predicates.values()
+    ]).one(), strict=True))
+    if deadline:
+        query = query.filter(deadline_predicates[deadline])
+        show_completed = False
+    total, completed, in_progress = query.with_entities(
+        func.count(Todo.id),
+        func.count(case((Todo.is_completed.is_(True), Todo.id))),
+        func.count(case((and_(Todo.status == 'в работе', Todo.is_completed.is_not(True)), Todo.id))),
+    ).one()
     if not show_completed:
         query = query.filter(Todo.is_completed.is_not(True))
     pagination = list_page(query.options(joinedload(Todo.organization), joinedload(Todo.creator)).order_by(
@@ -107,11 +166,14 @@ def todo():
     counts = dict(db.session.query(TodoComment.todo_id, func.count(TodoComment.id))
                   .filter(TodoComment.todo_id.in_(comment_ids)).group_by(TodoComment.todo_id).all()) if comment_ids else {}
     rights = get_current_user_permissions()
+    list_params = {'q': term, 'status': status_filter, 'priority': priority_filter, 'deadline': deadline,
+                   'show_completed': 'true' if show_completed else 'false', 'per_page': pagination.per_page}
     return render_template(
         'todo/todo.html', todos=pagination.items, total_tasks=pagination.total,
         in_progress=in_progress, pagination=pagination,
         show_completed=show_completed, all_tasks_total=total, all_tasks_completed=completed,
-        search_query=term, today=date.today(), status_filter=status_filter, priority_filter=priority_filter,
+        search_query=term, today=today, status_filter=status_filter, priority_filter=priority_filter,
+        deadline_filter=deadline, deadlines=DEADLINES, deadline_counts=deadline_counts, list_params=list_params,
         statuses=STATUSES, priorities=PRIORITIES,
         sites_by_record=sites_for_records('todo', pagination.items),
         can_manage=Permissions.todo_manage in rights,
@@ -173,9 +235,9 @@ def task_form(task=None, *, site=None):
         start = request.form.get('start_date', task.start_date.isoformat() if task and task.start_date else '').strip()
         if not can_manage and org_id is None:
             abort(403)
-        if task is not None and task.organization_id != org_id:
-            if RecurringTaskOccurrence.query.filter_by(todo_id=task.id).first():
-                abort(400, description='Нельзя перенести повторяющуюся задачу в другую организацию.')
+        if (task is not None and task.organization_id != org_id
+                and RecurringTaskOccurrence.query.filter_by(todo_id=task.id).first()):
+            abort(400, description='Нельзя перенести повторяющуюся задачу в другую организацию.')
         if task is not None and task.organization_id != org_id and db.session.query(TodoComment.id).filter_by(todo_id=task.id).first():
             abort(400, description='Нельзя перенести задачу с перепиской в другую организацию.')
 
@@ -235,28 +297,31 @@ def edit_todo(todo_id):
 @bluprint_todo_routes.post('/delete_todo/<int:todo_id>')
 @permissions_required(Permissions.todo_manage)
 def delete_todo(todo_id):
+    return_url = _return_to_list()
     task = selected_tasks().filter_by(id=todo_id).first_or_404()
     db.session.delete(task)
     _commit('Задача удалена.')
-    return redirect(url_for('todo.todo'))
+    return redirect(return_url)
 
 
 @bluprint_todo_routes.post('/complete_todo/<int:todo_id>')
 @permissions_required([Permissions.todo_manage, Permissions.todo_assigned_work])
 def complete_todo(todo_id):
+    return_url = _return_to_list()
     task = _status_task(todo_id)
     _set_status(task, 'выполнена')
     _commit('Задача выполнена.')
-    return redirect(url_for('todo.todo'))
+    return redirect(return_url)
 
 
 @bluprint_todo_routes.post('/reopen_todo/<int:todo_id>')
 @permissions_required([Permissions.todo_manage, Permissions.todo_assigned_work])
 def reopen_todo(todo_id):
+    return_url = _return_to_list()
     task = _status_task(todo_id)
     _set_status(task, 'в работе')
     _commit('Задача возвращена в работу.')
-    return redirect(url_for('todo.todo'))
+    return redirect(return_url)
 
 
 @bluprint_todo_routes.route('/toggle_completed')

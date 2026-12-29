@@ -14,10 +14,10 @@
                         <i class="bi bi-plus-circle"></i> Добавить задачу
                     </a>
                     {% endif %}
-                    <a href="{{ url_for('todo.todo', show_completed='false' if show_completed else 'true', q=search_query, status=status_filter, priority=priority_filter, per_page=pagination.per_page) }}"
+                    <a href="{{ url_for('todo.todo', **dict(list_params, show_completed='false' if show_completed else 'true', deadline='', status='' if show_completed and status_filter == 'выполнена' else status_filter)) }}"
                        class="btn btn-outline-secondary">
                         <i class="bi {{ 'bi-eye-slash' if show_completed else 'bi-eye' }}"></i>
-                        {{ 'Скрыть выполненные' if show_completed else 'Показать выполненные' }}
+                        {{ 'Все задачи, включая выполненные' if deadline_filter else 'Скрыть выполненные' if show_completed else 'Показать выполненные' }}
                     </a>
                 </div>
             </div>
@@ -31,13 +31,23 @@
                 </div>
                 <div class="col-6 col-lg-2"><label class="visually-hidden" for="todo-status">Статус</label><select class="form-select" name="status" id="todo-status"><option value="">Все статусы</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></div>
                 <div class="col-6 col-lg-2"><label class="visually-hidden" for="todo-priority">Приоритет</label><select class="form-select" name="priority" id="todo-priority"><option value="">Все приоритеты</option>{% for priority in priorities %}<option value="{{ priority }}" {% if priority_filter == priority %}selected{% endif %}>{{ priority }}</option>{% endfor %}</select></div>
+                <div class="col-6 col-lg-2"><label class="visually-hidden" for="todo-deadline">Срок выполнения</label><select class="form-select" name="deadline" id="todo-deadline"><option value="">Любой срок</option>{% for key, label in deadlines.items() %}<option value="{{ key }}" {% if key == deadline_filter %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
                 <div class="col-6 col-lg-2">{{ size_selector(pagination.per_page) }}</div>
                 <input type="hidden" name="show_completed" value="{{ 'true' if show_completed else 'false' }}">
                 <div class="col-12 col-md-auto d-flex gap-2">
                     <button class="btn btn-outline-primary" type="submit">Найти</button>
-                    {% if search_query or status_filter or priority_filter %}<a class="btn btn-outline-secondary" href="{{ url_for('todo.todo', show_completed='true' if show_completed else 'false') }}">Сбросить</a>{% endif %}
+                    {% if search_query or status_filter or priority_filter or deadline_filter %}<a class="btn btn-outline-secondary" href="{{ url_for('todo.todo', show_completed='true' if show_completed else 'false', per_page=pagination.per_page) }}">Сбросить</a>{% endif %}
                 </div>
             </form>
+
+            <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Сроки активных задач">
+                {% for key, label in deadlines.items() %}
+                <a class="btn btn-sm {{ 'btn-primary' if key == deadline_filter else 'btn-outline-danger' if key == 'overdue' and deadline_counts[key] else 'btn-outline-secondary' }}"
+                   href="{{ url_for('todo.todo', **dict(list_params, deadline='' if key == deadline_filter else key)) }}"
+                   {% if key == deadline_filter %}aria-current="true"{% endif %}>{{ label }} <span class="badge text-bg-light" data-deadline-count="{{ key }}">{{ deadline_counts[key] }}</span></a>
+                {% endfor %}
+            </nav>
+            {% if deadline_filter %}<p class="text-muted small" role="status">Фильтр по сроку применяется только к активным задачам и действует вместе с поиском, статусом и приоритетом. <a href="{{ url_for('todo.todo', **dict(list_params, deadline='')) }}">Снять фильтр срока</a></p>{% endif %}
 
             <!-- Статистика -->
             <div class="row mb-4">
@@ -218,12 +228,12 @@
                                     <td>
                                         {% if can_manage or task.id in assigned_ids %}<div class="d-flex gap-1">
                                             {% if task.is_completed %}
-                                            <form method="post" action="{{ url_for('todo.reopen_todo', todo_id=task.id) }}">
+                                            <form method="post" action="{{ url_for('todo.reopen_todo', todo_id=task.id, page=pagination.page, **list_params) }}">
                                                 {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
                                                 <button class="btn btn-sm btn-outline-warning" title="Вернуть в работу"><i class="bi bi-arrow-counterclockwise"></i></button>
                                             </form>
                                             {% else %}
-                                            <form method="post" action="{{ url_for('todo.complete_todo', todo_id=task.id) }}">
+                                            <form method="post" action="{{ url_for('todo.complete_todo', todo_id=task.id, page=pagination.page, **list_params) }}">
                                                 {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
                                                 <button class="btn btn-sm btn-outline-success" title="Отметить как выполненную"><i class="bi bi-check-lg"></i></button>
                                             </form>
@@ -231,7 +241,7 @@
                                             {% if can_manage %}<a href="{{ url_for('todo.edit_todo', todo_id=task.id) }}" class="btn btn-sm btn-outline-primary" title="Редактировать">
                                                 <i class="bi bi-pencil"></i>
                                             </a>
-                                            <form method="post" action="{{ url_for('todo.delete_todo', todo_id=task.id) }}" onsubmit="return confirm('Удалить задачу?')">
+                                            <form method="post" action="{{ url_for('todo.delete_todo', todo_id=task.id, page=pagination.page, **list_params) }}" onsubmit="return confirm('Удалить задачу?')">
                                                 {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
                                                 <button class="btn btn-sm btn-outline-danger" title="Удалить"><i class="bi bi-trash"></i></button>
                                             </form>{% endif %}
@@ -261,13 +271,13 @@
                     </div>
                     {% endif %}
                     
-                    {{ controls(pagination, 'todo.todo', {'q': search_query, 'show_completed': 'true' if show_completed else 'false', 'status': status_filter, 'priority': priority_filter, 'per_page': pagination.per_page}, 'Задачи') }}
+                    {{ controls(pagination, 'todo.todo', list_params, 'Задачи') }}
                     <!-- Информация о выполненных задачах -->
                     {% if not show_completed and all_tasks_completed > 0 %}
                     <div class="alert alert-info mt-3">
                         <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
                             <span>Скрыто выполненных задач · {{ all_tasks_completed }}</span>
-                            <a href="{{ url_for('todo.todo', show_completed='true', q=search_query, status=status_filter, priority=priority_filter, per_page=pagination.per_page) }}" class="btn btn-sm btn-info">
+                            <a href="{{ url_for('todo.todo', **dict(list_params, show_completed='true', deadline='')) }}" class="btn btn-sm btn-info">
                                 Показать все задачи
                             </a>
                         </div>

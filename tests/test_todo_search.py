@@ -310,3 +310,96 @@ def test_comment_history_is_paginated_and_not_exposed_in_readonly_view(todo_app)
     assert 'Comment fixture 30' in first and 'Comment fixture 00' not in first
     assert 'Comment fixture 00' in second and 'Comment fixture 30' not in second
     assert 'Комментарии: 26–31 из 31' in second
+
+
+def test_deadline_filters_visible_active_tasks(todo_app):
+    from datetime import timedelta
+
+    app, client = todo_app
+    today = date.today()
+    with app.app_context():
+        Todo.query.delete()
+        db.session.add(Organization(id=2, name='Другой филиал'))
+        db.session.add_all([
+            Todo(title='Срок просрочен A', organization_id=1, due_date=today - timedelta(days=1)),
+            Todo(title='Срок сегодня B', organization_id=1, due_date=today),
+            Todo(title='Срок неделя C', organization_id=1, due_date=today + timedelta(days=7)),
+            Todo(title='Срок позже D', organization_id=1, due_date=today + timedelta(days=8)),
+            Todo(title='Срок отсутствует E', organization_id=1),
+            Todo(title='Срок выполнен F', organization_id=1, due_date=today - timedelta(days=2),
+                 status='выполнена', is_completed=True),
+            Todo(title='Срок чужой G', organization_id=2, due_date=today - timedelta(days=1)),
+        ])
+        db.session.commit()
+    for chosen, expected in (('overdue', 'A'), ('today', 'B'), ('week', 'C'), ('none', 'E')):
+        response = client.get('/todo?deadline=' + chosen + '&show_completed=true')
+        assert response.status_code == 200
+        assert 'name="deadline"' in response.text
+        for key in ('overdue', 'today', 'week', 'none'):
+            assert f'data-deadline-count="{key}">1</span>' in response.text
+        titles = {'A': 'Срок просрочен A', 'B': 'Срок сегодня B', 'C': 'Срок неделя C',
+                  'D': 'Срок позже D', 'E': 'Срок отсутствует E', 'F': 'Срок выполнен F',
+                  'G': 'Срок чужой G'}
+        assert titles[expected] in response.text
+        assert all(title not in response.text for key, title in titles.items() if key != expected)
+    assert 'Срок выполнен F' in client.get('/todo?show_completed=true').text
+    assert client.get('/todo?deadline=bad').status_code == 400
+    assert client.get('/todo?deadline=today&deadline=overdue').status_code == 400
+
+
+def test_deadline_counts_follow_submitter_scope_and_search(todo_app):
+    from datetime import timedelta
+
+    app, _ = todo_app
+    due = date.today() - timedelta(days=1)
+    with app.app_context():
+        role = Role(None, 'Scoped task author', permissions={P.todo_submit})
+        save_role(role, db=db.session)
+        for uid in (2, 3):
+            db.session.add(User(id=uid, username=f'author{uid}', password_hash='unused', organization_id=1))
+            db.session.add(UserRole(user_id=uid, role_id=role.id))
+        db.session.add_all([
+            Todo(title='Мой срочный объект', due_date=due, organization_id=1, created_by_id=2),
+            Todo(title='Другой срочный объект', due_date=due, organization_id=1, created_by_id=3),
+            Todo(title='Мой обычный объект', organization_id=1, created_by_id=2),
+        ])
+        db.session.commit()
+    author = login_todo_user(app, 2)
+    result = author.get('/todo?deadline=overdue&q=срочный')
+    assert result.status_code == 200 and 'Мой срочный объект' in result.text
+    assert 'Другой срочный объект' not in result.text
+    assert 'data-deadline-count="overdue">1</span>' in result.text
+    assert 'data-deadline-count="none">0</span>' in result.text
+    assert author.post('/complete_todo/1?deadline=overdue').status_code == 403
+
+
+def test_deadline_pagination_and_action_preserve_internal_return(todo_app):
+    from datetime import timedelta
+    from urllib.parse import parse_qs, urlsplit
+
+    app, client = todo_app
+    grant_task_role(app, P.todo_manage)
+    due = date.today() - timedelta(days=1)
+    with app.app_context():
+        Todo.query.delete()
+        db.session.add_all(Todo(id=100+i, title=f'Очередь срока {i}', organization_id=1, due_date=due)
+                           for i in range(26))
+        db.session.commit()
+    path = '/todo?deadline=overdue&q=Очередь&per_page=25'
+    first = client.get(path)
+    assert 'deadline=overdue' in first.text and 'page=2' in first.text
+    second = client.get(path + '&page=2')
+    assert second.status_code == 200 and 'Страница 2 из 2' in second.text
+    assert 'data-deadline-count="overdue">26</span>' in second.text
+    result = client.post('/complete_todo/100?deadline=bad')
+    assert result.status_code == 400
+    result = client.post('/complete_todo/100?deadline=overdue', headers={'Origin': 'https://other.invalid'})
+    assert result.status_code == 403
+    result = client.post('/complete_todo/100?deadline=overdue&q=Очередь&per_page=25&page=2&next=https://other.invalid')
+    assert result.status_code == 302
+    parts = urlsplit(result.location)
+    assert parts.path == '/todo' and not parts.netloc and 'next' not in parse_qs(parts.query)
+    assert parse_qs(parts.query)['deadline'] == ['overdue']
+    after = client.get(result.location)
+    assert 'Страница 1 из 1' in after.text and 'data-deadline-count="overdue">25</span>' in after.text
+    assert 'Очередь срока 0<' not in after.text
