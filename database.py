@@ -1,8 +1,16 @@
+import os
 import sqlite3
 from werkzeug.security import generate_password_hash
 
 from database_roles import create_roles_tables, find_role_by_name, save_roles_to_user_by_id
 from database_helper import get_db
+
+def _initial_admin_password():
+    value = os.environ.get("INITIAL_ADMIN_PASSWORD")
+    if not value or len(value) < 16:
+        raise RuntimeError("Set INITIAL_ADMIN_PASSWORD (at least 16 characters) outside Git before initial admin bootstrap.")
+    return value
+
 
 def find_user_id_by_name(user_name:str, db:sqlite3.Connection = get_db()):
     user = db.execute(f"SELECT id FROM users where username=\"{user_name}\"").fetchone()
@@ -19,18 +27,12 @@ def init_default_admin(db:sqlite3.Connection):
     
     if count == 0:
         print("Админ по умолчанию не найден. Создаём")
-        admin_password = generate_password_hash('REDACTED_FROM_HISTORY')
+        admin_password = generate_password_hash(_initial_admin_password())
         db.execute(
             'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
             ('admin', admin_password, 'admin')
         )
         
-        # Добавляем тестового пользователя
-        user_password = generate_password_hash('REDACTED_FROM_HISTORY')
-        db.execute(
-            'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
-            ('user', user_password, 'user')
-        )
 
         super_admin_role = find_role_by_name("SuperAdmin", db)
         if super_admin_role is None:
