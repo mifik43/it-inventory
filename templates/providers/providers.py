@@ -232,6 +232,35 @@ def providers():
     return _providers_page()
 
 
+
+def _submitted_provider_form(data):
+    # Only ordinary fields are passed to Jinja. Never reflect a submitted password.
+    raw_org = request.form.get('organization_id', '')
+    return {**data, 'price': request.form.get('price', '').strip(),
+            'organization_id': int(raw_org) if raw_org.isdecimal() and len(raw_org) < 19 else None}
+
+
+def _provider_form_error(data, *, provider_id=None, message, status=200):
+    db.session.rollback()
+    if provider_id is not None:
+        _get_visible_provider_or_404(provider_id)
+    flash(message, 'error')
+    submitted = _submitted_provider_form(data)
+    if provider_id is None:
+        return render_template('providers/add_provider.html', form_data=submitted,
+                               **_provider_form_context()), status
+    return render_template('providers/edit_provider.html', provider=submitted,
+                           lk_password_decrypted='', **_provider_form_context()), status
+
+
+def _provider_save_error(data, *, provider_id=None):
+    # Driver/encryption exceptions can include submitted parameters and secrets.
+    logger.error('Не удалось сохранить данные провайдера')
+    return _provider_form_error(
+        data, provider_id=provider_id, status=503,
+        message='Не удалось сохранить провайдера. Изменения не сохранены. '
+                'Проверьте настройки хранилища и повторно введите пароль ЛК, если меняли его.')
+
 # ============================================================
 # ДОБАВЛЕНИЕ
 # ============================================================
@@ -248,9 +277,7 @@ def add_provider():
         # Валидация
         if not data['name'] or not data['service_type'] \
                 or not data['object_location'] or not data['city']:
-            flash('Заполните обязательные поля', 'error')
-            return render_template('providers/add_provider.html',
-                                   form_data=request.form, **_provider_form_context())
+            return _provider_form_error(data, message='Заполните обязательные поля')
 
         # Цена
         try:
@@ -259,22 +286,17 @@ def add_provider():
         except ValueError:
             price = None
 
-        # Пароль ЛК
-        lk_password_plain = request.form.get('lk_password', '').strip()
-        lk_password_encrypted = ''
-        if lk_password_plain:
-            try:
-                lk_password_encrypted = encrypt_password(lk_password_plain)
-            except Exception as e:
-                logger.error(f'Ошибка шифрования пароля ЛК: {e}')
-
-        # Организация
+        # Validate organization before encryption and persist both atomically.
         try:
             organization_id = _provider_organization_id(request.form)
         except ValueError as e:
-            flash(str(e), 'error')
-            return render_template('providers/add_provider.html',
-                                   form_data=request.form, **_provider_form_context())
+            return _provider_form_error(data, message=str(e))
+
+        try:
+            lk_password_plain = request.form.get('lk_password', '').strip()
+            lk_password_encrypted = encrypt_password(lk_password_plain) if lk_password_plain else ''
+        except Exception:
+            return _provider_save_error(data)
 
         try:
             provider = Provider(
@@ -312,10 +334,8 @@ def add_provider():
             flash('Провайдер успешно добавлен!', 'success')
             return redirect(url_for('providers.providers'))
 
-        except Exception as e:
-            db.session.rollback()
-            logger.error(f'Ошибка при добавлении провайдера: {e}', exc_info=True)
-            flash(f'Ошибка при добавлении провайдера: {str(e)}', 'error')
+        except Exception:
+            return _provider_save_error(data)
 
     # GET: пустая форма
     return render_template('providers/add_provider.html',
@@ -340,10 +360,8 @@ def edit_provider(provider_id):
         # Валидация
         if not data['name'] or not data['service_type'] \
                 or not data['object_location'] or not data['city']:
-            flash('Заполните обязательные поля', 'error')
-            return render_template('providers/edit_provider.html',
-                                   provider=provider,
-                                   lk_password_decrypted='', **_provider_form_context())
+            return _provider_form_error(data, provider_id=provider_id,
+                                        message='Заполните обязательные поля')
 
         # Цена
         try:
@@ -352,24 +370,17 @@ def edit_provider(provider_id):
         except ValueError:
             price = None
 
-        # Пароль ЛК: если пусто — оставляем старый
-        lk_password_plain = request.form.get('lk_password', '').strip()
-        if lk_password_plain:
-            try:
-                provider.lk_password_encrypted = encrypt_password(lk_password_plain)
-            except Exception as e:
-                logger.error(f'Ошибка шифрования пароля ЛК: {e}')
-
-        # Организация
+        # Validate organization before mutating any record. A missing new password
+        # preserves the encrypted password already stored with the provider.
         try:
             organization_id = _provider_organization_id(request.form)
         except ValueError as e:
-            flash(str(e), 'error')
-            return render_template('providers/edit_provider.html', provider=provider,
-                                   lk_password_decrypted='', **_provider_form_context())
-        provider.organization_id = organization_id
-
+            return _provider_form_error(data, provider_id=provider_id, message=str(e))
         try:
+            lk_password_plain = request.form.get('lk_password', '').strip()
+            if lk_password_plain:
+                provider.lk_password_encrypted = encrypt_password(lk_password_plain)
+            provider.organization_id = organization_id
             # Применяем все поля
             provider.name = data['name']
             provider.service_type = data['service_type']
@@ -401,10 +412,8 @@ def edit_provider(provider_id):
             flash('Данные провайдера обновлены!', 'success')
             return redirect(url_for('providers.providers'))
 
-        except Exception as e:
-            db.session.rollback()
-            logger.error(f'Ошибка при обновлении провайдера: {e}', exc_info=True)
-            flash(f'Ошибка при обновлении: {str(e)}', 'error')
+        except Exception:
+            return _provider_save_error(data, provider_id=provider_id)
 
     # GET: показываем форму с текущими данными
     # Расшифрованный пароль для отображения

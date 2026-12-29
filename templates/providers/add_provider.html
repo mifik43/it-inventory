@@ -23,72 +23,72 @@
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label for="name" class="form-label">Название провайдера *</label>
-                        <input type="text" class="form-control" id="name" name="name" required>
+                        <input type="text" class="form-control" id="name" name="name" required value="{{ form_data.get('name') if form_data.get('name') is not none else '' }}">
                     </div>
                     
                     <div class="mb-3">
                         <label for="service_type" class="form-label">Тип услуги *</label>
                         <select class="form-select" id="service_type" name="service_type" required>
                             <option value="">Выберите тип услуги</option>
-                            <option value="Интернет">Интернет</option>
-                            <option value="Интернет + Телефония">Интернет + Телефония</option>
-                            <option value="Телефония">Телефония</option>
-                            <option value="IP-TV">IP-TV</option>
-                            <option value="Облачные услуги">Облачные услуги</option>
-                            <option value="Другое">Другое</option>
+                            <option value="Интернет" {% if form_data.get('service_type') == 'Интернет' %}selected{% endif %}>Интернет</option>
+                            <option value="Интернет + Телефония" {% if form_data.get('service_type') == 'Интернет + Телефония' %}selected{% endif %}>Интернет + Телефония</option>
+                            <option value="Телефония" {% if form_data.get('service_type') == 'Телефония' %}selected{% endif %}>Телефония</option>
+                            <option value="IP-TV" {% if form_data.get('service_type') == 'IP-TV' %}selected{% endif %}>IP-TV</option>
+                            <option value="Облачные услуги" {% if form_data.get('service_type') == 'Облачные услуги' %}selected{% endif %}>Облачные услуги</option>
+                            <option value="Другое" {% if form_data.get('service_type') == 'Другое' %}selected{% endif %}>Другое</option>
                         </select>
                     </div>
                     
                     <div class="mb-3">
                         <label for="contract_number" class="form-label">Номер договора</label>
-                        <input type="text" class="form-control" id="contract_number" name="contract_number">
+                        <input type="text" class="form-control" id="contract_number" name="contract_number" value="{{ form_data.get('contract_number') if form_data.get('contract_number') is not none else '' }}">
                     </div>
                     
                     <div class="mb-3">
                         <label for="contract_date" class="form-label">Дата договора</label>
-                        <input type="date" class="form-control" id="contract_date" name="contract_date">
+                        <input type="date" class="form-control" id="contract_date" name="contract_date" value="{{ form_data.get('contract_date') if form_data.get('contract_date') is not none else '' }}">
                     </div>
                     
                     <div class="mb-3">
                         <label for="site" class="form-label">Площадка</label>
-                        <input type="text" class="form-control" id="site" name="site">
+                        <input type="text" class="form-control" id="site" name="site" value="{{ form_data.get('site') if form_data.get('site') is not none else '' }}">
                     </div>
                     
                     <div class="mb-3">
                         <label for="address" class="form-label">Адрес</label>
-                        <input type="text" class="form-control" id="address" name="address">
+                        <input type="text" class="form-control" id="address" name="address" value="{{ form_data.get('address') if form_data.get('address') is not none else '' }}">
                     </div>
                 </div>
                 
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label for="ip_range" class="form-label">IP-диапазон</label>
-                        <input type="text" class="form-control" id="ip_range" name="ip_range" placeholder="192.168.1.0/24">
+                        <input type="text" class="form-control" id="ip_range" name="ip_range" placeholder="192.168.1.0/24" value="{{ form_data.get('ip_range') if form_data.get('ip_range') is not none else '' }}">
                     </div>
                     
                     <div class="mb-3">
                         <label for="speed" class="form-label">Скорость (мБ/с)</label>
-                        <input type="text" class="form-control" id="speed" name="speed" placeholder="100">
+                        <input type="text" class="form-control" id="speed" name="speed" placeholder="100" value="{{ form_data.get('speed') if form_data.get('speed') is not none else '' }}">
                     </div>
                     
                     <div class="mb-3">
                         <label for="price" class="form-label">Стоимость в месяц (₽)</label>
-                        <input type="number" step="0.01" class="form-control" id="price" name="price" placeholder="5000.00">
+                        <input type="number" step="0.01" class="form-control" id="price" name="price" placeholder="5000.00" value="{{ form_data.get('price') if form_data.get('price') is not none else '' }}">
                     </div>
                     
                     <div class="mb-3">
                         <label for="tm" class="form-label">ТМ (торговая марка)</label>
-                        <input type="text" class="form-control" id="tm" name="tm">
+                        <input type="text" class="form-control" id="tm" name="tm" value="{{ form_data.get('tm') if form_data.get('tm') is not none else '' }}">
                     </div>
                     
                     <div class="mb-3">
                         <label for="legal_entity_site" class="form-label">Юр. Лицо площадка</label>
-                        <input type="text" class="form-control" id="legal_entity_site" name="legal_entity_site">
+                        <input type="text" class="form-control" id="legal_entity_site" name="legal_entity_site" value="{{ form_data.get('legal_entity_site') if form_data.get('legal_entity_site') is not none else '' }}">
                     </div>
                     
                     <div class="mb-3">
                         <label for="legal_entity_internet" class="form-label">Юр. Лицо интернет</label>
-                        <input type="text" class="form-control" id="legal_entity_internet" name="legal_entity_internet">
+                        <input type="text" class="form-control" id="legal_entity_internet" name="legal_entity_internet" value="{{ form_data.get('legal_entity_internet') if form_data.get('legal_entity_internet') is not none else '' }}">
                     </div>
                 </div>
             </div>
@@ -97,13 +97,13 @@
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label for="object_location" class="form-label">Объект *</label>
-                        <input type="text" class="form-control" id="object_location" name="object_location" required>
+                        <input type="text" class="form-control" id="object_location" name="object_location" required value="{{ form_data.get('object_location') if form_data.get('object_location') is not none else '' }}">
                     </div>
                 </div>
                 <div class="col-md-6">
                     <div class="mb-3">
                         <label for="city" class="form-label">Город *</label>
-                        <input type="text" class="form-control" id="city" name="city" required>
+                        <input type="text" class="form-control" id="city" name="city" required value="{{ form_data.get('city') if form_data.get('city') is not none else '' }}">
                     </div>
                 </div>
             </div>
@@ -113,28 +113,28 @@
                     <div class="mb-3">
                         <label for="status" class="form-label">Статус *</label>
                         <select class="form-select" id="status" name="status" required>
-                            <option value="Активен">Активен</option>
-                            <option value="Приостановлен">Приостановлен</option>
-                            <option value="Расторгнут">Расторгнут</option>
+                            <option value="Активен" {% if form_data.get('status') == 'Активен' %}selected{% endif %}>Активен</option>
+                            <option value="Приостановлен" {% if form_data.get('status') == 'Приостановлен' %}selected{% endif %}>Приостановлен</option>
+                            <option value="Расторгнут" {% if form_data.get('status') == 'Расторгнут' %}selected{% endif %}>Расторгнут</option>
                         </select>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-3">
                         <label for="contact_person" class="form-label">Контактное лицо</label>
-                        <input type="text" class="form-control" id="contact_person" name="contact_person">
+                        <input type="text" class="form-control" id="contact_person" name="contact_person" value="{{ form_data.get('contact_person') if form_data.get('contact_person') is not none else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-3">
                         <label for="phone" class="form-label">Телефон</label>
-                        <input type="tel" class="form-control" id="phone" name="phone">
+                        <input type="tel" class="form-control" id="phone" name="phone" value="{{ form_data.get('phone') if form_data.get('phone') is not none else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-3">
                         <label for="email" class="form-label">Email</label>
-                        <input type="email" class="form-control" id="email" name="email">
+                        <input type="email" class="form-control" id="email" name="email" value="{{ form_data.get('email') if form_data.get('email') is not none else '' }}">
                     </div>
                 </div>
             </div>
@@ -144,38 +144,38 @@
                 <div class="col-md-3">
                     <div class="mb-3">
                         <label for="payment_date" class="form-label">Дата оплаты</label>
-                        <input type="date" class="form-control" id="payment_date" name="payment_date">
+                        <input type="date" class="form-control" id="payment_date" name="payment_date" value="{{ form_data.get('payment_date') if form_data.get('payment_date') is not none else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-3">
                         <label for="commercial_start" class="form-label">Начало коммерческой деятельности</label>
-                        <input type="date" class="form-control" id="commercial_start" name="commercial_start">
+                        <input type="date" class="form-control" id="commercial_start" name="commercial_start" value="{{ form_data.get('commercial_start') if form_data.get('commercial_start') is not none else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-3">
                         <label for="lk_login" class="form-label">ЛК Логин</label>
-                        <input type="text" class="form-control" id="lk_login" name="lk_login">
+                        <input type="text" class="form-control" id="lk_login" name="lk_login" value="{{ form_data.get('lk_login') if form_data.get('lk_login') is not none else '' }}">
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="mb-3">
                         <label for="lk_password" class="form-label">ЛК Пароль</label>
-                        <input type="text" class="form-control" id="lk_password" name="lk_password">
-                        <small class="text-muted">Будет зашифрован</small>
+                        <input type="password" class="form-control" id="lk_password" name="lk_password" autocomplete="new-password">
+                        <small class="text-muted">Будет зашифрован. После ошибки введите повторно.</small>
                     </div>
                 </div>
             </div>
             
             <div class="mb-3">
                 <label for="lk_email" class="form-label">E-Mail ЛК</label>
-                <input type="email" class="form-control" id="lk_email" name="lk_email">
+                <input type="email" class="form-control" id="lk_email" name="lk_email" value="{{ form_data.get('lk_email') if form_data.get('lk_email') is not none else '' }}">
             </div>
             
             <div class="mb-3">
                 <label for="notes" class="form-label">Комментарий</label>
-                <textarea class="form-control" id="notes" name="notes" rows="3"></textarea>
+                <textarea class="form-control" id="notes" name="notes" rows="3">{{ form_data.get('notes', '') }}</textarea>
             </div>
             
             <button type="submit" class="btn btn-primary">Добавить провайдера</button>
