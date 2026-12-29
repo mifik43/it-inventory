@@ -1,5 +1,6 @@
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import scoped_session, sessionmaker, declarative_base
 from sqlalchemy.ext.declarative import declarative_base
 import psycopg2
@@ -14,15 +15,23 @@ logger = logging.getLogger(__name__)
 db = SQLAlchemy()
 Base = declarative_base()
 
+def _required_postgres_password(value=None):
+    value = value or os.environ.get("POSTGRES_PASSWORD")
+    if not value:
+        raise RuntimeError("Set POSTGRES_PASSWORD outside Git; use the existing database credential.")
+    return value
+
+
 def get_connection_string():
     POSTGRES_HOST = os.environ.get('POSTGRES_HOST', 'localhost')
     POSTGRES_PORT = os.environ.get('POSTGRES_PORT', '5432')
     POSTGRES_DB = os.environ.get('POSTGRES_DB', 'it_inventory')
     POSTGRES_USER = os.environ.get('POSTGRES_USER', 'postgres')
-    POSTGRES_PASSWORD = "REDACTED_FROM_HISTORY"
+    POSTGRES_PASSWORD = _required_postgres_password()
 
-    SQLALCHEMY_DATABASE_URI = f'postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DB}'
-    return SQLALCHEMY_DATABASE_URI
+    return URL.create("postgresql", username=POSTGRES_USER, password=POSTGRES_PASSWORD,
+                      host=POSTGRES_HOST, port=int(POSTGRES_PORT),
+                      database=POSTGRES_DB).render_as_string(hide_password=False)
 
 
 class PostgreSQLConnection:
@@ -83,7 +92,7 @@ class PostgreSQLConnection:
                 port=app.config.get('POSTGRES_PORT', '5432'),
                 database=app.config.get('POSTGRES_DB', 'it_inventory'),
                 user=app.config.get('POSTGRES_USER', 'postgres'),
-                password=app.config.get('POSTGRES_PASSWORD', 'password')
+                password=_required_postgres_password(app.config.get("POSTGRES_PASSWORD"))
             )
             return conn
         except Exception as e:
@@ -118,32 +127,24 @@ def init_db(app):
 
         # Проверяем, есть ли уже пользователи
         if User.query.count() == 0:
+            initial_password = os.environ.get("INITIAL_ADMIN_PASSWORD")
+            if not initial_password or len(initial_password) < 16:
+                raise RuntimeError("Set INITIAL_ADMIN_PASSWORD (at least 16 characters) outside Git before initial admin bootstrap.")
             admin = User(
                 username='admin',
-                password_hash=generate_password_hash('REDACTED_FROM_HISTORY'),
+                password_hash=generate_password_hash(initial_password),
                 role='admin',
                 email='mifik43@yandex.ru',
                 full_name='Администратор',
                 is_active=True
             )
             
-            user = User(
-                username='user',
-                password_hash=generate_password_hash('REDACTED_FROM_HISTORY'),
-                role='user',
-                email='user@example.com',
-                full_name='Пользователь',
-                is_active=True
-            )
             
             db.session.add(admin)
-            db.session.add(user)
             db.session.commit()
 
             admin_role = find_role_by_name("SuperAdmin", db.session)
-            user_role = find_role_by_name("Reader", db.session)
 
             save_roles_to_user_by_id(admin.id, [admin_role.id], db.session)
-            save_roles_to_user_by_id(user.id, [user_role.id], db.session)
-            logger.info("Default admin and user created")
+            logger.info("Initial admin created")
 

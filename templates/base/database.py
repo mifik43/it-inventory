@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from werkzeug.security import generate_password_hash
 
@@ -5,6 +6,13 @@ from templates.roles.database_roles import create_roles_tables, find_role_by_nam
 from templates.base.database_helper import get_db
 
 from sqlalchemy import text
+
+def _initial_admin_password():
+    value = os.environ.get("INITIAL_ADMIN_PASSWORD")
+    if not value or len(value) < 16:
+        raise RuntimeError("Set INITIAL_ADMIN_PASSWORD (at least 16 characters) outside Git before initial admin bootstrap.")
+    return value
+
 
 def find_user_id_by_name(user_name:str, db:sqlite3.Connection = get_db()):
     user = db.execute(f"SELECT id FROM users where username=\"{user_name}\"").fetchone()
@@ -30,18 +38,12 @@ def init_default_admin(db:sqlite3.Connection):
     
     if count == 0:
         print("Админ по умолчанию не найден. Создаём")
-        admin_password = generate_password_hash('REDACTED_FROM_HISTORY')
+        admin_password = generate_password_hash(_initial_admin_password())
         db.execute(
             'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
             ('admin', admin_password, 'admin')
         )
         
-        # Добавляем тестового пользователя
-        user_password = generate_password_hash('REDACTED_FROM_HISTORY')
-        db.execute(
-            'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
-            ('user', user_password, 'user')
-        )
 
         super_admin_role = find_role_by_name("SuperAdmin", db)
         if super_admin_role is None:
@@ -49,8 +51,6 @@ def init_default_admin(db:sqlite3.Connection):
         
 
         set_role_for_user("admin", "SuperAdmin", db)
-        set_role_for_user("user", "Reader", db)
-
 
 def init_db():
     db = get_db()
@@ -484,7 +484,7 @@ def init_db():
     ).fetchone()
     
     if not admin_exists:
-        password_hash = generate_password_hash('REDACTED_FROM_HISTORY')
+        password_hash = generate_password_hash(_initial_admin_password())
         db.execute(text('''
             INSERT INTO users (username, password_hash, role, email, full_name, is_active)
             VALUES (?, ?, ?, ?, ?, ?)

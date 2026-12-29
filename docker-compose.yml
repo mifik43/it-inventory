@@ -4,7 +4,7 @@ services:
     container_name: postgres_db
     environment:
       POSTGRES_USER: postgres      # имя пользователя
-      POSTGRES_PASSWORD: "REDACTED_FROM_HISTORY"# пароль
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD outside Git}
       POSTGRES_DB: it_inventory    # название БД по умолчанию
     ports:
       - "5432:5432"              # проброс порта (хост:контейнер)
@@ -24,7 +24,7 @@ services:
         - POSTGRES_HOST=postgres_db
         - POSTGRES_PORT=5432
         - POSTGRES_USER=postgres
-        - POSTGRES_PASSWORD="REDACTED_FROM_HISTORY"
+        - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
         - POSTGRES_DB=it_inventory
       depends_on:
         - postgres

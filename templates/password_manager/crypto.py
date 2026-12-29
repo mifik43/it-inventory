@@ -7,8 +7,14 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.backends import default_backend
 
-MASTER_PASSWORD = os.environ.get('PASSWORD_MANAGER_KEY', 'REDACTED_FROM_HISTORY')
-SALT = os.environ.get('PASSWORD_MANAGER_SALT', 'REDACTED_FROM_HISTORY').encode()
+def _required_secret(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"Set {name} outside Git; for existing data, restore the original value from a protected backup. Do not generate a replacement without migration.")
+    return value
+
+MASTER_PASSWORD = _required_secret("PASSWORD_MANAGER_KEY")
+SALT = _required_secret("PASSWORD_MANAGER_SALT").encode()
 
 def _derive_key(password: str = MASTER_PASSWORD, salt: bytes = SALT) -> bytes:
     kdf = PBKDF2HMAC(
