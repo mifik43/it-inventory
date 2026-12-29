@@ -49,7 +49,15 @@ def main():
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.goto(base + '/helpdesk/')
+                page.get_by_role('combobox', name='Порядок заявок').select_option('oldest')
+                page.get_by_role('button', name='Найти').click()
+                expect(page.get_by_role('combobox', name='Порядок заявок')).to_have_value('oldest')
                 page.get_by_role('link', name='Канбан-доска').click()
+                expect(page.get_by_role('combobox', name='Порядок заявок')).to_have_value('oldest')
+                page.get_by_role('combobox', name='Порядок заявок').select_option('deadline')
+                page.locator('select[name=view]').select_option('all')
+                page.get_by_role('button', name='Найти').click()
+                expect(page.get_by_role('combobox', name='Порядок заявок')).to_have_value('deadline')
                 card = page.locator(f'#kanban-new [data-kanban-ticket="{ticket_id}"]')
                 expect(card).to_be_visible()
                 card.drag_to(page.locator('#kanban-waiting'))
@@ -64,6 +72,7 @@ def main():
                 waiting = page.locator(f'#kanban-waiting [data-kanban-ticket="{ticket_id}"]')
                 expect(waiting).to_be_visible()
                 expect(page.locator('#kanban-dialog')).to_be_hidden()
+                expect(page.get_by_role('combobox', name='Порядок заявок')).to_have_value('deadline')
                 with app.app_context():
                     assert db.session.get(Ticket, ticket_id).status == 'waiting'
                     assert TicketEvent.query.filter_by(ticket_id=ticket_id).count() == 2

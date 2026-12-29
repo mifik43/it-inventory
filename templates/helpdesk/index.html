@@ -1,5 +1,5 @@
 {% extends 'helpdesk/base.html' %}
-{% from 'helpdesk/fields.html' import badges, priority_select, response, resolution_sla with context %}
+{% from 'helpdesk/fields.html' import badges, priority_select, response, resolution_sla, sort_select with context %}
 {% block title %}Заявки HelpDesk{% endblock %}
 {% block desk_content %}
 <header class="desk-line mb-4">
@@ -21,7 +21,7 @@
 <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Очереди">
     {% for key, info in views.items() %}
     <a class="btn btn-sm {{ 'btn-primary' if key == view else 'btn-outline-secondary' }}"
-       href="{{ url_for('helpdesk.index', view=key, site_id=filters.site_id, device_id=filters.device_id, q=filters.q, priority=filters.priority) }}">{{ info[0] }}</a>
+       href="{{ url_for('helpdesk.index', view=key, site_id=filters.site_id, device_id=filters.device_id, q=filters.q, priority=filters.priority, sort=filters.sort) }}">{{ info[0] }}</a>
     {% endfor %}
 </nav>
 <form method="get" class="row g-2 mb-3">
@@ -48,9 +48,10 @@
             {% endfor %}
         </select>
     </div>
+    <div class="col-sm-auto">{{ sort_select(filters.sort) }}</div>
     <div class="col-sm-auto">
         <button class="btn btn-outline-primary">Найти</button>
-        <a class="btn btn-link" href="{{ url_for('helpdesk.index') }}">Сбросить</a>
+        <a class="btn btn-link" href="{{ url_for('helpdesk.index', site_id=filters.site_id, device_id=filters.device_id) }}">Сбросить</a>
     </div>
 </form>
 <p class="text-muted small" role="status">Найдено заявок · {{ page.total }}</p>

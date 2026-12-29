@@ -37,3 +37,9 @@
 <span class="badge bg-{{ {'new':'primary','in_progress':'info text-dark','waiting':'warning text-dark','resolved':'success','closed':'secondary'}[ticket.status] }}">{{ statuses[ticket.status] }}</span>
 <span class="small {{ 'text-danger fw-bold' if ticket.priority in ['critical','high'] else 'text-muted' }}">{{ priorities[ticket.priority] }}</span>
 {% endmacro %}
+
+{% macro sort_select(value) %}
+<select class="form-select" name="sort" aria-label="Порядок заявок">
+    {% for key, label in sorts.items() %}<option value="{{ key }}" {% if value == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+</select>
+{% endmacro %}

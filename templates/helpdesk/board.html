@@ -1,5 +1,5 @@
 {% extends 'helpdesk/base.html' %}
-{% from 'helpdesk/fields.html' import priority_select, response, resolution_sla with context %}
+{% from 'helpdesk/fields.html' import priority_select, response, resolution_sla, sort_select with context %}
 {% block title %}Канбан · HelpDesk{% endblock %}
 {% block styles %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/helpdesk-board.css') }}">{% endblock %}
 {% block desk_content %}
@@ -34,6 +34,7 @@
             <label><span class="small text-muted">SLA решения</span><select name="sla" class="form-select"><option value="">Любой срок</option>
                 {% for key, label in resolution_labels.items() %}<option value="{{ key }}" {% if filters.sla == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
             </select></label>
+            <label><span class="small text-muted">Порядок</span>{{ sort_select(filters.sort) }}</label>
             <div class="d-flex flex-wrap gap-2 align-items-end"><button class="btn btn-outline-primary" type="submit">Найти</button><a class="btn btn-link" href="{{ url_for('helpdesk.board', site_id=filters.get('site_id'), device_id=filters.get('device_id')) }}">Сбросить</a></div>
         </div>
     </form>

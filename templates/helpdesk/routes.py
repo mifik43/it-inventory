@@ -36,6 +36,7 @@ from templates.base.requirements import get_current_user, get_current_user_permi
 from templates.helpdesk import services
 from templates.helpdesk.applicant import applicant_only
 from templates.helpdesk.files import directory
+from templates.helpdesk.ordering import SORTS, ordering, sort_from
 from templates.helpdesk.scope import (
     OPEN,
     PRIORITIES,
@@ -153,6 +154,7 @@ def index():
     priority = args.get('priority', '')
     status = args.get('status', '')
     sla = args.get('sla', '')
+    sort = sort_from(args)
     site = site_from(args.get('site_id'))
     device = device_from(args.get('device_id'))
     query = visible_tickets()
@@ -189,11 +191,11 @@ def index():
         query = query.filter(sla_filters[sla])
     page = query.filter(views[view][1]).options(
         joinedload(Ticket.organization), joinedload(Ticket.assignee), joinedload(Ticket.site),
-    ).order_by(overdue.desc(), resolution_overdue.desc().nulls_last(), Ticket.updated_at.desc(), Ticket.id.desc()).paginate(
+    ).order_by(*ordering(sort, now)).paginate(
         page=max(1, args.get('page', 1, type=int)), per_page=25, error_out=False)
     unread = set(db.session.scalars(unread_ids().where(TicketEvent.ticket_id.in_([t.id for t in page.items]))))
     return render_template('helpdesk/index.html', page=page, views=views, view=view, unread=unread, site=site,
-                           device=device, filters={'q': term, 'priority': priority, 'status': status, 'sla': sla,
+                           device=device, sorts=SORTS, filters={'q': term, 'priority': priority, 'status': status, 'sla': sla, 'sort': sort,
                                                    'site_id': site.id if site else None,
                                                    'device_id': device.id if device else None})
 

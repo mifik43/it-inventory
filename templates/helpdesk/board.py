@@ -11,12 +11,13 @@ from flask import (
     session,
     url_for,
 )
-from sqlalchemy import and_, case, func
+from sqlalchemy import and_, func
 from sqlalchemy.orm import joinedload
 
 from models import Ticket, TicketEvent, db
 from templates.auth.session_security import browser_csrf_token
 from templates.base.requirements import get_current_user
+from templates.helpdesk.ordering import SORTS, ordering, sort_from
 from templates.helpdesk.scope import (
     OPEN,
     PRIORITIES,
@@ -59,10 +60,11 @@ def filters_for(args, choices):
     priority = args.get('priority', '')
     status = args.get('status', '')
     sla = args.get('sla', '')
+    sort = sort_from(args)
     if (view not in choices or (priority and priority not in PRIORITIES)
             or (status and status not in STATUSES) or (sla and sla not in RESOLUTION_LABELS)):
         abort(400)
-    filters = {'view': view, 'q': args.get('q', '').strip()[:100], 'priority': priority, 'status': status, 'sla': sla}
+    filters = {'view': view, 'q': args.get('q', '').strip()[:100], 'priority': priority, 'status': status, 'sla': sla, 'sort': sort}
     for key in ('site_id', 'device_id'):
         value = args.get(key)
         if value:
@@ -95,9 +97,7 @@ def render_board(site_from, device_from):
     counts = dict(query.with_entities(Ticket.status, func.count(Ticket.id)).group_by(Ticket.status).all())
     columns, rows = [], []
     # Each column has its own bounded page, so large closed histories do not slow down the active queue.
-    priority_order = case({name: i for i, name in enumerate(PRIORITIES)}, value=Ticket.priority, else_=len(PRIORITIES))
-    ordering = (overdue_response(now).desc(), overdue_resolution(now).desc().nulls_last(),
-                priority_order, Ticket.updated_at.desc(), Ticket.id.desc())
+    sort_order = ordering(filters['sort'], now)
     for key, label in STATUSES.items():
         total = counts.get(key, 0)
         pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
@@ -107,7 +107,7 @@ def render_board(site_from, device_from):
             tickets = query.filter(Ticket.status == key).options(
                 joinedload(Ticket.organization), joinedload(Ticket.assignee),
                 joinedload(Ticket.site), joinedload(Ticket.device),
-            ).order_by(*ordering).offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).all()
+            ).order_by(*sort_order).offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).all()
         rows.extend(tickets)
         columns.append({'key': key, 'label': label, 'total': total, 'pages': pages, 'page': page, 'tickets': tickets})
     ids = [row.id for row in rows]
@@ -127,7 +127,7 @@ def render_board(site_from, device_from):
     response = current_app.make_response(render_template(
         'helpdesk/board.html', columns=columns, total=sum(counts.values()), versions=versions,
         allowed_moves=moves, unread=unread, board_views=choices, filters=filters, site=site, device=device,
-        csrf=browser_csrf_token(), board_pages=pages,
+        csrf=browser_csrf_token(), board_pages=pages, sorts=SORTS,
     ))
     response.cache_control.no_store = True
     return response
