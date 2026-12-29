@@ -21,7 +21,10 @@ def todo_app():
         DictLoader({'base/base.html': '{% block content %}{% endblock %}'}),
         app.jinja_loader,
     ])
-    from templates.auth.session_security import enforce_browser_security, browser_csrf_token
+    from templates.auth.session_security import (
+        browser_csrf_token,
+        enforce_browser_security,
+    )
     app.before_request(enforce_browser_security)
     app.jinja_env.globals['browser_action_csrf'] = browser_csrf_token
     app.register_blueprint(bluprint_todo_routes)
