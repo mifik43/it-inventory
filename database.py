@@ -1,5 +1,13 @@
+import os
 import sqlite3
 from werkzeug.security import generate_password_hash
+
+def _initial_admin_password():
+    value = os.environ.get("INITIAL_ADMIN_PASSWORD")
+    if not value or len(value) < 16:
+        raise RuntimeError("Set INITIAL_ADMIN_PASSWORD (at least 16 characters) outside Git before initial admin bootstrap.")
+    return value
+
 
 def get_db():
     conn = sqlite3.connect('it_inventory.db')
@@ -131,18 +139,12 @@ def init_db():
     count = cursor.fetchone()['count']
     
     if count == 0:
-        admin_password = generate_password_hash('REDACTED_FROM_HISTORY')
+        admin_password = generate_password_hash(_initial_admin_password())
         db.execute(
             'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
             ('admin', admin_password, 'admin')
         )
         
-        # Добавляем тестового пользователя
-        user_password = generate_password_hash('REDACTED_FROM_HISTORY')
-        db.execute(
-            'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
-            ('user', user_password, 'user')
-        )
     
         
     
