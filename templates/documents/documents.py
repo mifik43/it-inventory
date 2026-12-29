@@ -13,7 +13,7 @@ from flask import (
     send_file,
     url_for,
 )
-from sqlalchemy import and_, desc, exists, false, func, or_
+from sqlalchemy import and_, case, desc, exists, false, func, or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 from werkzeug.exceptions import HTTPException
@@ -798,10 +798,17 @@ def my_approvals():
     """Документы, ожидающие моего согласования."""
     user = get_current_user()
 
-    steps = current_pending_steps(user).order_by(DocumentApprovalStep.created_at).all()
-
-    return render_template('documents/my_approvals.html', steps=steps,
-                           statuses=DOC_STATUSES)
+    # Preserve the exact pending-step authorization and sequence rules.
+    # Load only one bounded page; eager-load the scalar relationships used in the table.
+    priority = case({'urgent': 0, 'high': 1, 'normal': 2, 'low': 3},
+                    value=Document.priority, else_=4)
+    pagination = list_page(current_pending_steps(user).options(
+        joinedload(DocumentApprovalStep.route).joinedload(DocumentApprovalRoute.document).joinedload(Document.author),
+    ).order_by(DocumentApprovalStep.due_at.asc().nulls_last(), priority,
+               DocumentApprovalStep.created_at.asc().nulls_last(), DocumentApprovalStep.id))
+    return render_template('documents/my_approvals.html', steps=pagination.items,
+                           pagination=pagination, priorities=DOC_PRIORITIES,
+                           now=datetime.now(UTC).replace(tzinfo=None))
 
 
 @bluprint_documents.route('/notifications')

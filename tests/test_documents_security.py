@@ -224,3 +224,72 @@ def test_document_pagination_preserves_selection_filters_and_full_totals(app):
     last = client.get('/documents/?q=PageFixture&per_page=999&page=999999')
     assert 'PageFixture 009' in last.text and 'PageFixture 000' in last.text
     assert 'PageFixture Foreign' not in last.text
+
+
+def test_my_approvals_deadline_queue_is_bounded_and_authorized(app):
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    with app.app_context():
+        def pending(title, due, created, *, org=1, author=1, actor=1, approver=2, earlier=False):
+            doc = Document(title=title, author_id=author, organization_id=org,
+                           status='on_approval', priority='urgent' if title == 'Первые сроки' else 'normal')
+            db.session.add(doc)
+            db.session.flush()
+            route = DocumentApprovalRoute(document_id=doc.id, created_by=actor, status='active')
+            db.session.add(route)
+            db.session.flush()
+            if earlier:
+                db.session.add(DocumentApprovalStep(route_id=route.id, order_index=0,
+                    approver_id=3, status='pending', created_at=created, due_at=due))
+            db.session.add(DocumentApprovalStep(route_id=route.id, order_index=1 if earlier else 0,
+                approver_id=approver, status='pending', created_at=created, due_at=due))
+        for i in range(26):
+            pending(f'Очередь {i:02d}', now + timedelta(days=i+1), now - timedelta(days=30-i))
+        pending('Первые сроки', now - timedelta(hours=1), now)
+        pending('Без указанного срока', None, now - timedelta(days=40))
+        pending('Чужая организация', now - timedelta(days=1), now, org=2, author=4, actor=4)
+        pending('Мой документ', now - timedelta(days=1), now, author=2)
+        pending('Мой маршрут', now - timedelta(days=1), now, actor=2)
+        pending('Следующий шаг', now - timedelta(days=1), now, earlier=True)
+        pending('Другой согласующий', now - timedelta(days=1), now, approver=3)
+        db.session.commit()
+    client = login(app, 2)
+    path = '/documents/my-approvals'
+    from sqlalchemy import event
+
+    statements = []
+    with app.app_context():
+        engine = db.engine
+
+    def track(_connection, _cursor, statement, _parameters, _context, _executemany):
+        if 'FROM doc_approval_' in statement or 'FROM documents' in statement:
+            statements.append(statement)
+
+    event.listen(engine, 'before_cursor_execute', track)
+    try:
+        first = client.get(path)
+    finally:
+        event.remove(engine, 'before_cursor_execute', track)
+    # The paginated queue must not issue an additional SELECT for each document/route.
+    assert 1 <= len(statements) <= 5, len(statements)
+    assert first.status_code == 200 and 'Всего: 28' in first.text
+    assert 'Первые сроки' in first.text and 'Очередь 00' in first.text
+    assert first.text.index('Первые сроки') < first.text.index('Очередь 00')
+    assert 'Очередь 23' in first.text and 'Очередь 24' not in first.text
+    assert 'Без указанного срока' not in first.text and 'page=2' in first.text
+    assert 'Просрочено' in first.text and 'Срочный' in first.text and 'UTC' in first.text
+    for hidden in ('Чужая организация', 'Мой документ', 'Мой маршрут', 'Следующий шаг', 'Другой согласующий'):
+        assert hidden not in first.text
+    second = client.get(path + '?page=2&per_page=25')
+    assert second.status_code == 200 and 'Всего: 28' in second.text
+    assert 'Очередь 24' in second.text and 'Очередь 25' in second.text
+    assert 'Без указанного срока' in second.text and 'Очередь 00' not in second.text
+    assert 'page=1' in second.text and 'per_page=25' in second.text
+    assert 'Без указанного срока' in client.get(path + '?page=999999').text
+    assert 'Без указанного срока' in client.get(path + '?per_page=50').text
+    assert login(app, 7).get(path).status_code == 403
+    assert login(app, 6).get(path).status_code == 403
+    assert client.post(path).status_code == 405
+    with app.app_context():
+        assert DocumentApprovalStep.query.filter_by(status='pending').count() == 34

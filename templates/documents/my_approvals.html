@@ -1,4 +1,5 @@
 {% extends "base/base.html" %}
+{% from "base/list_pagination.html" import controls, size_selector %}
 
 {% block title %}Мои согласования{% endblock %}
 
@@ -7,13 +8,20 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h1><i class="bi bi-inbox me-2"></i>Документы, ожидающие моего согласования</h1>
-            <p class="text-muted mb-0">Всего: {{ steps|length }}</p>
+            <p class="text-muted mb-0">Всего: {{ pagination.total }}</p>
         </div>
         <a href="{{ url_for('documents.index') }}" class="btn btn-secondary">
             <i class="bi bi-arrow-left"></i> К документам
         </a>
     </div>
 
+    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+        <p class="small text-muted mb-0">Сначала задачи с ближайшим сроком, затем без срока. Все даты в UTC.</p>
+        <form method="get" action="{{ url_for('documents.my_approvals') }}" class="d-flex gap-2 align-items-center" aria-label="Размер страницы согласований">
+            {{ size_selector(pagination.per_page) }}
+            <button type="submit" class="btn btn-outline-primary btn-sm">Применить</button>
+        </form>
+    </div>
     {% if steps %}
     <div class="card shadow">
         <div class="card-body">
@@ -25,7 +33,8 @@
                             <th>Шаг</th>
                             <th>Автор</th>
                             <th>Приоритет</th>
-                            <th>Дата</th>
+                            <th>Срок (UTC)</th>
+                            <th>Шаг создан (UTC)</th>
                             <th></th>
                         </tr>
                     </thead>
@@ -42,8 +51,15 @@
                                 <span class="badge bg-warning">{{ step.order_index + 1 }}-й шаг</span>
                             </td>
                             <td>{{ step.route.document.author.username }}</td>
-                            <td>{{ step.route.document.priority }}</td>
-                            <td><small>{{ step.created_at.strftime('%d.%m.%Y %H:%M') }}</small></td>
+                            <td>{% set priority = priorities.get(step.route.document.priority, priorities['normal']) %}
+                                <span class="badge bg-{{ priority.color }}">{{ priority.label }}</span>
+                            </td>
+                            <td>{% if step.due_at %}
+                                {% if step.due_at < now %}<span class="badge bg-danger">Просрочено</span><br>{% endif %}
+                                <time datetime="{{ step.due_at.isoformat() }}Z">{{ step.due_at.strftime('%d.%m.%Y %H:%M') }}</time>
+                                {% else %}<span class="text-muted">Не назначен</span>{% endif %}
+                            </td>
+                            <td><small>{{ step.created_at.strftime('%d.%m.%Y %H:%M') if step.created_at else '—' }}</small></td>
                             <td>
                                 <a href="{{ url_for('documents.view', doc_id=step.route.document.id) }}"
                                    class="btn btn-sm btn-primary">
@@ -55,6 +71,7 @@
                     </tbody>
                 </table>
             </div>
+            {{ controls(pagination, 'documents.my_approvals', {'per_page': pagination.per_page}, 'Согласования') }}
         </div>
     </div>
     {% else %}
