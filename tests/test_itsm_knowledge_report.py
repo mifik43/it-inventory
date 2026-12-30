@@ -18,13 +18,14 @@ from models import (
     Role,
     Site,
     Ticket,
+    TicketEvent,
     User,
     UserRole,
     db,
 )
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.itsm.knowledge import itsm_knowledge_bp
-from templates.itsm.models import HelpdeskSolution
+from templates.itsm.models import HelpdeskSolution, HelpdeskSolutionReuse
 from templates.itsm.report import itsm_report_bp, report_period
 from templates.roles.permissions import Permissions as P
 from tests.test_helpdesk import app as helpdesk_app  # noqa: F401
@@ -264,3 +265,140 @@ def test_author_with_approval_right_cannot_publish_own_solution(app):
     assert combined.post(card + '/approve', data={'csrf_token': csrf(combined), 'version': 1, 'confirmed': 'yes'}).status_code == 403
     assert reviewer.get(card).status_code == 200
     assert reviewer.post(card + '/approve', data={'csrf_token': csrf(reviewer), 'version': 1, 'confirmed': 'yes'}).status_code == 303
+
+
+def seed_linked_solutions(app):
+    """Use actual create/approval/reuse routes and realistic closed ticket events."""
+    with app.app_context():
+        source, target, alternate = ticket(1), ticket(1), ticket(1)
+        for tid in (source, target, alternate):
+            row = db.session.get(Ticket, tid)
+            db.session.add(TicketEvent(ticket_id=tid, author_id=2, created_at=row.closed_at,
+                                       changes='Synthetic closed event'))
+        role = Role(name='itsm-readonly-staff', permissions=Permission.query.filter(
+            Permission.name.in_(['helpdesk_manage', 'itsm_knowledge_read'])).all())
+        db.session.add_all([role, User(id=11, organization_id=1, username='solution-reader',
+                                      password_hash='unused', is_active=True)])
+        db.session.flush()
+        db.session.add(UserRole(user_id=11, role_id=role.id))
+        db.session.commit()
+    author, reviewer = login(app, 2), login(app, 10)
+    paths = []
+    for tid, title in ((source, 'Printer roller solution'), (alternate, 'Printer cable solution')):
+        assert author.get(ROOT + f'from-ticket/{tid}').status_code == 200
+        result = author.post(ROOT + f'from-ticket/{tid}', data=fields(author, title=title))
+        assert result.status_code == 303
+        assert reviewer.get(result.location).status_code == 200
+        assert reviewer.post(result.location+'/approve', data={'csrf_token': csrf(reviewer), 'version': 1,
+                                                                'confirmed': 'yes'}).status_code == 303
+        paths.append(result.location)
+    return author, reviewer, source, target, paths[0], paths[1]
+
+
+def revise_solution(author, reviewer, path):
+    assert author.get(path+'/edit').status_code == 200
+    updated = author.post(path+'/edit', data=fields(author, version=2, title='Network routing remedy',
+                                                   keywords='network route cable'))
+    assert updated.status_code == 303
+
+
+def test_ticket_card_uses_current_solution_link_and_exact_reconfirmation(app):
+    author, reviewer, source, target, path, alternate = seed_linked_solutions(app)
+    target_page = f'/helpdesk/{target}'
+    target_chat = f'/helpdesk/chats/{target}'
+    source_page = f'/helpdesk/{source}'
+    action = path+f'/reuse/{target}'
+    other = alternate+f'/reuse/{target}'
+    create = ROOT+f'from-ticket/{target}'
+    html = author.get(target_page).text
+    assert f'action="{action}"' in html and f'action="{other}"' in html and f'href="{create}"' in html
+    assert author.post(action, data={'csrf_token':csrf(author), 'version':2, 'confirmed':'yes'}).status_code == 303
+    # The current link is already confirmed; no forbidden create or alternate
+    # reuse actions should be offered in either entry point.
+    for view in (target_page, target_chat):
+        html = author.get(view).text
+        assert f'href="{path}"' in html
+        assert 'Подтверждённое решение по заявке' in html
+        assert f'href="{create}"' not in html
+        assert f'action="{action}"' not in html and f'action="{other}"' not in html
+    html = author.get(source_page).text
+    assert 'Собственное решение по заявке' in html and f'href="{path}"' in html
+    assert f'action="{alternate}/reuse/{source}"' not in html
+    assert f'href="{ROOT}from-ticket/{source}"' not in html
+
+    # A new draft is not reusable, even for an old link. Ordinary read-only
+    # staff must not see its title or ID until independently approved.
+    revise_solution(author, reviewer, path)
+    html = author.get(target_page).text
+    assert 'Network routing remedy' in html and 'Повторное подтверждение пока недоступно' in html
+    assert f'action="{action}"' not in html and f'action="{other}"' not in html
+    reader_html = login(app, 11).get(target_page).text
+    assert 'Network routing remedy' not in reader_html and f'href="{path}"' not in reader_html
+    assert 'Повторное подтверждение пока недоступно' not in reader_html
+    assert reviewer.get(path).status_code == 200
+    assert reviewer.post(path+'/approve', data={'csrf_token':csrf(reviewer), 'version':3,
+                                               'confirmed':'yes'}).status_code == 303
+    # The revised solution no longer matches the original title at all.
+    # The exact existing link must nevertheless be actionable again.
+    for view in (target_page, target_chat):
+        html = author.get(view).text
+        assert 'Network routing remedy' in html and 'Повторно подтвердить связь' in html
+        assert f'action="{action}"' in html and f'action="{other}"' not in html
+        assert f'href="{create}"' not in html
+    assert author.post(action, data={'csrf_token':csrf(author), 'version':2, 'confirmed':'yes'}).status_code == 409
+    assert author.post(action, data={'csrf_token':csrf(author), 'version':4, 'confirmed':'yes'}).status_code == 303
+    assert 'Подтверждённое решение по заявке' in author.get(target_page).text
+    reader_html = login(app, 11).get(target_page).text
+    assert 'Подтверждённое решение по заявке' in reader_html and f'href="{path}"' in reader_html
+    assert f'action="{action}"' not in reader_html
+    # The target can subsequently close again; the old verification loses
+    # its validity even when the solution's approved revision is unchanged.
+    with app.app_context():
+        db.session.get(Ticket, target).closed_at += timedelta(minutes=10)
+        db.session.commit()
+    assert 'Повторно подтвердить связь' in author.get(target_page).text
+    assert author.post(action, data={'csrf_token':csrf(author), 'version':4, 'confirmed':'yes'}).status_code == 303
+    assert 'Подтверждённое решение по заявке' in author.get(target_page).text
+    assert login(app, 3).get(target_page).status_code == 404
+    with app.app_context():
+        record = HelpdeskSolutionReuse.query.one()
+        assert record.ticket_id == target and record.solution_version == 4
+        assert HelpdeskSolution.query.count() == 2
+
+
+def test_ticket_solution_handoff_keeps_foreign_or_invalid_links_out_of_actions(app):
+    author, _, source, target, path, _ = seed_linked_solutions(app)
+    assert author.get(f'/helpdesk/{target}').status_code == 200
+    assert author.post(path + f'/reuse/{target}', data={'csrf_token':csrf(author), 'version':2,
+                                                      'confirmed':'yes'}).status_code == 303
+    with app.app_context():
+        db.session.get(Ticket, target).organization_id = 2
+        fresh_foreign = ticket(2)
+        db.session.commit()
+    other = login(app, 4, 2)
+    assert other.get(ROOT+f'from-ticket/{fresh_foreign}').status_code == 200
+    result = other.get(f'/helpdesk/{target}')
+    assert result.status_code == 200
+    assert 'Printer roller solution' not in result.text and f'href="{path}"' not in result.text
+    assert f'href="{ROOT}from-ticket/{target}"' not in result.text
+    assert other.post(ROOT+f'from-ticket/{target}', data=fields(other)).status_code == 409
+    with app.app_context():
+        db.session.get(Ticket, source).organization_id = 2
+        db.session.commit()
+    foreign_source = other.get(f'/helpdesk/{source}').text
+    assert 'Printer roller solution' not in foreign_source and f'href="{path}"' not in foreign_source
+    assert f'href="{ROOT}from-ticket/{source}"' not in foreign_source
+    assert other.post(ROOT+f'from-ticket/{source}', data=fields(other)).status_code == 409
+    with app.app_context():
+        invalid = ticket(1)
+        invalid_row = db.session.get(Ticket, invalid)
+        invalid_row.resolved_at = None
+        db.session.add(TicketEvent(ticket_id=invalid, author_id=2, created_at=invalid_row.closed_at))
+        db.session.commit()
+    html = author.get(f'/helpdesk/{invalid}').text
+    assert f'href="{ROOT}from-ticket/{invalid}"' not in html
+    assert f'/reuse/{invalid}"' not in html
+    assert author.get(ROOT+f'from-ticket/{invalid}').status_code == 409
+    with app.app_context():
+        assert HelpdeskSolutionReuse.query.count() == 1
+        assert HelpdeskSolution.query.count() == 2

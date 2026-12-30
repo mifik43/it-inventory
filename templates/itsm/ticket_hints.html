@@ -1,19 +1,39 @@
 {# Include only from a scoped HelpDesk card/chat. No applicant-facing suggestions. #}
 {% if itsm_knowledge_available is defined and itsm_knowledge_available() %}
 {% set hints = itsm_ticket_hints(ticket) %}
-{% if hints.solutions or hints.can_write %}
+{% if hints.solutions or hints.can_create or hints.linked or hints.link_unavailable %}
 <section class="card p-3 my-3" aria-label="База решений ITSM">
   <h2 class="h6">База решений</h2>
+  {% if hints.linked %}
+    {% set current = hints.linked %}
+    <p class="mb-2 text-break">
+      <strong>{{ 'Собственное решение по заявке' if current.own else 'Подтверждённое решение по заявке' if current.current else 'Связанное решение по заявке' }}:</strong>
+      <a href="{{ url_for('itsm_knowledge.detail', solution_id=current.row.id) }}">{{ current.row.title }}</a>
+    </p>
+    {% if current.own and not current.approved %}<p class="small text-muted">Эта редакция пока не имеет действующей проверки.</p>
+    {% elif not current.own and not current.current %}
+      {% if current.can_reconfirm %}
+        <p class="small text-warning-emphasis mb-1">Требуется повторная проверка этой связи.</p>
+        <form method="post" action="{{ url_for('itsm_knowledge.reuse', solution_id=current.row.id, ticket_id=ticket.id) }}" class="my-2">
+          <input type="hidden" name="csrf_token" value="{{ hints.csrf }}"><input type="hidden" name="version" value="{{ current.row.version }}">
+          <label><input type="checkbox" name="confirmed" value="yes" required> Проверил, что именно этот способ устранил проблему</label>
+          <button class="btn btn-sm btn-outline-success">Повторно подтвердить связь</button>
+        </form>
+      {% else %}<p class="small text-muted mb-2">Повторное подтверждение пока недоступно.</p>{% endif %}
+    {% endif %}
+  {% elif hints.link_unavailable %}
+    <p class="small text-muted mb-2">Существующая связь сейчас недоступна. Новое решение из этой заявки создать нельзя.</p>
+  {% endif %}
   {% if hints.solutions %}
     <p class="small text-muted mb-1">Возможные совпадения по ключевым словам. Проверьте применимость, это не автоматическое заключение.</p>
     <ul class="mb-2">{% for row in hints.solutions %}<li><a href="{{ url_for('itsm_knowledge.detail', solution_id=row.id) }}">{{ row.title }}</a>
-      {% if hints.can_write %}<form method="post" action="{{ url_for('itsm_knowledge.reuse', solution_id=row.id, ticket_id=ticket.id) }}" class="my-2">
+      {% if hints.can_create %}<form method="post" action="{{ url_for('itsm_knowledge.reuse', solution_id=row.id, ticket_id=ticket.id) }}" class="my-2">
         <input type="hidden" name="csrf_token" value="{{ hints.csrf }}"><input type="hidden" name="version" value="{{ row.version }}">
         <label><input type="checkbox" name="confirmed" value="yes" required> Проверил, что именно этот способ устранил проблему</label>
         <button class="btn btn-sm btn-outline-success">Связать с решением</button>
       </form>{% endif %}</li>{% endfor %}</ul>
   {% endif %}
-  {% if hints.can_write %}<a href="{{ url_for('itsm_knowledge.create', ticket_id=ticket.id) }}">Подготовить проверяемое решение по закрытой заявке</a>{% endif %}
+  {% if hints.can_create %}<a href="{{ url_for('itsm_knowledge.create', ticket_id=ticket.id) }}">Подготовить проверяемое решение по закрытой заявке</a>{% endif %}
 </section>
 {% endif %}
 {% endif %}

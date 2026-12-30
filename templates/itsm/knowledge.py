@@ -125,10 +125,41 @@ def find_solutions(organization_id, text, *, exclude_ticket=None, limit=5):
 def ticket_hints(ticket):
     if not available() or ticket.organization_id not in scope_ids():
         return {}
-    # Do not copy ticket prose into the solution or persist the lexical query.
-    return {'solutions': find_solutions(ticket.organization_id, ticket.title, exclude_ticket=ticket.id),
-            'can_write': has_right(MANAGE) and ticket.status == 'closed' and bool(ticket.closed_at),
-            'csrf': browser_csrf_token() if has_right(MANAGE) else None}
+    # The unique relation belongs to the already visible ticket. Inspect only
+    # references when checking for a conflict, never another organization's
+    # solution content. Its title and revision require the same scope/published
+    # policy as the solution detail page.
+    own = HelpdeskSolution.query.filter_by(source_ticket_id=ticket.id).with_entities(
+        HelpdeskSolution.id, HelpdeskSolution.organization_id).first()
+    reuse = HelpdeskSolutionReuse.query.filter_by(ticket_id=ticket.id).with_entities(
+        HelpdeskSolutionReuse.solution_id, HelpdeskSolutionReuse.organization_id,
+        HelpdeskSolutionReuse.solution_version, HelpdeskSolutionReuse.verified_closed_at).first() if not own else None
+    ref = own or reuse
+    manage = has_right(MANAGE)
+    moderates = _moderates()
+    closed = _valid_closure(ticket)
+    linked = None
+    if ref and ref.organization_id == ticket.organization_id:
+        ident = own.id if own else reuse.solution_id
+        query = _query({ticket.organization_id}).filter(HelpdeskSolution.id == ident)
+        row = (query if moderates else _verified(query)).options(load_only(
+            HelpdeskSolution.id, HelpdeskSolution.title, HelpdeskSolution.status, HelpdeskSolution.version)).first()
+        if row:
+            approved = not moderates or _verified(query).with_entities(HelpdeskSolution.id).first() is not None
+            current = bool(reuse and approved and closed and reuse.solution_version == row.version
+                           and reuse.verified_closed_at == ticket.closed_at)
+            linked = {'row': row, 'own': bool(own), 'approved': approved, 'current': current,
+                      'can_reconfirm': bool(reuse and manage and closed and approved and not current)}
+    # Suggestions remain reference-only once a ticket is linked. A stale
+    # existing relation is available for explicit reconfirmation regardless
+    # of whether its new approved title still matches the lexical search.
+    solutions = find_solutions(ticket.organization_id, ticket.title, exclude_ticket=ticket.id)
+    if linked:
+        solutions = [row for row in solutions if row.id != linked['row'].id]
+    can_create = manage and closed and not ref
+    return {'solutions': solutions, 'linked': linked, 'link_unavailable': bool(ref and moderates and not linked),
+            'can_create': can_create,
+            'csrf': browser_csrf_token() if can_create or (linked and linked['can_reconfirm']) else None}
 
 
 @itsm_knowledge_bp.app_context_processor
@@ -149,9 +180,13 @@ def _source(ticket_id, *, lock=False):
     return query.first_or_404()
 
 
+def _valid_closure(ticket):
+    return bool(ticket.status == 'closed' and ticket.closed_at is not None and ticket.resolved_at is not None
+                and ticket.created_at <= ticket.resolved_at <= ticket.closed_at <= utcnow())
+
+
 def _closed(ticket):
-    if (ticket.status != 'closed' or ticket.closed_at is None or ticket.resolved_at is None
-            or not ticket.created_at <= ticket.resolved_at <= ticket.closed_at <= utcnow()):
+    if not _valid_closure(ticket):
         abort(409, description='Нужна фактически закрытая заявка. После возврата в работу одобрение нужно повторить.')
 
 
@@ -256,9 +291,13 @@ def create(ticket_id):
     existing = _query({ticket.organization_id}).filter(HelpdeskSolution.source_ticket_id == ticket.id).first()
     if existing:
         return redirect(url_for('itsm_knowledge.detail', solution_id=existing.id), 303)
-    reuse = HelpdeskSolutionReuse.query.filter_by(ticket_id=ticket.id, organization_id=ticket.organization_id).first()
-    if reuse:
-        abort(409, description='Заявка уже связана с имеющимся решением. Повторно подтвердите связь в карточке заявки.')
+    # The uniqueness rule also covers historical references after a ticket's
+    # organization changes. Do not create a second relation or reveal its owner.
+    existing_ref = HelpdeskSolution.query.filter_by(source_ticket_id=ticket.id).with_entities(
+        HelpdeskSolution.id).first()
+    reuse = HelpdeskSolutionReuse.query.filter_by(ticket_id=ticket.id).with_entities(HelpdeskSolutionReuse.id).first()
+    if existing_ref or reuse:
+        abort(409, description='У заявки уже существует решение или связь. Откройте карточку заявки.')
     if request.method == 'GET':
         return private_template('itsm/knowledge_form.html', row=None, ticket_id=ticket.id, csrf=browser_csrf_token())
     user = get_current_user()
