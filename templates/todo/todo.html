@@ -1,6 +1,9 @@
 {% extends "base/base.html" %}
 
 {% from 'base/list_pagination.html' import controls, size_selector %}
+{% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/todo-list.css') }}">
+{% endblock %}
 {% block content %}
 <div class="container-fluid">
     <div class="row">
@@ -128,8 +131,8 @@
             </div>
 
             <!-- Список задач -->
-            <div class="card shadow">
-                <div class="card-header py-3 d-flex justify-content-between align-items-center">
+            <div class="card shadow todo-list">
+                <div class="card-header py-3 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                     <h6 class="m-0 font-weight-bold text-primary">
                         Список задач 
                         <span class="badge bg-primary ms-2">{{ total_tasks }}</span>
@@ -143,31 +146,31 @@
                 <div class="card-body">
                     {% if todos %}
                     <div class="table-responsive">
-                        <table class="table table-striped table-hover">
-                            <thead>
-                                <tr>
-                                    <th width="5%"></th>
-                                    <th>Название</th>
-                                    <th>Статус</th>
-                                    <th>Приоритет</th>
-                                    <th>Организация</th>
-                                    <th>Начало задачи</th>
-                                    <th>Срок выполнения</th>
-                                    <th>Дата создания</th>
-                                    {% if can_status %}<th>Действия</th>{% endif %}
+                        <table class="table table-striped table-hover todo-table" role="table">
+                            <thead role="rowgroup">
+                                <tr role="row">
+                                    <th scope="col" role="columnheader" width="5%"><span class="visually-hidden">Состояние</span></th>
+                                    <th scope="col" role="columnheader">Название</th>
+                                    <th scope="col" role="columnheader">Статус</th>
+                                    <th scope="col" role="columnheader">Приоритет</th>
+                                    <th scope="col" role="columnheader">Организация</th>
+                                    <th scope="col" role="columnheader">Начало задачи</th>
+                                    <th scope="col" role="columnheader">Срок выполнения</th>
+                                    <th scope="col" role="columnheader">Дата создания</th>
+                                    {% if can_status %}<th scope="col" role="columnheader">Действия</th>{% endif %}
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody role="rowgroup">
                                 {% for task in todos %}
-                                <tr class="{% if task.is_completed %}table-success{% endif %}">
-                                    <td class="text-center">
+                                <tr role="row" class="{% if task.is_completed %}table-success{% endif %}">
+                                    <td role="cell" class="text-center todo-marker">
                                         {% if task.is_completed %}
                                             <i class="bi bi-check-circle-fill text-success" title="Задача выполнена"></i>
                                         {% else %}
                                             <i class="bi bi-circle text-muted" title="Задача активна"></i>
                                         {% endif %}
                                     </td>
-                                    <td>
+                                    <td role="cell" class="todo-title">
                                         <div class="d-flex align-items-start">
                                             <div>
                                                 <strong class="{% if task.is_completed %}text-decoration-line-through text-muted{% endif %}">
@@ -187,7 +190,8 @@
                                             </div>
                                         </div>
                                     </td>
-                                    <td>
+                                    <td role="cell">
+                                        <span class="todo-field-label" aria-hidden="true">Статус</span>
                                         <span class="badge 
                                             {% if task.status == 'новая' %}bg-secondary
                                             {% elif task.status == 'в работе' %}bg-primary
@@ -196,7 +200,8 @@
                                             {{ task.status }}
                                         </span>
                                     </td>
-                                    <td>
+                                    <td role="cell">
+                                        <span class="todo-field-label" aria-hidden="true">Приоритет</span>
                                         <span class="badge 
                                             {% if task.priority == 'низкий' %}bg-success
                                             {% elif task.priority == 'средний' %}bg-info
@@ -205,14 +210,16 @@
                                             {{ task.priority }}
                                         </span>
                                     </td>
-                                    <td>
+                                    <td role="cell" class="todo-wide">
+                                        <span class="todo-field-label" aria-hidden="true">Организация</span>
                                         {{ task.organization.name if task.organization else 'Не указана' }}
                                         {% for site in sites_by_record.get(task.id, []) %}
                                         <a class="d-block small" href="{{ url_for('sites.detail', site_id=site.id, _anchor='todo') }}">{{ site.name }}</a>
                                         {% endfor %}
                                     </td>
-                                    <td>{{ task.start_date.strftime('%d.%m.%Y') if task.start_date else '—' }}</td>
-                                    <td>
+                                    <td role="cell"><span class="todo-field-label" aria-hidden="true">Начало задачи</span>{{ task.start_date.strftime('%d.%m.%Y') if task.start_date else '—' }}</td>
+                                    <td role="cell">
+                                        <span class="todo-field-label" aria-hidden="true">Срок выполнения</span>
                                         {% if task.due_date and task.due_date < today and not task.is_completed %}
                                             <span class="text-danger" title="Просрочено">
                                                 <i class="bi bi-exclamation-triangle"></i> {{ task.due_date.strftime('%d.%m.%Y') }}
@@ -223,27 +230,27 @@
                                             <span class="text-muted">Не указан</span>
                                         {% endif %}
                                     </td>
-                                    <td>{{ task.created_at.strftime('%d.%m.%Y') if task.created_at else '—' }}</td>
+                                    <td role="cell"><span class="todo-field-label" aria-hidden="true">Дата создания</span>{{ task.created_at.strftime('%d.%m.%Y') if task.created_at else '—' }}</td>
                                     {% if can_status %}
-                                    <td>
-                                        {% if can_manage or task.id in assigned_ids %}<div class="d-flex gap-1">
+                                    <td role="cell" class="todo-wide">
+                                        {% if can_manage or task.id in assigned_ids %}<div class="d-flex gap-1 todo-actions">
                                             {% if task.is_completed %}
                                             <form method="post" action="{{ url_for('todo.reopen_todo', todo_id=task.id, page=pagination.page, **list_params) }}">
                                                 {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
-                                                <button class="btn btn-sm btn-outline-warning" title="Вернуть в работу"><i class="bi bi-arrow-counterclockwise"></i></button>
+                                                <button class="btn btn-sm btn-outline-warning" title="Вернуть в работу" aria-label="Вернуть в работу"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span class="todo-action-label">Вернуть</span></button>
                                             </form>
                                             {% else %}
                                             <form method="post" action="{{ url_for('todo.complete_todo', todo_id=task.id, page=pagination.page, **list_params) }}">
                                                 {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
-                                                <button class="btn btn-sm btn-outline-success" title="Отметить как выполненную"><i class="bi bi-check-lg"></i></button>
+                                                <button class="btn btn-sm btn-outline-success" title="Отметить как выполненную" aria-label="Отметить как выполненную"><i class="bi bi-check-lg" aria-hidden="true"></i><span class="todo-action-label">Готово</span></button>
                                             </form>
                                             {% endif %}
-                                            {% if can_manage %}<a href="{{ url_for('todo.edit_todo', todo_id=task.id) }}" class="btn btn-sm btn-outline-primary" title="Редактировать">
-                                                <i class="bi bi-pencil"></i>
+                                            {% if can_manage %}<a href="{{ url_for('todo.edit_todo', todo_id=task.id) }}" class="btn btn-sm btn-outline-primary" title="Редактировать" aria-label="Редактировать">
+                                                <i class="bi bi-pencil" aria-hidden="true"></i><span class="todo-action-label">Править</span>
                                             </a>
                                             <form method="post" action="{{ url_for('todo.delete_todo', todo_id=task.id, page=pagination.page, **list_params) }}" onsubmit="return confirm('Удалить задачу?')">
                                                 {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
-                                                <button class="btn btn-sm btn-outline-danger" title="Удалить"><i class="bi bi-trash"></i></button>
+                                                <button class="btn btn-sm btn-outline-danger" title="Удалить" aria-label="Удалить"><i class="bi bi-trash" aria-hidden="true"></i><span class="todo-action-label">Удалить</span></button>
                                             </form>{% endif %}
                                         </div>{% endif %}
                                     </td>

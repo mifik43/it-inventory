@@ -1,0 +1,93 @@
+/* One task table for all viewports: no duplicated forms, links or data. */
+.todo-title {
+    overflow-wrap: anywhere;
+}
+.todo-title .d-flex > div {
+    min-width: 0;
+}
+.todo-field-label,
+.todo-action-label {
+    display: none;
+}
+
+@media (max-width: 767.98px) {
+    .todo-list > .card-body {
+        padding: .65rem;
+    }
+    .todo-list .table-responsive {
+        overflow: visible;
+    }
+    .todo-table,
+    .todo-table tbody {
+        display: block;
+        width: 100%;
+        min-width: 0;
+    }
+    /* Preserve headers for assistive technology while hiding them visually. */
+    .todo-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+    }
+    .todo-table tbody > tr {
+        position: relative;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: .35rem;
+        margin-block-end: .75rem;
+        padding: .55rem;
+        border: 1px solid var(--border-color);
+        border-radius: var(--surface-radius);
+        min-width: 0;
+    }
+    .todo-table tbody > tr.table-success {
+        border-color: var(--bs-success);
+    }
+    .todo-table tbody > tr > td {
+        display: block;
+        min-width: 0;
+        border: 0;
+        padding: .3rem;
+        overflow-wrap: anywhere;
+        background-color: transparent !important;
+        box-shadow: none !important;
+    }
+    .todo-table .todo-title,
+    .todo-table .todo-wide {
+        grid-column: 1 / -1;
+    }
+    .todo-table .todo-title {
+        padding-inline-end: 1.65rem;
+    }
+    .todo-table .todo-marker {
+        position: absolute;
+        inset-inline-end: .55rem;
+        inset-block-start: .55rem;
+    }
+    .todo-field-label {
+        display: block;
+        color: var(--text-muted);
+        font-size: .75rem;
+        font-weight: 600;
+    }
+    .todo-table .badge {
+        white-space: normal;
+    }
+    .todo-actions {
+        flex-wrap: wrap;
+    }
+    .todo-actions .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: .3rem;
+        min-width: 44px;
+        min-height: 44px;
+        white-space: normal;
+    }
+    .todo-action-label {
+        display: inline;
+    }
+}
