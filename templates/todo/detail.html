@@ -2,14 +2,14 @@
 {% from 'base/list_pagination.html' import controls %}
 {% block content %}
 <div class="container-fluid">
-    <a class="btn btn-link px-0" href="{{ url_for('todo.todo', show_completed='true') }}">← К списку задач</a>
+    <a class="btn btn-link px-0" href="{{ url_for('todo.todo', **(list_context or {'show_completed': 'true'})) }}">← К списку задач</a>
     <div class="card shadow-sm mb-3">
         <div class="card-body">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <h1 class="h3 text-break mb-2">{{ task.title }}</h1>
                 {% if can_manage %}<a class="btn btn-outline-primary" href="{{ url_for('todo.edit_todo', todo_id=task.id) }}">Редактировать</a>{% endif %}
             </div>
-            {% if can_status %}<form class="mb-2" method="post" action="{{ url_for('todo.reopen_todo' if task.is_completed else 'todo.complete_todo', todo_id=task.id) }}">
+            {% if can_status %}<form class="mb-2" method="post" action="{{ url_for('todo.reopen_todo' if task.is_completed else 'todo.complete_todo', todo_id=task.id, **list_context) }}">
                 {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
                 <button class="btn btn-sm {{ 'btn-outline-warning' if task.is_completed else 'btn-outline-success' }}">{{ 'Вернуть в работу' if task.is_completed else 'Отметить выполненной' }}</button>
             </form>{% endif %}
@@ -29,7 +29,7 @@
     <section class="card shadow-sm" id="comments">
         <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-chat-dots"></i><h2 class="h5 mb-0">Комментарии</h2><span class="badge text-bg-secondary">{{ comments.total }}</span></div>
         <div class="card-body">
-            <form method="post" action="{{ url_for('todo.detail', todo_id=task.id) }}" class="mb-4">
+            <form method="post" action="{{ url_for('todo.detail', todo_id=task.id, **detail_params) }}" class="mb-4">
                 {% if browser_action_csrf is defined %}<input type="hidden" name="csrf_token" value="{{ browser_action_csrf() }}">{% endif %}
                 <label for="body" class="form-label">Добавить комментарий</label>
                 <textarea class="form-control" id="body" name="body" rows="3" required maxlength="5000">{{ request.form.get('body', '') }}</textarea>
@@ -47,7 +47,7 @@
                 </div>
             </article>
             {% else %}<p class="text-muted mb-0">Комментариев пока нет.</p>{% endfor %}
-            {{ controls(comments, 'todo.detail', {'todo_id': task.id, '_anchor': 'comments'}, 'Комментарии') }}
+            {{ controls(comments, 'todo.detail', dict(detail_params, todo_id=task.id, _anchor='comments'), 'Комментарии') }}
         </div>
     </section>
     {% else %}<div class="alert alert-secondary">Переписка доступна автору задачи и администраторам с правом управления задачами.</div>{% endif %}

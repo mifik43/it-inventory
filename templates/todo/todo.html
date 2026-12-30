@@ -174,9 +174,9 @@
                                         <div class="d-flex align-items-start">
                                             <div>
                                                 <strong class="{% if task.is_completed %}text-decoration-line-through text-muted{% endif %}">
-                                                    <a href="{{ url_for('todo.detail', todo_id=task.id) }}">{{ task.title }}</a>
+                                                    <a href="{{ url_for('todo.detail', todo_id=task.id, **detail_params) }}">{{ task.title }}</a>
                                                 </strong>
-                                                {% if task.id in comment_counts %}<a class="badge text-bg-info text-decoration-none" href="{{ url_for('todo.detail', todo_id=task.id, _anchor='comments') }}"><i class="bi bi-chat-dots"></i> {{ comment_counts[task.id] }}</a>{% endif %}
+                                                {% if task.id in comment_counts %}<a class="badge text-bg-info text-decoration-none" href="{{ url_for('todo.detail', todo_id=task.id, _anchor='comments', **detail_params) }}"><i class="bi bi-chat-dots"></i> {{ comment_counts[task.id] }}</a>{% endif %}
                                                 {% if task.creator %}<br><small class="text-muted">Автор: {{ task.creator.display_name }}</small>{% endif %}
                                                 {% if task.description %}
                                                     <br><small class="text-muted">{{ task.description[:100] }}{% if task.description|length > 100 %}...{% endif %}</small>

@@ -72,6 +72,31 @@ def _return_to_list():
                    page=max(1, min(100000, args.get('page', 1, type=int))))
 
 
+def _detail_list_context(args):
+    # List page and comment page are distinct. Carry only the list controls
+    # that the task listing understands; never carry a caller-supplied URL.
+    keys = ('deadline', 'q', 'status', 'priority', 'show_completed', 'per_page', 'page')
+    if not any('list_' + key in args for key in keys):
+        return {}
+    deadline = args.get('list_deadline', '')
+    status = args.get('list_status', '').strip()
+    priority = args.get('list_priority', '').strip()
+    size = args.get('list_per_page', 25, type=int)
+    return {
+        'deadline': deadline if deadline in DEADLINES else '',
+        'q': args.get('list_q', '').strip()[:100],
+        'status': status if status in STATUSES else '',
+        'priority': priority if priority in PRIORITIES else '',
+        'show_completed': 'true' if args.get('list_show_completed', '').lower() == 'true' else 'false',
+        'per_page': size if size in PAGE_SIZES else 25,
+        'page': max(1, min(100000, args.get('list_page', 1, type=int))),
+    }
+
+
+def _detail_params(list_context):
+    return {'list_' + key: value for key, value in list_context.items()}
+
+
 def _assigned_query(user_id):
     return RecurringTaskOccurrence.query.filter_by(assignee_id=user_id).join(
         Todo, and_(Todo.id == RecurringTaskOccurrence.todo_id,
@@ -177,6 +202,7 @@ def todo():
         show_completed=show_completed, all_tasks_total=total, all_tasks_completed=completed,
         search_query=term, today=today, status_filter=status_filter, priority_filter=priority_filter,
         deadline_filter=deadline, deadlines=DEADLINES, deadline_counts=deadline_counts, list_params=list_params,
+        detail_params=_detail_params(dict(list_params, page=pagination.page)),
         statuses=STATUSES, priorities=PRIORITIES,
         sites_by_record=sites_for_records('todo', pagination.items),
         can_manage=Permissions.todo_manage in rights,
@@ -369,6 +395,8 @@ def detail(todo_id):
         query = query.options(joinedload(Todo.creator), joinedload(Todo.organization)).with_for_update(read=True, of=Todo)
     task = query.first_or_404()
     can_comment = _can_comment(task)
+    list_context = _detail_list_context(request.args)
+    detail_params = _detail_params(list_context)
     if request.method == 'POST':
         # No writes from a read-only role, nor from a different task author.
         if not can_comment:
@@ -379,12 +407,13 @@ def detail(todo_id):
         else:
             db.session.add(TodoComment(todo_id=task.id, author_id=get_current_user().id, body=body))
             if _commit('Комментарий добавлен.'):
-                return redirect(url_for('todo.detail', todo_id=task.id) + '#comments')
+                return redirect(url_for('todo.detail', todo_id=task.id, _anchor='comments', **detail_params))
     comments = list_page(TodoComment.query.filter_by(todo_id=task.id)
                          .options(joinedload(TodoComment.author))
                          .order_by(TodoComment.created_at.desc(), TodoComment.id.desc())) if can_comment else None
     occurrence = RecurringTaskOccurrence.query.filter_by(todo_id=task.id, organization_id=task.organization_id).first()
     responsible = occurrence.assignee.display_name if occurrence and occurrence.assignee and occurrence.assignee.organization_id == task.organization_id else None
     return render_template('todo/detail.html', task=task, comments=comments, can_comment=can_comment, responsible=responsible,
+                           list_context=list_context, detail_params=detail_params,
                            can_status=Permissions.todo_manage in get_current_user_permissions() or _is_assigned(task),
                            can_manage=Permissions.todo_manage in get_current_user_permissions())

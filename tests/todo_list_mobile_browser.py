@@ -75,7 +75,7 @@ def main():
                     response = page.goto(url + '/todo?q=маршрутизатор&show_completed=true')
                     assert response.status == 200
                     expect(page.get_by_role('heading', name='Задачи IT-отдела')).to_be_visible()
-                    link = page.locator(f'a[href="/todo/{task_id}"]')
+                    link = page.locator(f'a[href^="/todo/{task_id}?"]:not(.badge)')
                     expect(link).to_have_count(1)
                     row = link.locator('xpath=ancestor::tr')
                     if width == 390:

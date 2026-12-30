@@ -194,6 +194,7 @@ jobs:
           python tests/document_approvals_browser.py
           python tests/todo_edit_browser.py
           python tests/todo_list_mobile_browser.py
+          python tests/todo_list_context_browser.py
           python tests/helpdesk_stale_reply_browser.py
           python tests/itsm_knowledge_browser.py
           python tests/changes_asset_search_browser.py
