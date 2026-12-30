@@ -16,7 +16,7 @@
                     {% endfor %}
                 </select>
                 {% else %}
-                <input type="text" class="form-control" value="{{ current_organization.name if current_organization else 'Организация не назначена' }}" readonly>
+                <input type="text" class="form-control" id="organization_id" value="{{ provider_organization.name if provider_organization else 'Организация не назначена' }}" readonly>
                 {% endif %}
             </div>
             <div class="row">

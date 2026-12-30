@@ -10,6 +10,23 @@
     {% if user_admin_link %}<div class="mt-2"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('users.edit_user', user_id=row.employee_id) }}">Открыть защищённое редактирование пользователя</a></div>{% endif %}
     {% if warehouse_link %}<div class="mt-2"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('warehouse.index', employee_id=row.employee_id) }}">Открыть склад / оборудование</a></div>{% endif %}
   </div>
+  {% if blockers is not none %}
+  <section class="card card-body mb-3" aria-label="Оборудование для сверки">
+    <h3 class="h5">Оборудование для сверки исходной организации</h3>
+    <p class="small text-muted">Это текущие данные {{ row.organization.name }}: складские выдачи и совпадения имени в карточках техники. Совпадение имени само по себе не доказывает выдачу. Проверьте записи в карточках склада; возврат или исправление учёта выполняются вручную.</p>
+    {% if blockers %}
+    <ul class="list-group list-group-flush">
+      {% for item in blockers %}
+      <li class="list-group-item px-0 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <a class="text-break fw-semibold" href="{{ url_for('warehouse.device', device_id=item.id) }}">{{ item.name }} · № {{ item.id }}</a>
+        <span class="small text-muted text-break">{{ item.status }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if more_blockers %}<p class="small text-muted mt-2 mb-0">Показаны первые 25 позиций. После сверки и ручного исправления обновите страницу для остальных.</p>{% endif %}
+    {% else %}<p class="small mb-0">По текущим данным исходной организации препятствий нет. Окончательная проверка выполняется при подтверждении или завершении.</p>{% endif %}
+  </section>
+  {% endif %}
   <div class="alert alert-info">Шаги подтверждаются по порядку. Внешние действия не выполняются автоматически; указывайте только номер акта или заявки, без паролей, ключей и иных секретов. Встроенные проверки не подтверждают внешние системы.</div>
   <div class="card mb-3"><div class="card-body"><h3 class="h5">Чек-лист</h3>
     {% for step in row.steps %}

@@ -182,10 +182,13 @@ jobs:
           python tests/dashboard_preferences_browser.py
           python tests/device_bulk_browser.py
           python tests/device_form_recovery_browser.py
+          python tests/availability_agent_browser.py
+          python tests/lifecycle_warehouse_browser.py
           python tests/browser_system_health.py
           python tests/org_observer_browser.py
           python tests/provider_kkm_sync_browser.py
           python tests/provider_form_save_failure_browser.py
+          python tests/provider_child_ownership_browser.py
           python tests/news_browser_smoke.py
           python tests/cmdb_browser.py
           python tests/document_approvals_browser.py
@@ -201,6 +204,7 @@ jobs:
           python tests/purchase_receipts_browser.py
           python tests/asset_prevention_browser.py
           python tests/support_chat_browser.py
+          python tests/helpdesk_attachment_retry_browser.py
           python tests/applicant_portal_browser.py
           python tests/marketing_browser.py
           python tests/publication_browser.py

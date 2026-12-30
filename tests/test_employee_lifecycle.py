@@ -141,7 +141,9 @@ def test_offboarding_verifies_protected_operations(app, admin):
         db.session.commit()
         ver = StockMovement.query.one().id
     assert confirm(admin, path, 1, 'source_assets', evidence_no=51).status_code == 409
+    assert 'href="/warehouse/devices/1"' in admin.get(path).text
     assert post(admin, '/warehouse/devices/1', action='return', version=ver).status_code == 302
+    assert 'href="/warehouse/devices/1"' not in admin.get(path).text
     assert confirm(admin, path, 1, 'source_assets', evidence_no=51).status_code == 302
     assert confirm(admin, path, 2, 'external_revoke', evidence_no=52).status_code == 302
     assert confirm(admin, path, 3, 'roles_clear').status_code == 409
@@ -153,6 +155,122 @@ def test_offboarding_verifies_protected_operations(app, admin):
         target = db.session.get(User, 3)
         assert not target.is_active and target.password_hash == 'unused'
         assert LoginSession.query.filter_by(user_id=3).count() == 0
+
+
+def test_legacy_source_blocker_handoff_and_manual_return(app, admin):
+    path = create(admin, kind='offboarding').location
+    with app.app_context():
+        source = db.session.get(Device, 1)
+        source.assigned_to = 'reader'
+        source.status = 'В использовании'
+        # Identical legacy label in a different organization is never evidence
+        # of a source asset and must not be exposed in this case.
+        db.session.get(Device, 2).assigned_to = 'reader'
+        db.session.commit()
+    assert confirm(admin, path, 1, 'source_assets', evidence_no=51).status_code == 409
+    # The existing employee filter cannot find this untracked legacy item;
+    # the lifecycle's exact verification scope must make it reachable.
+    assert 'Router1' not in admin.get('/warehouse/?employee_id=3').text
+    html = admin.get(path).text
+    assert 'href="/warehouse/devices/1"' in html and 'Router1' in html
+    assert 'Router2' not in html and '/warehouse/devices/2' not in html
+    assert 'Оборудование для сверки' in html
+    reader = login(app, 3)
+    assert 'Router1' not in reader.get(path).text
+    assert '/warehouse/devices/1' not in reader.get(path).text
+    with app.app_context():
+        # GET never registers/moves/clears an asset or confirms a step.
+        assert StockMovement.query.count() == 0
+        assert db.session.get(Device, 1).assigned_to == 'reader'
+        assert Case.query.one().version == 1
+    assert post(admin, '/warehouse/devices/1', action='register', version=0).status_code == 302
+    assert confirm(admin, path, 1, 'source_assets', evidence_no=51).status_code == 409
+    assert '/warehouse/devices/1' in admin.get(path).text
+    with app.app_context():
+        version = StockMovement.query.one().id
+    assert post(admin, '/warehouse/devices/1', action='return', version=version).status_code == 302
+    html = admin.get(path).text
+    assert 'href="/warehouse/devices/1"' not in html and 'Router1' not in html
+    assert 'По текущим данным исходной организации препятствий нет' in html
+    assert confirm(admin, path, 1, 'source_assets', evidence_no=51).status_code == 302
+    with app.app_context():
+        assert db.session.get(Device, 2).assigned_to == 'reader'
+        assert StockMovement.query.count() == 2
+
+
+def test_transfer_source_blockers_after_employee_moves_are_not_destination_assets(app, admin):
+    client = login(app, org='all')
+    assert client.get('/employee-lifecycle/').status_code == 200
+    path = create(client, kind='transfer', destination_org_id=2).location
+    assert confirm(client, path, 1, 'source_assets', evidence_no=10).status_code == 302
+    assert confirm(client, path, 2, 'external_revoke', evidence_no=11).status_code == 302
+    assert edit_user(client, active=True).status_code == 302
+    assert confirm(client, path, 3, 'roles_clear').status_code == 302
+    assert edit_user(client, active=True, org=2).status_code == 302
+    assert confirm(client, path, 4, 'moved_org').status_code == 302
+    with app.app_context():
+        # Original case name differs after the account edit. The historical
+        # employee name must still be checked in the source organization.
+        assert Case.query.one().employee_name == 'reader'
+        assert db.session.get(User, 3).display_name != 'reader'
+        db.session.get(Device, 1).assigned_to = 'reader'
+        db.session.get(Device, 1).status = 'В использовании'
+        db.session.get(Device, 2).assigned_to = 'reader'
+        db.session.commit()
+    html = client.get(path).text
+    assert 'href="/warehouse/devices/1"' in html
+    assert 'href="/warehouse/devices/2"' not in html and 'Router2' not in html
+    # Transfer is viewable per selected organization, but its source
+    # inspection requires both selected organizations and management rights.
+    assert 'href="/warehouse/devices/1"' not in admin.get(path).text
+    assert 'href="/warehouse/devices/1"' not in login(app, org=2).get(path).text
+    assert confirm(client, path, 5, 'assets_issued', evidence_no=12, evidence_kind='act').status_code == 302
+    assert confirm(client, path, 6, 'access_review', evidence_no=13).status_code == 302
+    assert confirm(client, path, 7, 'active_account').status_code == 302
+    assert post(client, path, action='complete', version=8, confirm=1).status_code == 409
+    assert 'href="/warehouse/devices/1"' in client.get(path).text
+    assert post(client, '/warehouse/devices/1', action='register', version=0).status_code == 302
+    with app.app_context():
+        version = StockMovement.query.filter_by(device_id=1).one().id
+    assert post(client, '/warehouse/devices/1', action='return', version=version).status_code == 302
+    assert post(client, path, action='complete', version=8, confirm=1).status_code == 302
+    with app.app_context():
+        assert db.session.get(Device, 2).assigned_to == 'reader'
+
+
+def test_source_blockers_require_independent_warehouse_rights(app, admin):
+    with app.app_context():
+        db.session.get(Device, 1).assigned_to = 'owner'
+        db.session.commit()
+    manager = login(app, 7)
+    assert manager.get('/employee-lifecycle/new').status_code == 200
+    path = create(manager, kind='offboarding', employee_id=5, assignee_id=3).location
+    html = manager.get(path).text
+    assert 'Открыть защищённое редактирование пользователя' in html
+    assert 'Router1' not in html and '/warehouse/devices/1' not in html
+    # Admin can inspect the same case through the existing independent scope.
+    assert 'href="/warehouse/devices/1"' in admin.get(path).text
+
+
+def test_source_blockers_list_bounded_without_hiding_next_batch(app, admin):
+    path = create(admin, kind='offboarding').location
+    with app.app_context():
+        db.session.add_all(Device(name=f'Fixture blocking device {i:02d}', organization_id=1,
+                                  type='ПК', location='Office', assigned_to='reader')
+                           for i in range(27))
+        db.session.commit()
+    html = admin.get(path).text
+    assert 'Показаны первые 25 позиций' in html
+    assert 'Fixture blocking device 24' in html and 'Fixture blocking device 25' not in html
+    # A refresh after the two earliest records were manually reconciled
+    # brings the remaining two into the same bounded view.
+    with app.app_context():
+        for i in range(2):
+            Device.query.filter_by(name=f'Fixture blocking device {i:02d}').one().assigned_to = None
+        db.session.commit()
+    html = admin.get(path).text
+    assert 'Fixture blocking device 26' in html
+    assert 'Показаны первые 25 позиций' not in html
 
 
 def test_transfer_both_org_and_actual_destination(app, admin):

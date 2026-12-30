@@ -3,6 +3,7 @@ import hmac
 import re
 import secrets
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from flask import (
     Blueprint,
@@ -45,9 +46,9 @@ from templates.availability.service import (
     utcnow,
 )
 from templates.base.module_registry import is_module_enabled
-from templates.changes.service import deferrals_for
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
+from templates.changes.service import deferrals_for
 from templates.devices.devices import search_devices
 from templates.helpdesk.scope import OPEN, STATUSES, is_staff, visible_tickets
 from templates.helpdesk.sla import resolution_state
@@ -101,9 +102,30 @@ def check_access():
         abort(403)
 
 
+def configured_agent_origin():
+    """Only operator-configured HTTPS origins safe to display in shell examples."""
+    value = current_app.config.get('PUBLIC_ORIGIN')
+    if not isinstance(value, str) or not re.fullmatch(
+            r'https://(?:[a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(?::[0-9]{1,5})?/?',
+            value, re.IGNORECASE | re.ASCII):
+        return None
+    try:
+        url = urlsplit(value)
+        host = url.hostname.rstrip('.')
+        port = url.port
+        if not host or port == 0:
+            return None
+    except (AttributeError, ValueError):
+        return None
+    if ':' in host:
+        host = f'[{host}]'
+    return 'https://' + host + (f':{port}' if port not in (None, 443) else '')
+
+
 @availability_bp.context_processor
 def labels():
     return dict(states=STATES, reasons=REASONS, manage=can_manage(),
+                agent_origin=configured_agent_origin(),
                 can_automate=is_staff() and is_module_enabled('helpdesk'),
                 moscow=lambda t: (t + timedelta(hours=3)).strftime('%d.%m.%Y %H:%M') if t else '—')
 

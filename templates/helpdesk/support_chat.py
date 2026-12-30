@@ -21,6 +21,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from models import Ticket, TicketEvent, db
 from templates.auth.session_security import browser_csrf_token
 from templates.base.requirements import get_current_user
+from templates.helpdesk.files import same_uploaded_files
 from templates.helpdesk.scope import (
     OPEN,
     STATUSES,
@@ -197,8 +198,14 @@ def perform_action(ticket_id):
             abort(400)
         existing = TicketEvent.query.filter_by(chat_request_key=key).first()
         if existing:
-            if existing.ticket_id != ticket.id or existing.author_id != user.id or existing.comment != request.form.get('comment', '').strip():
+            if (existing.ticket_id != ticket.id or existing.author_id != user.id
+                    or existing.changes == 'Заявка создана'
+                    or existing.comment != request.form.get('comment', '').strip()):
                 abort(409)
+            if not same_uploaded_files(existing):
+                db.session.rollback()
+                return answer(ticket_id, 'Вложения отличаются от сохранённого сообщения или оригинал недоступен. '
+                              'Проверьте переписку; для нового сообщения прикрепите нужные файлы заново.', 409)
             return answer(ticket_id, 'Сообщение уже отправлено.', 303)
         if not flags['can_send']:
             db.session.rollback()

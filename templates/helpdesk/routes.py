@@ -35,7 +35,7 @@ from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.helpdesk import services
 from templates.helpdesk.applicant import applicant_only
-from templates.helpdesk.files import directory
+from templates.helpdesk.files import directory, same_uploaded_files
 from templates.helpdesk.ordering import SORTS, ordering, sort_from
 from templates.helpdesk.scope import (
     OPEN,
@@ -293,6 +293,15 @@ def create():
                     or (service and (snapshot.catalog_revision != service['revision']
                                      or snapshot.schema_version != services.SCHEMA_VERSION))):
                 abort(409)
+            # A send-event key is not a request-creation key. Confirm the
+            # original creation event before reading any stored attachment.
+            initial = db.session.scalar(select(TicketEvent.id).where(
+                TicketEvent.ticket_id == candidate.id).order_by(TicketEvent.id).limit(1))
+            if prior.id != initial or prior.changes != 'Заявка создана' or prior.comment is not None:
+                abort(409)
+            if not same_uploaded_files(prior):
+                abort(409, description='Вложения отличаются от ранее созданной заявки или оригинал недоступен. '
+                      'Откройте ранее созданный чат, проверьте заявку и при необходимости отправьте нужные файлы новым сообщением.')
             return redirect(url_for('helpdesk.chats', ticket_id=candidate.id))
     if post:
         try:

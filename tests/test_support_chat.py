@@ -1,8 +1,10 @@
+# ruff: noqa: F811 - pytest imports the existing app fixture by name
 """Support chat honors ticket ownership, organization and assignment."""
 from io import BytesIO
 from uuid import uuid4
 
 from models import Ticket, TicketAttachment, TicketEvent, TicketNotification, db
+from templates.helpdesk.files import directory
 from tests.test_helpdesk import app, login  # noqa: F401
 
 
@@ -105,3 +107,131 @@ def test_staff_form_on_behalf_of_user_and_scope(app):
         assert TicketEvent.query.order_by(TicketEvent.id).first().author_id == 2
     assert user.get(f'/helpdesk/1/files/{file_id}').data == b'fixture'
     assert login(app, 3).get(f'/helpdesk/1/files/{file_id}').status_code == 404
+
+
+def test_message_retry_requires_exact_attachments_and_does_not_duplicate(app):
+    owner = login(app, 1)
+    csrf = token(owner)
+    path = create(owner, csrf).location
+    key = str(uuid4())
+
+    def send(data=None, *, name='evidence.txt', comment='Fixture report'):
+        fields = {'key': key, 'comment': comment}
+        if data is not None:
+            fields['attachments'] = (BytesIO(data), name)
+        return action(owner, path, csrf, 'send', **fields)
+
+    assert send(b'alpha').status_code == 303
+    with app.app_context():
+        event = TicketEvent.query.filter_by(chat_request_key=key).one()
+        attachment = TicketAttachment.query.filter_by(event_id=event.id).one()
+        file_id = attachment.id
+        file_path = directory()/attachment.storage_key
+        before = (TicketEvent.query.count(), TicketNotification.query.count(), TicketAttachment.query.count())
+    assert send(b'alpha').status_code == 303  # exact retry
+    # Name, size and comment are identical, but the actual bytes changed.
+    conflict = send(b'bravo')
+    assert conflict.status_code == 409
+    assert send(None).status_code == 409
+    assert send(b'alpha', name='different.txt').status_code == 409
+    assert action(owner, path, csrf, 'send', key=key, comment='Fixture report',
+                  attachments=[(BytesIO(b'alpha'), 'evidence.txt'), (BytesIO(b'extra'), 'extra.txt')]).status_code == 409
+    assert owner.get(f'/helpdesk/1/files/{file_id}').data == b'alpha'
+    with app.app_context():
+        assert (TicketEvent.query.count(), TicketNotification.query.count(), TicketAttachment.query.count()) == before
+        assert list(directory().iterdir()) == [file_path]
+    # A corrupted original with identical length must not confirm a retry.
+    file_path.write_bytes(b'bravo')
+    assert send(b'alpha').status_code == 409
+    file_path.write_bytes(b'alpha')
+    # An unavailable stored attachment is not a successful retry.
+    file_path.unlink()
+    assert send(b'alpha').status_code == 409
+    with app.app_context():
+        assert (TicketEvent.query.count(), TicketNotification.query.count(), TicketAttachment.query.count()) == before
+        assert not file_path.exists()
+    # Even identical data reachable through a replacement symlink is not the
+    # authorized original file. Never follow it during replay comparison.
+    target = file_path.parent.parent/'synthetic-other-file.txt'
+    target.write_bytes(b'alpha')
+    if hasattr(file_path, 'symlink_to'):
+        try:
+            file_path.symlink_to(target)
+        except OSError:
+            pass  # some Windows environments do not permit symlinks
+        else:
+            assert send(b'alpha').status_code == 409
+            assert target.read_bytes() == b'alpha'
+
+
+def test_ordered_multiple_attachment_replay(app):
+    owner = login(app, 1)
+    csrf = token(owner)
+    path = create(owner, csrf).location
+    key = str(uuid4())
+
+    def send(pairs):
+        return action(owner, path, csrf, 'send', key=key, comment='Fixture files',
+                      attachments=[(BytesIO(data), name) for name, data in pairs])
+
+    first = [('one.txt', b'alpha'), ('two.txt', b'bravo')]
+    assert send(first).status_code == 303
+    assert send(first).status_code == 303
+    assert send(list(reversed(first))).status_code == 409
+    assert send([('one.txt', b'bravo'), ('two.txt', b'alpha')]).status_code == 409
+    with app.app_context():
+        event = TicketEvent.query.filter_by(chat_request_key=key).one()
+        assert [f.filename for f in event.attachments] == ['one.txt', 'two.txt']
+        assert [(directory()/f.storage_key).read_bytes() for f in event.attachments] == [b'alpha', b'bravo']
+        assert TicketAttachment.query.count() == 2
+
+
+def test_creation_retry_requires_exact_attachments_without_duplicate_ticket(app):
+    owner = login(app, 1)
+    csrf = token(owner)
+    key = str(uuid4())
+
+    def request_file(data=None):
+        fields = {'request_key': key, 'title': 'Fixture hardware', 'description': 'Fixture report'}
+        if data is not None:
+            fields['attachments'] = (BytesIO(data), 'report.txt')
+        return create(owner, csrf, **fields)
+
+    first = request_file(b'alpha')
+    assert first.status_code == 302
+    assert request_file(b'alpha').location == first.location
+    assert request_file(b'bravo').status_code == 409
+    assert request_file().status_code == 409
+    with app.app_context():
+        assert Ticket.query.count() == TicketEvent.query.count() == TicketAttachment.query.count() == 1
+        attachment = TicketAttachment.query.one()
+        assert (directory()/attachment.storage_key).read_bytes() == b'alpha'
+
+
+def test_changed_attachment_retry_is_scoped_before_accessing_saved_file(app, monkeypatch):
+    owner, peer = login(app, 1), login(app, 3)
+    csrf, peer_csrf = token(owner), token(peer)
+    first, second = create(owner, csrf).location, create(peer, peer_csrf).location
+    key = str(uuid4())
+    assert action(owner, first, csrf, 'send', key=key, comment='same',
+                  attachments=(BytesIO(b'alpha'), 'evidence.txt')).status_code == 303
+    # Same key from another owner/ticket returns the existing generic conflict,
+    # never reading a stored file or disclosing whether it matched.
+    def forbidden_read(*_):
+        raise AssertionError('Attachment comparison must not be reached for a foreign ticket, author or operation.')
+
+    monkeypatch.setattr('templates.helpdesk.support_chat.same_uploaded_files', forbidden_read)
+    monkeypatch.setattr('templates.helpdesk.routes.same_uploaded_files', forbidden_read)
+    assert action(peer, second, peer_csrf, 'send', key=key, comment='same',
+                  attachments=(BytesIO(b'alpha'), 'evidence.txt')).status_code == 409
+    assert action(peer, first, peer_csrf, 'send', key=key, comment='same',
+                  attachments=(BytesIO(b'alpha'), 'evidence.txt')).status_code == 404
+    foreign = login(app, 4, org=2)
+    assert action(foreign, first, token(foreign), 'send', key=key, comment='same',
+                  attachments=(BytesIO(b'alpha'), 'evidence.txt')).status_code == 404
+    # A message key is not a request-creation key, even within the same
+    # owner's same visible ticket and matching initial title/description.
+    assert create(owner, csrf, request_key=key,
+                  attachments=(BytesIO(b'alpha'), 'evidence.txt')).status_code == 409
+    with app.app_context():
+        assert TicketAttachment.query.count() == 1 and TicketEvent.query.filter_by(chat_request_key=key).count() == 1

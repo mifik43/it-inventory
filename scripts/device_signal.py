@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Send one availability signal, optionally with a local computer inventory."""
 import argparse
-from http.client import HTTPSConnection, HTTPException
-from ipaddress import ip_address, ip_network
+import getpass
 import json
-from pathlib import Path
+import os
 import platform
 import re
 import socket
 import time
+import warnings
+from http.client import HTTPException, HTTPSConnection
+from ipaddress import ip_address, ip_network
+from pathlib import Path
 from urllib.parse import urlsplit
 
 
@@ -139,14 +142,66 @@ def confirmed_tcp_state(host, port, network):
     return tcp_state(host, port, network)
 
 
-def send_signal(origin, token_file, state, *, inventory=False):
-    url = urlsplit(origin)
-    if (url.scheme != 'https' or not url.hostname or url.username is not None or url.port == 0
-            or url.path not in ('', '/') or url.query or url.fragment):
-        raise ValueError('Укажите HTTPS-адрес сайта без пути и параметров.')
-    token = token_file.read_text(encoding='utf-8-sig').strip()
+def save_token_file(token_file):
+    """Prompt without echo and create a private file, never overwrite a path."""
+    if os.path.lexists(token_file):
+        raise ValueError('Файл токена уже существует. Выберите новое имя; существующий файл не изменён.')
+    try:
+        # getpass can fall back to echoing input without a real console.
+        # Treat that warning as an error before any secret is read.
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', getpass.GetPassWarning)
+            token = getpass.getpass('Вставьте токен устройства (ввод скрыт), затем Enter: ').strip()
+    except (getpass.GetPassWarning, EOFError, KeyboardInterrupt):
+        raise ValueError('Нужен интерактивный терминал со скрытым вводом. Файл не создан.') from None
     if not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
-        raise ValueError('Проверьте файл токена.')
+        raise ValueError('Токен должен состоять из 43 символов. Файл не создан.')
+    try:
+        # Exclusive create also rejects symlinks, including dangling links.
+        fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise ValueError('Файл токена уже существует. Выберите новое имя; существующий файл не изменён.') from None
+    except OSError:
+        raise ValueError('Не удалось создать файл токена. Проверьте папку и права записи.') from None
+    try:
+        with os.fdopen(fd, 'w', encoding='ascii') as target:
+            # POSIX only; on Windows the file inherits the directory ACL.
+            if hasattr(os, 'fchmod'):
+                os.fchmod(target.fileno(), 0o600)
+            target.write(token + '\n')
+    except OSError:
+        raise ValueError('Не удалось записать файл токена полностью. Проверьте диск и выберите новое имя файла.') from None
+
+
+def signal_credentials(origin, token_file):
+    """Validate local setup before a TCP attempt, inventory read or HTTPS POST."""
+    try:
+        url = urlsplit(origin)
+        port = url.port
+        if (url.scheme != 'https' or not url.hostname or url.username is not None
+                or url.password is not None or port == 0
+                or url.path not in ('', '/') or url.query or url.fragment):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError('Укажите доверенный HTTPS-адрес сайта без пути и параметров; замените адрес из примера.') from None
+    try:
+        token = token_file.read_text(encoding='utf-8-sig').strip()
+    except FileNotFoundError:
+        raise ValueError('Файл токена не найден. Сначала выполните python3 device_signal.py --save-token device.token (где device.token — нужный путь), '
+                         'или укажите путь к существующему файлу. Не передавайте сам токен в командной строке.') from None
+    except (OSError, UnicodeError):
+        raise ValueError('Не удалось прочитать файл токена. Проверьте путь, права чтения и формат UTF-8.') from None
+    if not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
+        raise ValueError('Проверьте файл токена: в нём должен быть только токен этого устройства.')
+    return url, token
+
+
+def send_signal(origin, token_file, state, *, inventory=False):
+    url, token = signal_credentials(origin, token_file)
+    send_prepared_signal(url, token, state, inventory=inventory)
+
+
+def send_prepared_signal(url, token, state, *, inventory=False):
     payload = {'state': state}
     if inventory:
         if state != 'up':
@@ -163,24 +218,40 @@ def send_signal(origin, token_file, state, *, inventory=False):
         connection.close()
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Отправить один сигнал доступности устройства.')
-    parser.add_argument('origin', help='HTTPS-адрес IT Inventory')
-    parser.add_argument('token_file', type=Path, help='Файл с токеном устройства')
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Отправить один сигнал доступности устройства или создать файл токена.')
+    parser.add_argument('--save-token', type=Path, metavar='FILE', help='Создать новый файл токена со скрытым вводом; не отправляет сигнал')
+    parser.add_argument('origin', nargs='?', help='HTTPS-адрес IT Inventory')
+    parser.add_argument('token_file', type=Path, nargs='?', help='Файл с токеном устройства')
     parser.add_argument('state', choices=['up', 'down'], nargs='?', default='up')
     parser.add_argument('--inventory', action='store_true', help='Передать характеристики компьютера вместе с up')
     parser.add_argument('--tcp-host', help='Один числовой IP контролируемого устройства')
     parser.add_argument('--tcp-port', type=int, help='TCP-порт сервиса')
     parser.add_argument('--network', help='Разрешённая подсеть CIDR, например 192.0.2.0/24')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         probe = (args.tcp_host, args.tcp_port, args.network)
+        if args.save_token is not None:
+            if args.origin is not None or args.token_file is not None or args.inventory or any(value is not None for value in probe):
+                parser.error('--save-token используется отдельно, без адреса, состояния и параметров проверки.')
+            save_token_file(args.save_token)
+            print('Файл токена создан. Используйте его путь в команде агента. Сигнал не отправлялся.')
+            return
+        if args.origin is None or args.token_file is None:
+            parser.error('Укажите HTTPS-адрес и путь к файлу токена или используйте --save-token FILE.')
+        if any(value is not None for value in probe) and (
+                any(value is None for value in probe) or args.inventory or args.state != 'up'):
+            raise ValueError('TCP: задайте все три параметра, без --inventory и состояния down.')
+        url, token = signal_credentials(args.origin, args.token_file)
         if any(value is not None for value in probe):
-            if any(value is None for value in probe) or args.inventory or args.state != 'up':
-                raise ValueError('TCP: задайте все три параметра, без --inventory и состояния down.')
             state = confirmed_tcp_state(*probe)
         else:
             state = args.state
-        send_signal(args.origin, args.token_file, state, inventory=args.inventory)
+        send_prepared_signal(url, token, state, inventory=args.inventory)
     except (OSError, ValueError, HTTPException) as exc:
-        parser.exit(1, f'Сигнал не отправлен. {exc}\n')
+        message = 'Файл токена не удалось сохранить' if args.save_token is not None else 'Сигнал не отправлен'
+        parser.exit(1, f'{message}. {exc}\n')
+
+
+if __name__ == '__main__':
+    main()

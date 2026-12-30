@@ -3,7 +3,7 @@
 {% block content %}
 <section class="card p-4">
     <h1 class="h4 text-break">{{ device.name }} · Подключение источника</h1>
-    <p>Сохраните токен в защищённом хранилище агента. Он показан один раз и действует только для этого устройства.</p>
+    <p>Токен показан один раз и действует только для этого устройства. Сохраните его по инструкции ниже, не отправляйте в чат или снимки экрана.</p>
     <code class="p-3 border rounded text-break user-select-all" id="monitor-token">{{ secret }}</code>
     {% include 'availability/agent.html' %}
     <h2 class="h6 mt-4">Отправка сигналов по HTTPS</h2>

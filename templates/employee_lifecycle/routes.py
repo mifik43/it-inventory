@@ -5,7 +5,7 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import lazyload
 
-from models import Organization, User, db
+from models import Device, Organization, User, db
 from templates.auth import admin_scope as access
 from templates.auth.session_security import browser_csrf_token
 from templates.base.module_registry import is_module_enabled
@@ -23,6 +23,7 @@ from templates.employee_lifecycle.workflow import (
     STATES,
     STEPS,
     TEMPLATES,
+    source_assets,
     verify,
     verify_closure,
 )
@@ -219,11 +220,22 @@ def detail(case_id):
     owners = User.query.filter(User.organization_id.in_(orgs(row)), User.is_active.is_(True),
                                User.id != row.employee_id).order_by(User.username, User.id).limit(1000).all() if can_act else []
     next_step = next((s for s in row.steps if s.state == 'pending'), None)
+    warehouse_link = (can_act and {'warehouse_read', 'devices_read'}.issubset(names())
+                      and is_module_enabled('warehouse') and is_module_enabled('devices')
+                      and row.organization_id in scope()[0])
+    blockers, more_blockers = None, False
+    if warehouse_link and row.state == 'active' and row.kind in ('offboarding', 'transfer'):
+        # The generic employee warehouse list follows the current organization
+        # and issued movement IDs. That can omit legacy assignments and old
+        # organization equipment after a transfer. Reuse the exact machine
+        # check instead, within the already authorized source scope.
+        rows = (source_assets(row, target, names()).with_entities(Device.id, Device.name, Device.status)
+                .order_by(Device.name, Device.id).limit(26).all())
+        blockers, more_blockers = rows[:25], len(rows) > 25
     return render_template('employee_lifecycle/detail.html', row=row, can_act=can_act, owners=owners, next_step=next_step,
                            user_admin_link=can_act and is_module_enabled('users') and
                            target.organization_id in scope()[0],
-                           warehouse_link=can_act and {'warehouse_read','devices_read'}.issubset(names()) and
-                           is_module_enabled('warehouse') and is_module_enabled('devices') and row.organization_id in scope()[0])
+                           warehouse_link=warehouse_link, blockers=blockers, more_blockers=more_blockers)
 
 
 @employee_lifecycle_bp.post('/<int:case_id>')

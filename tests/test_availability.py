@@ -73,6 +73,49 @@ def test_monitoring_scope_credentials_and_permissions(app, admin):
     assert signal(app, new).status_code == 401
 
 
+def test_agent_setup_instructions_are_safe_and_mode_specific(app, admin):
+    app.config['PUBLIC_ORIGIN'] = 'https://inventory-fixture.example:8443/'
+    admin.environ_base['HTTP_ORIGIN'] = 'https://inventory-fixture.example:8443'
+    response = configure(admin)
+    secret = key(response)
+    assert 'python3 device_signal.py --save-token device-1.token' in response.text
+    assert 'https://inventory-fixture.example:8443' in response.text
+    assert 'https://inventory.example device.token' not in response.text
+    assert response.text.count(secret) == 1
+    assert '--inventory' in response.text and 'компьютера агента' in response.text
+    detail = admin.get(PATH, headers={'X-Forwarded-Host': 'other.invalid', 'X-Forwarded-Proto': 'https'}).text
+    assert 'other.invalid' not in detail and secret not in detail
+    assert 'https://inventory-fixture.example:8443' in detail
+    # Malformed/unconfigured/HTTP origins never become executable examples or
+    # fall back to request/proxy host. The placeholder is deliberately invalid.
+    for bad in (None, 'http://inventory-fixture.example', "https://evil.invalid' ; x",
+                'https://inventory-fixture.example:0', 'https://user:pass@inventory-fixture.example',
+                'https://inventory-fixture.example/path', 'https://inventory-fixture.example?x=y'):
+        app.config['PUBLIC_ORIGIN'] = bad
+        detail = admin.get(PATH, headers={'X-Forwarded-Host': 'other.invalid'}).text
+        assert 'HTTPS_АДРЕС_САЙТА' in detail and 'доверенный HTTPS-адрес' in detail
+        if bad:
+            assert bad not in detail.replace('https://inventory-fixture.example', '')
+        assert 'other.invalid' not in detail
+    assert 'device_signal.py' not in login(app, 3).get(PATH).text
+    assert login(app, 3).get(ROOT+'device_signal.py').status_code == 403
+    assert admin.get(ROOT+'2').status_code == 404
+
+
+def test_agent_origin_never_uses_request_or_forwarded_host(app):
+    from templates.availability.routes import configured_agent_origin
+
+    with app.test_request_context('/', base_url='https://untrusted.invalid',
+                                  headers={'X-Forwarded-Host': 'proxy.invalid'}):
+        for value, expected in (
+                ('HTTPS://INVENTORY-FIXTURE.EXAMPLE:443/', 'https://inventory-fixture.example'),
+                ('https://[2001:db8::1]:8443/', 'https://[2001:db8::1]:8443'),
+                (None, None), ('https://bad.invalid" ; echo', None),
+                ('https://inventory-fixture.example:99999', None)):
+            app.config['PUBLIC_ORIGIN'] = value
+            assert configured_agent_origin() == expected
+
+
 def test_monitor_outage_helpdesk_recovery_and_deduplication(app, admin):
     admin.post('/sites/1/links/devices', data={'resource_id': 1, 'action': 'link'})
     token = key(configure(admin, auto_ticket='1', minutes=0))

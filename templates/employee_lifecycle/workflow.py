@@ -3,7 +3,7 @@
 from flask import abort
 from sqlalchemy import func, or_, select
 
-from models import Device, LoginSession, StockMovement, UserRole, db
+from models import Device, LoginSession, StockMovement, UserRole
 from templates.base.module_registry import is_module_enabled
 from templates.employee_lifecycle.models import utcnow
 from templates.roles.permissions import Permissions as P
@@ -33,18 +33,24 @@ def warehouse_permissions(rights):
             is_module_enabled('warehouse') and is_module_enabled('devices')):
         abort(403, description='Для проверки оборудования нужны просмотр склада и устройств.')
 
-def asset_clear(case, employee, rights):
+def source_assets(case, employee, rights):
+    """The same source-organization evidence for verification and navigation."""
     warehouse_permissions(rights)
-    # The latest warehouse event identifies the holder; legacy assigned_to is checked too.
+    # The latest warehouse event identifies the holder; legacy assigned_to
+    # is also checked, including the employee's name on the original case.
     latest = select(func.max(StockMovement.id)).where(
         StockMovement.organization_id == case.organization_id, StockMovement.device_id.is_not(None),
     ).group_by(StockMovement.device_id)
     issued = select(StockMovement.device_id).where(
         StockMovement.id.in_(latest), StockMovement.employee_id == employee.id)
-    if db.session.execute(select(Device.id).where(
+    return Device.query.filter(
         Device.organization_id == case.organization_id,
         or_(Device.id.in_(issued), Device.assigned_to.in_([case.employee_name, employee.display_name, employee.username])),
-    ).limit(1)).first():
+    )
+
+
+def asset_clear(case, employee, rights):
+    if source_assets(case, employee, rights).with_entities(Device.id).limit(1).first():
         abort(409, description='Осталось оборудование, закреплённое за сотрудником. Оформите возврат или исправьте учёт через склад.')
 
 

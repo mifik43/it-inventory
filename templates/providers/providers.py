@@ -77,7 +77,7 @@ def _read_provider_form(form):
     }
 
 
-def _provider_organization_id(form):
+def _provider_organization_id(form, *, existing_organization_id=None):
     """Только супер-админ может назначить провайдера без организации/чужой орг."""
     user = get_current_user()
     if not is_provider_superadmin(user):
@@ -85,7 +85,11 @@ def _provider_organization_id(form):
         if not allowed:
             raise ValueError('Назначьте пользователю организацию для работы с провайдерами')
         requested = (form.get('organization_id') or '').strip()
-        organization_id = _parse_organization_id(requested) if requested else user.organization_id
+        # The non-global edit form has no organization field. An ordinary
+        # edit of a visible child record must preserve its actual owner;
+        # only creation defaults to the current user's own organization.
+        default_org = existing_organization_id if existing_organization_id is not None else user.organization_id
+        organization_id = _parse_organization_id(requested) if requested else default_org
         if organization_id not in allowed:
             raise ValueError('Выбрана организация, недоступная пользователю')
         return organization_id
@@ -242,14 +246,14 @@ def _submitted_provider_form(data):
 
 def _provider_form_error(data, *, provider_id=None, message, status=200):
     db.session.rollback()
-    if provider_id is not None:
-        _get_visible_provider_or_404(provider_id)
+    existing = _get_visible_provider_or_404(provider_id) if provider_id is not None else None
     flash(message, 'error')
     submitted = _submitted_provider_form(data)
     if provider_id is None:
         return render_template('providers/add_provider.html', form_data=submitted,
                                **_provider_form_context()), status
     return render_template('providers/edit_provider.html', provider=submitted,
+                           provider_organization=existing.organization,
                            lk_password_decrypted='', **_provider_form_context()), status
 
 
@@ -352,7 +356,13 @@ def add_provider():
 def edit_provider(provider_id):
     _require_provider_organization()
     logger.info(f'Редактирование провайдера: id={provider_id}')
-    provider = _get_visible_provider_or_404(provider_id)
+    if request.method == 'POST':
+        # Resolve the current scoped owner under the row lock before applying
+        # the form, including concurrent intentional organization changes.
+        provider = (_visible_providers_query().filter(Provider.id == provider_id)
+                    .populate_existing().with_for_update().first_or_404())
+    else:
+        provider = _get_visible_provider_or_404(provider_id)
 
     if request.method == 'POST':
         data = _read_provider_form(request.form)
@@ -373,7 +383,7 @@ def edit_provider(provider_id):
         # Validate organization before mutating any record. A missing new password
         # preserves the encrypted password already stored with the provider.
         try:
-            organization_id = _provider_organization_id(request.form)
+            organization_id = _provider_organization_id(request.form, existing_organization_id=provider.organization_id)
         except ValueError as e:
             return _provider_form_error(data, provider_id=provider_id, message=str(e))
         try:
@@ -425,6 +435,7 @@ def edit_provider(provider_id):
 
     return render_template('providers/edit_provider.html',
                            provider=provider,
+                           provider_organization=provider.organization,
                            **_provider_form_context(),
                            lk_password_decrypted=lk_password_decrypted)
 
