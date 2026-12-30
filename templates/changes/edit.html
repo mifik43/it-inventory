@@ -5,12 +5,14 @@
 <h1 class="h3 mt-2 mb-1">{{ 'Редактировать черновик' if change else 'Новое изменение' }}</h1>
 <p class="text-muted">{{ organization.name }} · время UTC, а не время браузера.</p>
 <div class="alert alert-info">Автоматические заявки могут быть отложены только по выбранным активам, после независимого согласования и фактического старта работ в пределах окна. Наблюдения и аварии остаются в журнале. Изменение само не выполняет работы.</div>
-<form method="get" class="row g-2 mb-3">
-    <div class="col-md-6"><input class="form-control" name="q" value="{{ q }}" maxlength="100" placeholder="Поиск доступных активов" aria-label="Поиск активов перед заполнением"></div>
+<form method="get" id="change-asset-search" class="row g-2 mb-3">
+    <div class="col-md-6"><input class="form-control" name="q" value="{{ q }}" maxlength="100" placeholder="Поиск доступных активов" aria-label="Поиск активов"></div>
     <div class="col-auto"><button class="btn btn-outline-secondary">Найти активы</button></div>
-    <div class="col-auto text-muted small align-self-center">До 300 результатов каждого типа. Ищите перед заполнением формы.</div>
+    <div class="col-auto text-muted small align-self-center">До 300 результатов каждого типа.</div>
+    <p id="change-asset-search-status" class="small text-muted mb-0" role="status" aria-live="polite"></p>
+    <noscript><p class="small text-warning mb-0">Без JavaScript поиск перезагружает страницу. Ищите активы до заполнения формы.</p></noscript>
 </form>
-<form method="post" class="card p-3 p-md-4">
+<form method="post" id="change-plan" data-organization="{{ organization.id }}" data-revision="{{ change.revision if change else '' }}" class="card p-3 p-md-4">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     {% if change %}<input type="hidden" name="revision" value="{{ change.revision }}">{% endif %}
     <div class="row g-3">
@@ -25,9 +27,13 @@
         <div class="col-md-6"><label class="form-label" for="assets">Обслуживаемые активы (1–50, Ctrl/Cmd или Shift для нескольких)</label>
             {% set selected = [] %}{% if change %}{% for asset in change.assets %}{% set _ = selected.append(asset.kind ~ ':' ~ asset.resource_id) %}{% endfor %}{% endif %}
             <select class="form-select" id="assets" name="assets" size="9" multiple required>{% for key, label in assets.items() %}<option value="{{ key }}" {% if key in selected %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-            {% if not assets %}<p class="small text-warning mt-1">Нет доступных активов. Проверьте права, модули и привязки.</p>{% endif %}
+            <p id="change-assets-empty" class="small text-warning mt-1" {% if assets %}hidden{% endif %}>Нет доступных активов. Проверьте поиск, права, модули и привязки.</p>
         </div>
     </div>
     <div class="mt-3"><button class="btn btn-primary">Сохранить черновик</button></div>
 </form>
+{% endblock %}
+
+{% block scripts %}
+<script defer src="{{ url_for('static', filename='js/change-asset-search.js') }}"></script>
 {% endblock %}
