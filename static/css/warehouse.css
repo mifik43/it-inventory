@@ -7,3 +7,7 @@
 .stock-row:hover, .stock-row:focus-visible { background: var(--bg-hover); }
 .stock-note { white-space: pre-wrap; }
 @media (max-width: 840px) { .stock-row { grid-template-columns: minmax(0, 1fr); } .stock-row .text-end { text-align: left !important; } }
+
+@media (max-width: 767.98px) {
+    .stock-scope-exit, .stock-person-filters .btn { min-height: 44px; display: inline-flex; align-items: center; }
+}

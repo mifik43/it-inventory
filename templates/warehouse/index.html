@@ -2,8 +2,13 @@
 {% from 'warehouse/fields.html' import balance, pagination %}
 {% block warehouse_content %}
 {% set devices = tab == 'devices' %}
-{% if holder %}<h2 class="h5">Выдано сотруднику · {{ holder.display_name }} ({{ holder.username }})</h2>{% endif %}
-<form method="get" class="row g-2 mb-3">
+{% if holder %}
+<div class="stock-line mb-3">
+    <h2 class="h5 mb-0">Выдано сотруднику · {{ holder.display_name }} ({{ holder.username }})</h2>
+    <a class="btn btn-outline-secondary stock-scope-exit" href="{{ url_for('warehouse.index', tab='devices') }}">Вся техника склада</a>
+</div>
+{% endif %}
+<form method="get" class="row g-2 mb-3{% if holder %} stock-person-filters{% endif %}">
     {% if holder %}<input type="hidden" name="employee_id" value="{{ holder.id }}">{% endif %}
     <input type="hidden" name="tab" value="{{ tab }}">
     <div class="col-md">
@@ -22,7 +27,7 @@
     </div>
     <div class="col-auto">
         <button class="btn btn-outline-primary">Найти</button>
-        <a class="btn btn-link" href="{{ url_for('warehouse.index', tab=tab) }}">Сбросить</a>
+        <a class="btn btn-link" href="{{ url_for('warehouse.index', tab=tab, employee_id=holder.id if holder else none) }}">Сбросить</a>
     </div>
 </form>
 <p class="text-muted small" role="status">Найдено позиций · {{ page.total }}

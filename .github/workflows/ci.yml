@@ -185,6 +185,7 @@ jobs:
           python tests/device_form_recovery_browser.py
           python tests/availability_agent_browser.py
           python tests/lifecycle_warehouse_browser.py
+          python tests/warehouse_person_filter_browser.py
           python tests/browser_system_health.py
           python tests/org_observer_browser.py
           python tests/provider_kkm_sync_browser.py
