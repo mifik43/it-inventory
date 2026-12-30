@@ -281,9 +281,14 @@ def detail(oid, nid):
         if allowed:
             candidates.append({**candidate, 'directions': allowed})
             directions.update(allowed)
+    # The direct diagram is the navigation point during an incident. Reuse
+    # the same scoped observation batch for its suppliers and dependents,
+    # including suppliers which cannot occur in the downstream impact list.
+    observed = {n['id']: n for n, _ in supplies + dependents + result}
+    observed[nid] = node
     return render_template('cmdb/detail.html', org=org, node=node, labels=LABELS,
                            supplies=supplies, dependents=dependents, impact=result, impact_total=len(impact),
-                           facts=observations(oid, {n['id']: n for n,_ in result} | {nid:node}),
+                           facts=observations(oid, observed),
                            page=page, more=more, candidates=candidates, directions=directions,
                            manage=can_manage(), csrf=browser_csrf_token())
 

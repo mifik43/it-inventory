@@ -128,6 +128,58 @@ def test_workflow_and_impact(app, portal):
     assert portal.get(BASE+'?q=Линия').status_code == 200
 
 
+def test_direct_relationships_show_current_scoped_observations(app, portal):
+    provider = add(portal, 'provider', 1)
+    router = add(portal, 'device', 1)
+    service = add(portal, 'service', 'Checkout service')
+    assert edge(portal, provider, router).status_code == 302
+    assert edge(portal, router, service).status_code == 302
+
+    def diagram(client, nid):
+        html = client.get(item(nid)).text
+        return html.split('aria-label="Граф прямых зависимостей"', 1)[1].split('</section>', 1)[0]
+
+    # The provider outage is already recorded and displayed on its own card.
+    # It must also appear on the router's direct supplier row, not only after
+    # a second navigation. The same applies to the monitored router.
+    assert 'Открытый простой канала' in portal.get(item(provider)).text
+    assert 'Открытый простой канала' in diagram(portal, router)
+    assert 'Агент: нет связи' in diagram(portal, service)
+    assert 'Агент: нет связи' in diagram(portal, provider)
+
+    # Scope: an otherwise authorized CMDB reader without monitoring rights
+    # can see the same direct relation but not its monitored status.
+    set_rights(app, 'Reader', 'cmdb_read', 'devices_read', 'providers_read', 'sites_read')
+    reader = login(app, 3)
+    assert 'Router1' in diagram(reader, service)
+    assert 'Агент:' not in diagram(reader, service)
+    assert 'Открытый простой канала' not in diagram(reader, router)
+    # A provider without independent source authorization is not visible.
+    set_rights(app, 'Reader', 'cmdb_read', 'devices_read', 'monitoring_read')
+    reader = login(app, 3)
+    assert 'Агент: нет связи' in diagram(reader, service)
+    assert 'ISP1' not in diagram(reader, router)
+    assert 'Открытый простой канала' not in diagram(reader, router)
+    assert reader.get(item(provider)).status_code == 404
+
+    # Stored recovery changes the direct facts on refresh, without altering
+    # the graph. A resource transferred to another org becomes invisible.
+    with app.app_context():
+        monitor = db.session.get(DeviceMonitor, 1)
+        monitor.state = 'up'
+        monitor.deadline = utcnow() + timedelta(minutes=5)
+        ProviderOutage.query.filter_by(provider_id=1).one().ended_at = utcnow()
+        db.session.commit()
+    assert 'Агент: на связи' in diagram(portal, service)
+    assert 'Открытый простой канала' not in diagram(portal, router)
+    with app.app_context():
+        db.session.get(Device, 1).organization_id = 2
+        db.session.commit()
+    direct = diagram(portal, service)
+    assert 'Router1' not in direct and 'Агент:' not in direct
+    assert 'monitor-token-secret' not in portal.get(item(service)).text
+
+
 def test_cross_org_and_live_permissions(app, portal):
     assert app.test_client().get(BASE).status_code == 403
     assert portal.post(BASE+'/new/service',data={'name':'NoToken'}).status_code == 400

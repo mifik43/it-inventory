@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 from threading import Thread
 
@@ -16,10 +17,12 @@ os.environ['MONITOR_WATCHDOG']='false'
 from config import config
 from models import (
     Device,
+    DeviceMonitor,
     IpSubnet,
     Organization,
     Permission,
     Provider,
+    ProviderOutage,
     Role,
     Site,
     User,
@@ -27,6 +30,7 @@ from models import (
     db,
 )
 from templates.auth.policy import hash_password
+from templates.availability.service import utcnow
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -55,7 +59,7 @@ def main():
             db.session.add_all([org,foreign])
             db.session.flush()
             oid=org.id
-            rights=['cmdb_read','cmdb_manage','devices_read','providers_read','ipam_read','sites_read']
+            rights=['cmdb_read','cmdb_manage','devices_read','providers_read','ipam_read','sites_read','monitoring_read']
             manager=Role(name='CMDB manager',permissions=Permission.query.filter(Permission.name.in_(rights)).all())
             reader=Role(name='CMDB observer',permissions=Permission.query.filter(Permission.name=='cmdb_read').all())
             user=User(username='cmdb_manager',organization_id=oid,password_hash=hash_password('cmdb-browser-pass'),is_active=True)
@@ -69,6 +73,16 @@ def main():
                 Device(name='Foreign device',organization_id=foreign.id,type='router',location='Other'),
                 IpSubnet(name='Local network',organization_id=oid,cidr='192.0.2.0/24'),
                 Site(name='POS site',organization_id=oid)])
+            db.session.flush()
+            router = Device.query.filter_by(name='Edge router', model='Router-A', organization_id=oid).one()
+            line = Provider.query.filter_by(name='Internet line', organization_id=oid).one()
+            db.session.add_all([
+                DeviceMonitor(device_id=router.id, organization_id=oid, token_hash='synthetic-monitor-hash',
+                              timeout_minutes=5, state='down', last_signal=utcnow()-timedelta(minutes=10)),
+                ProviderOutage(provider_id=line.id, organization_id=oid, provider_name=line.name,
+                               started_at=utcnow()-timedelta(minutes=5), opened_by=user.id,
+                               request_key='00000000-0000-0000-0000-000000000001'),
+            ])
             db.session.commit()
         server=make_server('127.0.0.1',0,app,threaded=True,request_handler=QuietHandler)
         origin=f'http://127.0.0.1:{server.server_port}'
@@ -134,6 +148,23 @@ def main():
                     page.get_by_label('Направление').select_option('supplies')
                     page.get_by_label('Другой элемент карты').select_option(value=items[dependent].rsplit('/',1)[1])
                     page.get_by_role('button',name='Добавить связь').click()
+                # Existing source observations must also be present inside
+                # direct supplier/dependent rows, without requiring navigation.
+                for width in (1280, 390):
+                    page.set_viewport_size({'width':width,'height':844})
+                    page.goto(items['Edge router'])
+                    diagram = page.get_by_role('region', name='Граф прямых зависимостей')
+                    supplier = diagram.locator('.cmdb-link').filter(has_text='Internet line')
+                    expect(supplier.get_by_text('Открытый простой канала', exact=True)).to_be_visible()
+                    page.goto(items['Local network'])
+                    upstream = diagram.locator('.cmdb-link').filter(has_text='Edge router')
+                    expect(upstream.get_by_text('Агент: нет связи', exact=True)).to_be_visible()
+                    assert diagram.evaluate('(e) => e.scrollWidth <= e.clientWidth+1')
+                    page.goto(items['Internet line'])
+                    dependent = diagram.locator('.cmdb-link').filter(has_text='Edge router')
+                    expect(dependent.get_by_text('Агент: нет связи', exact=True)).to_be_visible()
+                    assert 'synthetic-monitor-hash' not in page.content()
+                    assert diagram.evaluate('(e) => e.scrollWidth <= e.clientWidth+1')
                 page.goto(items['Internet line'])
                 expect(page.get_by_role('heading',name='При отказе потенциально затронуто: 4')).to_be_visible()
                 expect(page.get_by_role('heading',name='Уровень 4 · косвенная зависимость')).to_be_visible()
