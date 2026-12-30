@@ -262,11 +262,30 @@ def detail(oid, nid):
     dependents = sorted([(nodes[e.dependent_id], e.id) for e in edges if e.upstream_id == nid], key=lambda x:x[0]['name'].casefold())
     ordered = sorted(impact, key=lambda x: (impact[x], nodes[x]['name'].casefold(), x))
     result, page, more = page_of([(nodes[key], impact[key]) for key in ordered])
-    candidates = sorted([item for key,item in nodes.items() if key != nid], key=lambda n:(n['name'].casefold(), n['id']))
+    # Guide the picker with the exact visible graph only. Do not infer hidden
+    # paths or capacity from all_edges here: their existence is not displayable.
+    # connect() still validates every edge under the organization lock.
+    ancestors = distances(nid, [(target, source) for source, target in pairs])
+    direct_suppliers = {row['id'] for row, _ in supplies}
+    direct_dependents = {row['id'] for row, _ in dependents}
+    candidates = []
+    directions = set()
+    for key, candidate in sorted(nodes.items(), key=lambda entry: (entry[1]['name'].casefold(), entry[0])):
+        if key == nid:
+            continue
+        allowed = []
+        if key not in impact and key not in direct_suppliers:
+            allowed.append('supplied_by')
+        if key not in ancestors and key not in direct_dependents:
+            allowed.append('supplies')
+        if allowed:
+            candidates.append({**candidate, 'directions': allowed})
+            directions.update(allowed)
     return render_template('cmdb/detail.html', org=org, node=node, labels=LABELS,
                            supplies=supplies, dependents=dependents, impact=result, impact_total=len(impact),
                            facts=observations(oid, {n['id']: n for n,_ in result} | {nid:node}),
-                           page=page, more=more, candidates=candidates, manage=can_manage(), csrf=browser_csrf_token())
+                           page=page, more=more, candidates=candidates, directions=directions,
+                           manage=can_manage(), csrf=browser_csrf_token())
 
 
 @cmdb_bp.post('/organizations/<int:oid>/items/<int:nid>/rename')

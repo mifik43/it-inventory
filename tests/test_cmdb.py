@@ -176,6 +176,76 @@ def test_cross_org_and_live_permissions(app, portal):
     assert portal.get(BASE).status_code == 404
 
 
+def test_dependency_picker_offers_only_visible_valid_directions(app, portal):
+    from html.parser import HTMLParser
+
+    def choices(client, nid):
+        class OptionParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.choices = {}
+                self.in_picker = False
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == 'select' and attrs.get('name') == 'other_id':
+                    self.in_picker = True
+                elif self.in_picker and tag == 'option' and attrs.get('value'):
+                    self.choices[int(attrs['value'])] = set(attrs.get('data-directions', '').split())
+
+            def handle_endtag(self, tag):
+                if tag == 'select':
+                    self.in_picker = False
+
+        parser = OptionParser()
+        response = client.get(item(nid))
+        assert response.status_code == 200
+        parser.feed(response.text)
+        return parser.choices
+
+    ancestor = add(portal, 'service', 'Ancestor')
+    provider = add(portal, 'provider', 1)
+    router = add(portal, 'device', 1)
+    billing = add(portal, 'service', 'Billing')
+    leaf = add(portal, 'site', 1)
+    free = add(portal, 'service', 'Free')
+    for a, b in [(ancestor, provider), (provider, router), (router, billing), (billing, leaf)]:
+        assert edge(portal, a, b).status_code == 302
+
+    # Direct neighbours cannot be linked again or in reverse; a redundant
+    # transitive shortcut is still valid, and an isolated element can go either way.
+    assert choices(portal, router) == {
+        ancestor: {'supplied_by'}, leaf: {'supplies'}, free: {'supplied_by', 'supplies'},
+    }
+    assert edge(portal, router, provider).status_code == 409
+    assert edge(portal, provider, router).status_code == 409
+
+    # Visible nodes connected via a hidden provider must not disclose that path
+    # through filtered options. The POST still validates all edges under lock.
+    set_rights(app, 'Reader', 'cmdb_read', 'cmdb_manage', 'devices_read', 'sites_read')
+    reader = login(app, 3)
+    visible = choices(reader, router)
+    assert provider not in visible
+    assert visible[ancestor] == {'supplied_by', 'supplies'}
+    assert visible[leaf] == {'supplies'}
+    assert 'ISP1' not in reader.get(item(router)).text
+    assert edge(reader, router, ancestor).status_code == 409
+    assert edge(portal, router, leaf).status_code == 302
+    assert leaf not in choices(portal, router)
+    with app.app_context():
+        assert CmdbDependency.query.count() == 5
+
+
+def test_dependency_picker_without_available_directions(app, portal):
+    a = add(portal, 'service', 'First node')
+    b = add(portal, 'service', 'Second node')
+    assert edge(portal, a, b).status_code == 302
+    for nid in (a, b):
+        html = portal.get(item(nid)).text
+        assert 'Нет доступных направлений для видимых элементов карты.' in html
+        assert 'name="other_id"' not in html
+
+
 def test_source_projection_and_kkm_policy(app, portal):
     for kind,value in [('device',1),('provider',1),('site',1),('network',1),('kkm','register1')]:
         picker=portal.get(BASE+'/new/'+kind).text

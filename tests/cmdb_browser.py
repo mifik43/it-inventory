@@ -116,6 +116,19 @@ def main():
                 page.get_by_label('Название ИТ-сервиса').fill('Payment service')
                 page.get_by_role('button',name='Добавить сервис').click()
                 items['Payment service']=page.url
+                # Both directions are initially available. Changing direction must
+                # explicitly clear the element, never silently choose another.
+                picker=page.locator('#cmdb-connection-form')
+                direction=picker.get_by_label('Направление')
+                other=picker.get_by_label('Другой элемент карты')
+                submit=picker.get_by_role('button',name='Добавить связь')
+                expect(other).to_have_value('')
+                expect(submit).to_be_disabled()
+                other.select_option(value=items['Internet line'].rsplit('/',1)[1])
+                expect(submit).to_be_enabled()
+                direction.select_option('supplies')
+                expect(other).to_have_value('')
+                expect(submit).to_be_disabled()
                 for upstream,dependent in [('Internet line','Edge router'),('Edge router','Local network'),('Local network','Payment service'),('Payment service','POS site')]:
                     page.goto(items[upstream])
                     page.get_by_label('Направление').select_option('supplies')
@@ -128,6 +141,43 @@ def main():
                 diagram=page.locator('.cmdb-diagram')
                 assert diagram.evaluate('(e) => e.scrollWidth <= e.clientWidth+1')
                 assert page.locator('.cmdb-page').evaluate('(e) => e.scrollWidth <= e.clientWidth+1')
+                # Router has one direct supplier and one direct dependent; no
+                # valid upstream choices remain. Indirect downstream shortcuts
+                # remain allowed, and the empty placeholder prevents accidental POST.
+                page.goto(items['Edge router'])
+                picker=page.locator('#cmdb-connection-form')
+                direction=picker.get_by_label('Направление')
+                other=picker.get_by_label('Другой элемент карты')
+                submit=picker.get_by_role('button',name='Добавить связь')
+                expect(direction).to_have_value('supplies')
+                assert direction.locator('option[value="supplied_by"]').is_disabled()
+                for unavailable in ['Internet line','Local network']:
+                    assert other.locator(f'option[value="{items[unavailable].rsplit("/",1)[1]}"]').count()==0
+                for valid in ['Payment service','POS site']:
+                    assert other.locator(f'option[value="{items[valid].rsplit("/",1)[1]}"]').is_enabled()
+                expect(other).to_have_value('')
+                expect(submit).to_be_disabled()
+                assert picker.evaluate('(e) => e.scrollWidth <= e.clientWidth+1')
+                other.select_option(value=items['Payment service'].rsplit('/',1)[1])
+                expect(submit).to_be_enabled()
+                # Select a root-to-leaf relationship from an interior node
+                # (both direction choices permitted) and verify filter changes.
+                page.goto(items['Local network'])
+                picker=page.locator('#cmdb-connection-form')
+                direction=picker.get_by_label('Направление')
+                other=picker.get_by_label('Другой элемент карты')
+                up=other.locator(f'option[value="{items["Internet line"].rsplit("/",1)[1]}"]')
+                down=other.locator(f'option[value="{items["POS site"].rsplit("/",1)[1]}"]')
+                expect(up).to_be_enabled()
+                expect(down).to_be_disabled()
+                assert down.evaluate('(e) => e.hidden')
+                other.select_option(value=items['Internet line'].rsplit('/',1)[1])
+                direction.select_option('supplies')
+                expect(up).to_be_disabled()
+                assert up.evaluate('(e) => e.hidden')
+                expect(down).to_be_enabled()
+                expect(other).to_have_value('')
+                expect(picker.get_by_role('button',name='Добавить связь')).to_be_disabled()
                 with app.app_context():
                     assert CmdbItem.query.filter_by(organization_id=oid).count()==5
                     assert CmdbDependency.query.filter_by(organization_id=oid).count()==4
