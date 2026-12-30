@@ -181,6 +181,7 @@ jobs:
           python tests/browser_security_rendering.py
           python tests/dashboard_preferences_browser.py
           python tests/device_bulk_browser.py
+          python tests/device_list_mobile_browser.py
           python tests/device_form_recovery_browser.py
           python tests/availability_agent_browser.py
           python tests/lifecycle_warehouse_browser.py
