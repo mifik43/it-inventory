@@ -17,6 +17,24 @@
 .desk-day { display: grid; grid-template-columns: minmax(2.6rem,auto) minmax(3rem,1fr) minmax(1.7rem,auto); gap: .45rem; align-items: center; }
 .desk-day progress { width:100%; min-width:0; }
 
+/* Keep the organisation/assignee and its six report values together on a
+   narrow screen, without duplicating numeric data or changing the report. */
+.desk-summary-table { table-layout: fixed; width: 100%; }
+.desk-summary-table th:first-child { width: 26%; }
+.desk-summary-table th, .desk-summary-table td { overflow-wrap: anywhere; white-space: normal; }
+.desk-summary-label { display: none; }
+@media (max-width: 767.98px) {
+    .desk-summary-table, .desk-summary-table tbody { display: block; width: 100%; }
+    .desk-summary-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+    .desk-summary-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem .75rem; padding: .5rem 0; }
+    .desk-summary-table tbody tr + tr { border-top: 1px solid var(--border-color); }
+    .desk-summary-table tbody th[scope=row], .desk-summary-table .desk-summary-empty { grid-column: 1 / -1; width: auto; font-weight: 600 !important; }
+    .desk-summary-table tbody th, .desk-summary-table tbody td { border: 0; min-width: 0; padding: .25rem; }
+    .desk-summary-table tbody td { text-align: start !important; font-variant-numeric: tabular-nums; font-weight: 600; }
+    .desk-summary-label { display: block; color: var(--text-muted); font-weight: normal; font-size: .8rem; }
+    .desk-summary-table .desk-summary-empty { font-weight: normal !important; }
+}
+
 .support-layout { display:grid; grid-template-columns:minmax(16rem, 24rem) minmax(0,1fr); gap:1rem; align-items:start; }
 .support-sidebar, .support-main { min-width:0; }
 .support-list { max-height:70vh; overflow:auto; }

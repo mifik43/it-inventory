@@ -202,6 +202,7 @@ jobs:
           python tests/network_map_browser.py
           python tests/helpdesk_sla_browser_smoke.py
           python tests/helpdesk_statistics_browser.py
+          python tests/helpdesk_statistics_mobile_browser.py
           python tests/helpdesk_board_browser.py
           python tests/finance_browser_smoke.py
           python tests/purchase_receipts_browser.py
