@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 from threading import Thread
 
@@ -14,8 +15,22 @@ os.environ['KKM_POLLER_ENABLED'] = 'false'
 os.environ['MONITOR_WATCHDOG'] = 'false'
 
 from config import config
-from models import Device, DeviceEquipment, ModuleSettings, Organization, Permission, Role, User, UserRole, db
+from models import (
+    Device,
+    DeviceEquipment,
+    DeviceMonitor,
+    DeviceOutage,
+    ModuleSettings,
+    Organization,
+    Permission,
+    Role,
+    User,
+    UserRole,
+    db,
+)
 from templates.auth.policy import hash_password
+from templates.changes.models import Change, ChangeAsset, ChangeDeferral
+from templates.itsm.common import utcnow
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -29,9 +44,9 @@ def main():
             or database.host not in {'localhost', '127.0.0.1', '::1'}):
         raise RuntimeError('Browser regression requires the isolated test database.')
     from app import app
-    from templates.roles.database_roles import create_roles_tables
     from templates.base.database_helper import init_db
     from templates.kkm import kkm_config
+    from templates.roles.database_roles import create_roles_tables
 
     with tempfile.TemporaryDirectory(prefix='workspace-browser-') as tmp:
         app.instance_path = tmp
@@ -49,6 +64,7 @@ def main():
                             ip_address='192.0.2.10', organization_id=org.id)
             db.session.add(device)
             db.session.flush()
+            oid, terminal_id = org.id, device.id
             db.session.add(DeviceEquipment(device_id=device.id, kind='ssh', name='Test profile', address='192.0.2.10'))
             db.session.add(Device(name='Unconfigured synthetic terminal', type='PC', location='Test room',
                                   ip_address='192.0.2.11', organization_id=org.id))
@@ -200,12 +216,71 @@ def main():
                 page.get_by_role('button', name='Включить светлую тему').click()
                 page.goto(url + '/devices/connections')
                 expect(page.locator('html')).to_have_attribute('data-theme', 'light')
+                # Existing monitoring and planned-change modules already record
+                # active maintenance observations. Verify their projection in the
+                # bounded workspace queue against real PostgreSQL and Chromium.
+                with app.app_context():
+                    now = utcnow()
+                    admin_id = User.query.filter_by(username='admin').one().id
+                    creator_id = User.query.filter_by(username='browser_analyst').one().id
+                    change = Change(organization_id=oid, creator_id=creator_id, approved_by=admin_id,
+                                    status='in_progress', revision=4, title='Fixture change', risk='low',
+                                    risk_reason='Fixture', impact='Fixture', plan='Fixture', rollback_plan='Fixture',
+                                    checklist=[], created_at=now-timedelta(hours=2), updated_at=now,
+                                    approved_at=now-timedelta(minutes=20), window_start=now-timedelta(minutes=10),
+                                    started_at=now-timedelta(minutes=9), window_end=now+timedelta(minutes=20))
+                    db.session.add(change)
+                    db.session.flush()
+                    for num in range(12):
+                        dev = Device(name=f'Fixture maintenance {num:02}', type='PC', location='Fixture',
+                                     organization_id=oid)
+                        db.session.add(dev)
+                        db.session.flush()
+                        db.session.add(DeviceMonitor(device_id=dev.id, organization_id=oid,
+                                                     token_hash=f'synthetic-workspace-monitor-{num}', timeout_minutes=5,
+                                                     state='down', last_signal=now-timedelta(hours=4)))
+                        outage = DeviceOutage(device_id=dev.id, organization_id=oid, reason='timeout',
+                                              started_at=now-timedelta(minutes=8))
+                        db.session.add_all([outage, ChangeAsset(change_id=change.id, organization_id=oid,
+                                                                kind='device', resource_id=str(dev.id), label=dev.name)])
+                        db.session.flush()
+                        db.session.add(ChangeDeferral(source_kind='device', source_id=outage.id, change_id=change.id,
+                                                      organization_id=oid, resource_id=str(dev.id),
+                                                      observed_at=outage.started_at, deferred_at=outage.started_at,
+                                                      auto_deferred=num % 2 == 0))
+                    db.session.add_all([
+                        DeviceMonitor(device_id=terminal_id, organization_id=oid, token_hash='synthetic-unexpected-monitor',
+                                      timeout_minutes=5, state='down', last_signal=now-timedelta(hours=1)),
+                        DeviceOutage(device_id=terminal_id, organization_id=oid, reason='timeout',
+                                     started_at=now-timedelta(minutes=55)),
+                    ])
+                    db.session.commit()
                 page.goto(url + '/itsm/workspace/')
                 expect(page.get_by_role('heading', name='Рабочее пространство IT')).to_be_visible()
                 expect(page.get_by_role('heading', name='Приоритетная очередь')).to_be_visible()
                 expect(page.locator('#menu-tree a[href="/itsm/workspace/"]')).to_have_attribute('aria-current', 'page')
                 expect(page.get_by_role('heading', name='Заявки HelpDesk')).to_be_visible()
                 expect(page.get_by_role('heading', name='Рабочие задачи')).to_be_visible()
+                monitor_card = page.locator('article.card').filter(
+                    has=page.get_by_role('heading', name='Наблюдаемые устройства', exact=True))
+                expect(monitor_card.get_by_text('Нет связи: 13', exact=True)).to_be_visible()
+                expect(monitor_card.get_by_text('Из них в активных плановых работах: 12', exact=True)).to_be_visible()
+                queue = page.locator('section.card').filter(has=page.get_by_role('heading', name='Приоритетная очередь'))
+                monitor_rows = queue.locator('article.list-group-item').filter(
+                    has=page.get_by_text('Мониторинг', exact=True))
+                expect(monitor_rows).to_have_count(12)
+                expect(monitor_rows.first.get_by_role('link', name='Synthetic terminal', exact=True)).to_be_visible()
+                expect(monitor_rows.first.locator('.text-bg-danger')).to_be_visible()
+                planned_row = monitor_rows.filter(has=page.get_by_role('link', name='Fixture maintenance 00', exact=True))
+                expect(planned_row.get_by_text('Агент не на связи · активные плановые работы', exact=False)).to_be_visible()
+                expect(planned_row.locator('.text-bg-warning')).to_be_visible()
+                page.set_viewport_size({'width': 390, 'height': 844})
+                assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+                planned_row.get_by_role('link', name='Fixture maintenance 00', exact=True).click()
+                expect(page.get_by_role('heading', name='Fixture maintenance 00', exact=True)).to_be_visible()
+                expect(page.get_by_text('Плановые работы · автозаявка отложена', exact=True)).to_be_visible()
+                page.goto(url + '/itsm/workspace/')
+                page.set_viewport_size({'width': 1440, 'height': 900})
                 problems_card = page.locator('article.card').filter(has=page.get_by_role('heading', name='Управление проблемами', exact=True))
                 expect(problems_card).to_have_count(1)
                 expect(problems_card.locator('a[href="/itsm/problems/"]')).to_be_visible()

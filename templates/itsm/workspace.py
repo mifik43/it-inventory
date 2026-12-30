@@ -2,7 +2,7 @@
 from datetime import date, datetime, time, timedelta
 
 from flask import Blueprint, abort, current_app, url_for
-from sqlalchemy import and_, case, or_
+from sqlalchemy import and_, case, func, or_
 
 from models import Device, DeviceMonitor, KKMIncident, ProviderOutage, Ticket, Todo, db
 from templates.availability.service import enabled as monitor_enabled
@@ -10,7 +10,7 @@ from templates.base.module_registry import is_module_enabled
 from templates.base.organization_utils import selected_organization_scope
 from templates.base.requirements import get_current_user, get_current_user_permissions
 from templates.changes.models import Change
-from templates.changes.service import changes_storage_ready
+from templates.changes.service import active_device_plan, changes_storage_ready
 from templates.employee_lifecycle.models import EmployeeLifecycle
 from templates.employee_lifecycle.routes import scoped as lifecycle_scope
 from templates.helpdesk.scope import (
@@ -109,9 +109,9 @@ def index():
     today = date.today()
     cards, rows = [], []
 
-    def card(title, icon, count, attention, label, endpoint):
+    def card(title, icon, count, attention, label, endpoint, *, note=None):
         cards.append({'title': title, 'icon': icon, 'count': count, 'attention': attention,
-                      'label': label, 'href': link(endpoint)})
+                      'label': label, 'href': link(endpoint), 'note': note})
 
     def item(source, title, oid, status, severity, due, href, *, overdue=False, time_label=''):
         rows.append({'source': source, 'title': title, 'org': org_names.get(oid, '—'),
@@ -190,11 +190,19 @@ def index():
         query = (db.session.query(DeviceMonitor).join(Device, and_(Device.id == DeviceMonitor.device_id,
                  Device.organization_id == DeviceMonitor.organization_id)).filter(DeviceMonitor.organization_id.in_(ids)))
         stopped = query.filter(DeviceMonitor.state == 'down')
-        card('Наблюдаемые устройства', 'bi-activity', query.count(), stopped.count(), 'Нет связи', 'availability.index')
+        planned = active_device_plan(now)
+        planned_rank = case((planned, 1), else_=0)
+        down_count, planned_count = stopped.with_entities(
+            func.count(DeviceMonitor.device_id), func.coalesce(func.sum(planned_rank), 0)).one()
+        card('Наблюдаемые устройства', 'bi-activity', query.count(), down_count, 'Нет связи', 'availability.index',
+             note=f'Из них в активных плановых работах: {planned_count}' if planned_count else None)
+        # Keep the raw availability count and observations. Prioritize unscheduled
+        # episodes before the per-source limit, not just during final queue sorting.
         for t in stopped.with_entities(DeviceMonitor.device_id, DeviceMonitor.organization_id, Device.name,
-                                       DeviceMonitor.last_signal).order_by(DeviceMonitor.last_signal.asc().nullsfirst(),
-                                                                         DeviceMonitor.device_id).limit(LIMIT):
-            item('Мониторинг', t.name, t.organization_id, 'Агент не на связи', 1, t.last_signal,
+                                       DeviceMonitor.last_signal, planned.label('planned')).order_by(
+                planned_rank, DeviceMonitor.last_signal.asc().nullsfirst(), DeviceMonitor.device_id).limit(LIMIT):
+            status = 'Агент не на связи · активные плановые работы' if t.planned else 'Агент не на связи'
+            item('Мониторинг', t.name, t.organization_id, status, 2 if t.planned else 1, t.last_signal,
                  link('availability.detail', device_id=t.device_id), time_label='Последний сигнал: ')
 
     if 'providers' in sections:

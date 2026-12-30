@@ -5,7 +5,9 @@ from uuid import uuid4
 import pytest
 
 from models import (
+    Device,
     DeviceMonitor,
+    DeviceOutage,
     KKMIncident,
     ModuleSettings,
     Permission,
@@ -16,7 +18,7 @@ from models import (
     UserRole,
     db,
 )
-from templates.changes.models import Change
+from templates.changes.models import Change, ChangeAsset, ChangeDeferral
 from templates.itsm.common import utcnow
 from templates.itsm.workspace import workspace_bp
 from tests.test_helpdesk import app as helpdesk_app  # noqa: F401
@@ -131,3 +133,121 @@ def test_problem_card_requires_both_scoped_rights_and_decorative_icon(app):
         role.permissions = [p for p in role.permissions if p.name != 'itsm_problem_read']
         db.session.commit()
     assert 'Управление проблемами' not in staff.get('/itsm/workspace/').text
+
+
+def test_workspace_prioritizes_unplanned_device_outages_without_hiding_observations(app, monkeypatch):
+    from templates.changes.service import deferrals_for
+    from templates.itsm import workspace
+
+    clock = [utcnow()]
+    now = clock[0]
+    monkeypatch.setattr(workspace, 'utcnow', lambda: clock[0])
+    with app.app_context():
+        # Monitoring readers can see the same generic plan timing already shown
+        # on the device page, but must never see the name or contents of a change.
+        role = Role.query.filter_by(name='workspace_operator').one()
+        role.permissions = [p for p in role.permissions if p.name != 'change_read']
+        change = Change(organization_id=1, creator_id=2, approved_by=7, status='in_progress', revision=4,
+                        title='PRIVATE-SCHEDULED-PLAN', risk='high', risk_reason='Private', impact='Private',
+                        plan='Private', rollback_plan='Private', checklist=[], created_at=now-timedelta(hours=2),
+                        updated_at=now, approved_at=now-timedelta(minutes=20),
+                        window_start=now-timedelta(minutes=10), started_at=now-timedelta(minutes=9),
+                        window_end=now+timedelta(minutes=10))
+        db.session.add(change)
+        db.session.flush()
+        for did in range(10, 22):
+            db.session.add(Device(id=did, organization_id=1, name=f'Scheduled-{did}', type='PC', location='Fixture'))
+            db.session.flush()
+            db.session.add(DeviceMonitor(device_id=did, organization_id=1, token_hash=f'PRIVATE-M-{did}',
+                                         timeout_minutes=5, state='down', last_signal=now-timedelta(hours=4)))
+            outage = DeviceOutage(device_id=did, organization_id=1, reason='timeout',
+                                  started_at=now-timedelta(minutes=8))
+            db.session.add_all([outage, ChangeAsset(change_id=change.id, organization_id=1,
+                                                    kind='device', resource_id=str(did), label='PRIVATE-ASSET')])
+            db.session.flush()
+            db.session.add(ChangeDeferral(source_kind='device', source_id=outage.id, organization_id=1,
+                                          change_id=change.id, resource_id=str(did), observed_at=outage.started_at,
+                                          deferred_at=outage.started_at, auto_deferred=did % 2 == 0))
+        # PC1 was down BEFORE this window, even though its resource is listed
+        # among the planned assets. PC3 has a deferral with a mismatched resource.
+        db.session.add(ChangeAsset(change_id=change.id, organization_id=1, kind='device', resource_id='1',
+                                   label='PRIVATE-ASSET'))
+        db.session.add(DeviceOutage(device_id=1, organization_id=1, reason='timeout',
+                                    started_at=now-timedelta(hours=2)))
+        db.session.add(DeviceMonitor(device_id=3, organization_id=1, token_hash='PRIVATE-M-3',
+                                     timeout_minutes=5, state='down', last_signal=now-timedelta(hours=1)))
+        mismatch = DeviceOutage(device_id=3, organization_id=1, reason='timeout', started_at=now-timedelta(minutes=1))
+        db.session.add(mismatch)
+        db.session.flush()
+        db.session.add(ChangeDeferral(source_kind='device', source_id=mismatch.id, organization_id=1,
+                                      change_id=change.id, resource_id='1', observed_at=mismatch.started_at,
+                                      deferred_at=mismatch.started_at, auto_deferred=True))
+        foreign = Change(organization_id=2, creator_id=4, approved_by=7, status='in_progress', revision=4,
+                         title='FOREIGN-PLAN', risk='low', risk_reason='Private', impact='Private',
+                         plan='Private', rollback_plan='Private', checklist=[], created_at=change.created_at,
+                         updated_at=now, approved_at=change.approved_at, window_start=change.window_start,
+                         started_at=change.started_at, window_end=change.window_end)
+        db.session.add(foreign)
+        db.session.flush()
+        foreign_outage = DeviceOutage(device_id=2, organization_id=2, reason='timeout',
+                                     started_at=now-timedelta(minutes=2))
+        db.session.add_all([foreign_outage, ChangeAsset(change_id=foreign.id, organization_id=2, kind='device',
+                                                        resource_id='2', label='FOREIGN-ASSET')])
+        db.session.flush()
+        db.session.add(ChangeDeferral(source_kind='device', source_id=foreign_outage.id, organization_id=2,
+                                      change_id=foreign.id, resource_id='2', observed_at=foreign_outage.started_at,
+                                      deferred_at=foreign_outage.started_at, auto_deferred=False))
+        db.session.commit()
+        annotations = deferrals_for('device', DeviceOutage.query.all(), now)
+        assert sum(v['active'] for v in annotations.values()) == 13
+
+    staff = login(app, 2)
+    result = staff.get('/itsm/workspace/')
+    assert result.status_code == 200 and 'no-store' in result.headers['Cache-Control']
+    html = result.text
+    assert 'Нет связи: <strong>14</strong>' in html
+    assert 'PC1' in html and 'PC3' in html and 'PC2' not in html
+    assert 'Из них в активных плановых работах: 12' in html
+    assert html.index('PC1') < html.index('Scheduled-10')
+    assert html.index('PC3') < html.index('Scheduled-10')
+    assert html.count('Агент не на связи · активные плановые работы') == 10
+    assert 'PRIVATE-' not in html and 'FOREIGN-' not in html
+    global_html = login(app, 7, 'all').get('/itsm/workspace/').text
+    assert 'Нет связи: <strong>15</strong>' in global_html
+    assert 'Из них в активных плановых работах: 13' in global_html
+
+    # End of the original window immediately returns these observations to
+    # ordinary monitoring, even before a background ticket check runs.
+    clock[0] += timedelta(minutes=11)
+    html = staff.get('/itsm/workspace/').text
+    assert 'Нет связи: <strong>14</strong>' in html
+    assert 'активных плановых работах' not in html
+    assert 'Агент не на связи · активные плановые работы' not in html
+
+    # A disabled changes module must likewise never hide or de-escalate alarms.
+    clock[0] = now
+    with app.app_context():
+        db.session.add(ModuleSettings(module_key='changes', display_name='Changes', is_enabled=False))
+        db.session.commit()
+    html = staff.get('/itsm/workspace/').text
+    assert 'Нет связи: <strong>14</strong>' in html
+    assert 'активных плановых работах' not in html
+    with app.app_context():
+        assert DeviceMonitor.query.filter_by(organization_id=1, state='down').count() == 14
+        assert DeviceOutage.query.count() == 15
+        assert ChangeDeferral.query.count() == 14
+        assert all(row.released_at is None for row in ChangeDeferral.query.all())
+        assert Ticket.query.count() == 2
+
+def test_workspace_monitoring_available_when_change_schema_is_partial(app):
+    staff = login(app, 2)
+    with app.app_context():
+        ChangeDeferral.__table__.drop(db.engine)
+    try:
+        result = staff.get('/itsm/workspace/')
+        assert result.status_code == 200 and 'PC1' in result.text
+        assert 'Нет связи: <strong>1</strong>' in result.text
+        assert 'активных плановых работах' not in result.text
+    finally:
+        with app.app_context():
+            ChangeDeferral.__table__.create(db.engine, checkfirst=True)

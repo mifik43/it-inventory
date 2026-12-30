@@ -1,12 +1,12 @@
 """Maintenance affects automation only; never stops or rewrites observations."""
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import and_, exists, false, inspect
 
-from models import KKMIncidentWatch, Provider, db
+from models import DeviceMonitor, DeviceOutage, KKMIncidentWatch, Provider, db
 from templates.base.module_registry import is_module_enabled
-from .models import Change, ChangeAsset, ChangeDeferral
 
+from .models import Change, ChangeAsset, ChangeDeferral
 
 _REQUIRED_TABLES = frozenset({'itsm_changes', 'itsm_change_assets', 'itsm_change_events', 'itsm_change_deferrals'})
 
@@ -31,7 +31,7 @@ def changes_storage_ready():
 
 
 def utcnow():
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def _active(now):
@@ -133,6 +133,29 @@ def active_deferral(row, now, *, site_id=None, revision=None):
     return query.first() is not None
 
 
+def active_device_plan(now):
+    """Correlated read-only annotation for the current DeviceMonitor episode.
+
+    Count all affected devices normally. The workspace may distinguish an
+    observation with an active originally matched window, regardless of
+    whether automation was enabled. Never infer a plan from an asset alone.
+    """
+    if not is_module_enabled('changes') or not changes_storage_ready():
+        return false()
+    return exists().where(
+        DeviceOutage.device_id == DeviceMonitor.device_id,
+        DeviceOutage.organization_id == DeviceMonitor.organization_id,
+        DeviceOutage.ended_at.is_(None),
+        ChangeDeferral.source_kind == 'device',
+        ChangeDeferral.source_id == DeviceOutage.id,
+        ChangeDeferral.organization_id == DeviceOutage.organization_id,
+        ChangeDeferral.resource_id == db.cast(DeviceOutage.device_id, db.String),
+        ChangeDeferral.observed_at == DeviceOutage.started_at,
+        ChangeDeferral.released_at.is_(None),
+        _deferral_active(now),
+    ).correlate(DeviceMonitor)
+
+
 def due_deferrals(kind, now, limit=100):
     """Only expired/stopped windows; no lock before acquiring the source lock."""
     if not changes_storage_ready():
@@ -190,6 +213,6 @@ def deferrals_for(kind, rows, now=None):
                           active_deferral(record, now, site_id=watch.site_id, revision=watch.revision))
         else:
             active = active_deferral(record, now)
-        result[source.id] = dict(active=active and source.ended_at is None, auto_deferred=record.auto_deferred,
-                                 released=record.released_at is not None or source.ended_at is not None)
+        result[source.id] = {'active': active and source.ended_at is None, 'auto_deferred': record.auto_deferred,
+                             'released': record.released_at is not None or source.ended_at is not None}
     return result
