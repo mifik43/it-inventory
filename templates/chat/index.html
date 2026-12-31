@@ -9,7 +9,7 @@
   <script defer src="{{ url_for('static', filename='js/theme-toggle.js', v='20261226') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=45) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=46) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
 </head>
 <body>
@@ -92,7 +92,7 @@
       <div class="history-tools-actions"><button id="show-favorites" type="button">★ Отмеченные</button><button id="show-pinned" type="button">📌 Закреплённые</button><button id="create-poll" type="button">📊 Опрос</button></div>
     </details>
     <div id="messages"><div class="empty-chat welcome-state"><span aria-hidden="true">💬</span><strong>Выберите чат</strong><small>Начните переписку или откройте существующий диалог</small></div></div>
-    <div class="history-bottom-action"><button hidden id="unread-jump" type="button">К новым</button><button hidden id="latest" type="button" aria-label="К последним сообщениям" title="К последним сообщениям"><span aria-hidden="true">↓</span><span id="latest-unread-count" class="latest-unread-badge" hidden aria-hidden="true"></span></button></div>
+    <div class="history-bottom-action"><button hidden id="quote-return" type="button" aria-label="Вернуться к ответу" title="Вернуться к ответу">↩ К ответу</button><button hidden id="unread-jump" type="button">К новым</button><button hidden id="latest" type="button" aria-label="К последним сообщениям" title="К последним сообщениям"><span aria-hidden="true">↓</span><span id="latest-unread-count" class="latest-unread-badge" hidden aria-hidden="true"></span></button></div>
     <div id="message-selection" hidden aria-label="Действия с выбранными сообщениями">
       <div class="selection-top"><button id="selection-cancel" type="button" aria-label="Отменить выделение">✕</button><strong id="selection-count" aria-live="polite">Выбрано: 0</strong><button id="selection-all" type="button">Выбрать все</button></div>
       <div class="selection-actions">
@@ -203,6 +203,6 @@
   <script src="/static/chat/broadcast.js?v=3"></script>
   <script src="/static/chat/push.js?v=1"></script>
   <script src="/static/chat/drafts.js?v=1"></script>
-  <script src="/static/chat/chat.js?v=52"></script>
+  <script src="/static/chat/chat.js?v=53"></script>
 </body>
 </html>

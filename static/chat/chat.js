@@ -308,6 +308,25 @@
   let suppressScrollUpdates = false;
   let suppressScrollTimer = 0;
   let bottomScrollEpoch = 0;
+  let quoteNavVersion = 0, quoteReturn = null, quoteHighlightId = null, quoteHighlightTimer = 0;
+  const quoteReturnButton = document.getElementById('quote-return');
+  function clearQuoteNavigation() {
+    ++quoteNavVersion;
+    quoteReturn=null;quoteReturnButton.hidden=true;
+    clearTimeout(quoteHighlightTimer);
+    quoteHighlightId=null;
+    document.querySelectorAll('.quote-jump-highlight').forEach(row=>row.classList.remove('quote-jump-highlight'));
+  }
+  function highlightQuoteTarget(id) {
+    clearTimeout(quoteHighlightTimer);
+    document.querySelectorAll('.quote-jump-highlight').forEach(row=>row.classList.remove('quote-jump-highlight'));
+    quoteHighlightId=id;
+    document.getElementById('message-'+id)?.classList.add('quote-jump-highlight');
+    quoteHighlightTimer=setTimeout(()=>{
+      quoteHighlightId=null;
+      document.querySelectorAll('.quote-jump-highlight').forEach(row=>row.classList.remove('quote-jump-highlight'));
+    },1800);
+  }
   const messagesBox = document.getElementById('messages');
   const readConfirmed = new Map(), readInFlight = new Set();
   let readTimer = 0;
@@ -423,7 +442,7 @@
     updateLatestButton();scheduleReadCursor();
     return true;
   }
-  document.getElementById('unread-jump').onclick=jumpToLoadedUnread;
+  document.getElementById('unread-jump').onclick=()=>{clearQuoteNavigation();jumpToLoadedUnread();};
   messagesBox?.addEventListener('scroll', () => {
     if (suppressScrollUpdates) return;
     keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
@@ -503,9 +522,11 @@
     }, delay));
   }
   document.getElementById('older').onclick=()=>{
+    clearQuoteNavigation();
     if(currentMessages.length){cancelBottomScroll();latestTransitionRoom=null;beforeId=currentMessages[0].id;refresh();}
   };
   document.getElementById('latest').onclick=()=>{
+    clearQuoteNavigation();
     if(beforeId || displayedBeforeId!==null || latestTransitionRoom===currentRoom){
       // A periodic refresh may still be returning an older page. Do not mix
       // or mark those rows read while the newest page is being fetched.
@@ -663,14 +684,15 @@
   }
 
   async function navigateToPinned(id) {
-    const roomId = currentRoom;
+    clearQuoteNavigation();
+    const roomId = currentRoom, version=quoteNavVersion;
     if (!roomId || roomId === 0) return;
     try {
       if (!currentMessages.some(message => message.id === id)) {
         let cursor = null, page = [];
         do {
           page = await api(`/api/rooms/${roomId}/messages?limit=40${cursor ? `&before_id=${cursor}` : ''}`);
-          if (currentRoom !== roomId) return;
+          if (currentRoom !== roomId || version!==quoteNavVersion) return;
           if (page.some(message => message.id === id)) break;
           if (page.length < 40) { page = []; break; }
           cursor = page[0].id;
@@ -678,12 +700,13 @@
         if (!page.length) throw Error('Закреплённое сообщение не найдено в истории.');
         const old = page.some(message => message.key_version !== -1) ? await api(`/api/rooms/${roomId}/legacy-keys`) : [];
         for (const message of page) message.plaintext = tryDecrypt(message, old || []);
-        if (currentRoom !== roomId) return;
+        if (currentRoom !== roomId || version!==quoteNavVersion) return;
         cancelBottomScroll();latestTransitionRoom=null;
         legacy = old || []; beforeId = cursor; displayedRoom=roomId;displayedBeforeId=cursor;currentMessages = page; renderMessages();
       }
       activePinnedMessageId = id;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (currentRoom !== roomId || version!==quoteNavVersion) return;
       document.getElementById(`message-${id}`)?.scrollIntoView({block:'center'});
       await loadPinnedMessages();
     } catch (error) { alert('Не удалось открыть закреплённое сообщение: ' + error.message); }
@@ -1150,22 +1173,75 @@
   };
   function setReply(value){reply=value;document.getElementById('reply-bar').hidden=!value;
     document.getElementById('reply-preview').textContent=value?`${value.author}: ${value.quote}`:'';}
-  async function jumpToMessage(messageId){
-    messageId=Number(messageId);if(!Number.isSafeInteger(messageId)||messageId<1)return;
-    if(currentMessages.some(message=>message.id===messageId)){
-      document.getElementById(`message-${messageId}`)?.scrollIntoView({block:'center',behavior:'smooth'});return;
+  async function jumpToMessage(messageId, options={}){
+    messageId=Number(messageId);if(!Number.isSafeInteger(messageId)||messageId<1)return false;
+    if(options.version===undefined)clearQuoteNavigation();
+    const roomId=currentRoom, version=options.version??quoteNavVersion;
+    const valid=()=>currentRoom===roomId&&quoteNavVersion===version;
+    if(!valid())return false;
+    function revealTarget(){
+      let row=document.getElementById('message-'+messageId);
+      if(!row && options.reveal && historyCriteria().any){
+        // Like opening a search result: show actual history rather than
+        // silently jumping to a row hidden by the active filter.
+        stopScan();clearSearchFields();document.body.classList.remove('global-search-open');
+        document.getElementById('chat-tools').open=false;
+        renderMessages();row=document.getElementById('message-'+messageId);
+      }
+      if(!row){showActionToast('Сообщение больше недоступно');return false;}
+      cancelBottomScroll();
+      const bounds=messagesBox.getBoundingClientRect(), rect=row.getBoundingClientRect();
+      messagesBox.scrollTop+=rect.top-bounds.top-(bounds.height-rect.height)/2;
+      if(options.highlight)highlightQuoteTarget(messageId);
+      updateLatestButton();
+      return true;
     }
-    const roomId=currentRoom;
-    const list=await api(`/api/rooms/${roomId}/messages?limit=40&before_id=${messageId+1}`);
-    if(currentRoom!==roomId)return;
-    if(!list.some(message=>message.id===messageId)){showActionToast('Сообщение больше недоступно');return;}
-    const old=list.some(message=>message.key_version>=0)?await api(`/api/rooms/${roomId}/legacy-keys`):[];
-    if(currentRoom!==roomId)return;
-    cancelBottomScroll();latestTransitionRoom=null;
-    beforeId=messageId+1;displayedRoom=roomId;displayedBeforeId=beforeId;currentMessages=list;legacy=old;
+    if(displayedRoom===roomId&&currentMessages.some(message=>message.id===messageId))return revealTarget();
+    let cursor=options.preferredPage===undefined?messageId+1:options.preferredPage;
+    const fetchPage=page=>api('/api/rooms/'+roomId+'/messages?limit=40'+(page?'&before_id='+page:''));
+    let list=await fetchPage(cursor);
+    if(!valid())return false;
+    if(!list.some(message=>message.id===messageId)&&cursor!==messageId+1){
+      cursor=messageId+1;list=await fetchPage(cursor);
+      if(!valid())return false;
+    }
+    if(!list.some(message=>message.id===messageId)){showActionToast('Сообщение больше недоступно');return false;}
+    const old=list.some(message=>message.key_version>=0)?await api('/api/rooms/'+roomId+'/legacy-keys'):[];
+    if(!valid())return false;
+    cancelBottomScroll();latestTransitionRoom=null;openingUnreadRoom=null;
+    beforeId=cursor;displayedRoom=roomId;displayedBeforeId=cursor;currentMessages=list;legacy=old;
     for(const message of list)message.plaintext=tryDecrypt(message,old);
-    renderMessages();document.getElementById(`message-${messageId}`)?.scrollIntoView({block:'center',behavior:'smooth'});
+    renderMessages();
+    document.getElementById('older').hidden=list.length<40;
+    return revealTarget();
   }
+  async function navigateQuote(rowId, targetId){
+    const origin=currentMessages.find(message=>message.id===rowId);
+    if(currentRoom===null||displayedRoom!==currentRoom||!origin||rowId===targetId)return;
+    // The existing aggregated favorites view is not a conversation. Its
+    // authorized lookup remains available without storing a return context.
+    if(currentRoom!==0&&origin.room_id!==currentRoom)return;
+    const source={room:currentRoom,id:rowId,page:displayedBeforeId};
+    clearQuoteNavigation();const version=quoteNavVersion;
+    try{
+      if(await jumpToMessage(targetId,{version,reveal:true,highlight:true})&&
+          version===quoteNavVersion&&currentRoom===source.room&&currentRoom!==0&&
+          Number.isSafeInteger(rowId)&&rowId>0&&!origin.pending){
+        quoteReturn=source;quoteReturnButton.hidden=false;
+      }
+    }catch(_){if(version===quoteNavVersion)showActionToast('Не удалось открыть исходное сообщение');}
+  }
+  quoteReturnButton.onclick=async()=>{
+    const source=quoteReturn;
+    if(!source||source.room!==currentRoom)return;
+    // Keep the original cursor when it still contains the reply; if the
+    // newest page has moved, use the existing bounded message lookup.
+    quoteReturnButton.disabled=true;
+    clearQuoteNavigation();const version=quoteNavVersion;
+    try{await jumpToMessage(source.id,{version,reveal:true,highlight:true,preferredPage:source.page});}
+    catch(_){if(version===quoteNavVersion){quoteReturn=source;quoteReturnButton.hidden=false;showActionToast('Не удалось вернуться к ответу');}}
+    finally{quoteReturnButton.disabled=false;}
+  };
   const historyResults=document.getElementById('history-results'), historyStatus=document.getElementById('history-status');
   const searchSender=document.getElementById('message-sender'),searchKind=document.getElementById('message-kind'),
     searchFrom=document.getElementById('message-date-from'),searchTo=document.getElementById('message-date-to');
@@ -1603,7 +1679,11 @@
   }
   document.getElementById('messages').addEventListener('click',e=>{
     const jump=e.target.closest('[data-jump-message]');
-    if(jump){if(Number(jump.dataset.jumpMessage)>0)jumpToMessage(jump.dataset.jumpMessage);return;}
+    if(jump){
+      const target=Number(jump.dataset.jumpMessage),row=jump.closest('.msg[data-message-id]');
+      if(target>0&&row)navigateQuote(Number(row.dataset.messageId),target);
+      return;
+    }
     const copy=e.target.closest('[data-copy-message]');
     if(copy){copyMessage(Number(copy.dataset.copyMessage));return;}
     const btn=e.target.closest('[data-reply]');if(btn)replyToMessage(Number(btn.dataset.reply));
@@ -1980,7 +2060,7 @@
         date && previousMessage.date && Math.abs(date-previousMessage.date)<5*60*1000;
       previousDay=day; previousMessage={sender_id:m.sender_id,date};
       return `${newDay ? `<div class="message-date"><span>${esc(dayLabel(date))}</span></div>` : ''}
-        <div id="message-${m.id}" data-message-id="${m.id}" data-selectable="${selectable(m)?1:0}" class="msg ${mine ? 'mine' : ''} ${grouped?'grouped':''}">
+        <div id="message-${m.id}" data-message-id="${m.id}" data-selectable="${selectable(m)?1:0}" class="msg ${mine ? 'mine' : ''} ${grouped?'grouped':''} ${quoteHighlightId===m.id?'quote-jump-highlight':''}">
           ${avatarMarkup(m.sender_avatar, m.sender_id, mine ? 'Я' : (m.sender_display_name || m.sender_username || m.sender_id))}
           <div class="msg-body">
             <div class="msg-head">
@@ -2443,6 +2523,7 @@
     updateComposerTextState();renderDraftStatus();
   }
   function switchComposer(nextRoom){
+    clearQuoteNavigation();
     cancelBottomScroll();openingUnreadRoom=null;latestTransitionRoom=null;displayedRoom=null;displayedBeforeId=null;
     document.body.classList.remove('global-search-open');
     if(selecting)resetSelection();
