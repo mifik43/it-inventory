@@ -3077,6 +3077,7 @@
   const attachmentQueues=new Map();
   let attachmentQueue=[];
   function switchAttachmentQueue(nextRoom){
+    closeAttachmentPreview();
     if(currentRoom && attachmentQueue.length)attachmentQueues.set(currentRoom,attachmentQueue);
     attachmentQueue=attachmentQueues.get(nextRoom)||[];
     if(nextRoom)attachmentQueues.set(nextRoom,attachmentQueue);
@@ -3084,6 +3085,64 @@
   const attachmentQueueEl=document.getElementById('attachment-queue');
   const attachmentList=document.getElementById('attachment-list');
   const sendAttachmentsButton=document.getElementById('send-attachments');
+  const previewDialog=document.getElementById('attachment-preview');
+  const previewImage=document.getElementById('attachment-preview-image');
+  const previewTitle=document.getElementById('attachment-preview-title');
+  const previewStatus=document.getElementById('attachment-preview-status');
+  const previewUrls=new Map();
+  let activePreview=null;
+  // Only local, bounded raster files get a Blob preview. SVG, documents and
+  // larger images remain normal file attachments; no network or disk storage.
+  const pasteImageTypes=new Set(['image/png','image/jpeg','image/webp','image/gif','image/bmp']);
+  const maxAttachmentBytes=200*1024*1024,maxPreviewBytes=12*1024*1024;
+  function canQueueAttachments(){
+    const room=rooms.find(item=>item.id===currentRoom);
+    return Boolean(currentRoom&&identity&&room?.joined&&!room.is_favorites&&!activeEdit()&&!attachmentsSending);
+  }
+  function previewable(file){return file.size>0&&file.size<=maxPreviewBytes&&pasteImageTypes.has(file.type);}
+  function localPreviewUrl(file){
+    if(!previewUrls.has(file))previewUrls.set(file,URL.createObjectURL(file));
+    return previewUrls.get(file);
+  }
+  function resetAttachmentPreview(){
+    activePreview=null;
+    if(previewImage){previewImage.removeAttribute('src');previewImage.hidden=true;}
+    if(previewTitle)previewTitle.textContent='Предпросмотр вложения';
+  }
+  function closeAttachmentPreview(){
+    if(previewDialog?.open)previewDialog.close();
+    resetAttachmentPreview();
+  }
+  function showAttachmentPreview(file){
+    if(!previewDialog||!attachmentQueue.includes(file)||!canQueueAttachments()||!previewable(file))return;
+    activePreview={file,roomId:currentRoom};
+    previewTitle.textContent=file.name;
+    previewStatus.textContent='Изображение ещё не отправлено.';
+    previewImage.hidden=false;
+    previewImage.src=localPreviewUrl(file);
+    if(!previewDialog.open)previewDialog.showModal();
+  }
+  if(previewDialog){
+    document.getElementById('attachment-preview-close').onclick=closeAttachmentPreview;
+    previewDialog.addEventListener('close',()=>{if(!previewDialog.open)resetAttachmentPreview();});
+    previewImage.onerror=()=>{
+      if(!activePreview)return;
+      previewImage.hidden=true;
+      previewStatus.textContent='Не удалось показать это изображение. Оно остаётся в очереди как файл.';
+    };
+  }
+  function syncAttachmentPreviews(files){
+    if(activePreview&&(activePreview.roomId!==currentRoom||!files.includes(activePreview.file)||!canQueueAttachments()))closeAttachmentPreview();
+    for(const [file,url] of previewUrls){
+      if(!files.includes(file)){URL.revokeObjectURL(url);previewUrls.delete(file);}
+    }
+  }
+  window.addEventListener('pagehide',()=>{
+    closeAttachmentPreview();
+    for(const url of previewUrls.values())URL.revokeObjectURL(url);
+    previewUrls.clear();
+  });
+  window.addEventListener('pageshow',event=>{if(event.persisted)renderAttachmentQueue();});
   function formatFileSize(bytes){
     if(bytes<1024)return `${bytes} Б`;
     if(bytes<1024*1024)return `${(bytes/1024).toFixed(0)} КБ`;
@@ -3091,25 +3150,54 @@
   }
   function renderAttachmentQueue(){
     attachmentQueueEl.hidden=attachmentQueue.length===0||Boolean(activeEdit());
+    const queuedFiles=attachmentQueueEl.hidden?[]:[...attachmentQueue];
+    syncAttachmentPreviews(queuedFiles);
     attachmentList.replaceChildren();
-    const queuedFiles=[...attachmentQueue];
-    queuedFiles.forEach((file,index)=>{
+    for(const file of queuedFiles){
       const item=document.createElement('div');item.className='attachment-queue-item';
+      const info=document.createElement('div');info.className='attachment-queue-info';
       const name=document.createElement('span');name.className='attachment-queue-name';name.textContent=file.name;
       name.title=file.name;
       const size=document.createElement('span');size.className='attachment-queue-size';size.textContent=formatFileSize(file.size);
+      info.append(name,size);
+      if(previewable(file)&&previewDialog){
+        const thumb=document.createElement('button');thumb.type='button';thumb.className='attachment-thumb';
+        thumb.setAttribute('aria-label',`Предпросмотр ${file.name}`);thumb.title='Открыть предпросмотр';
+        thumb.disabled=!canQueueAttachments();thumb.onclick=()=>showAttachmentPreview(file);
+        const image=document.createElement('img');image.alt='';image.loading='lazy';image.decoding='async';
+        image.onerror=()=>{image.hidden=true;thumb.textContent='Фото';};
+        image.src=localPreviewUrl(file);thumb.append(image);item.append(thumb);
+      }else{
+        const icon=document.createElement('span');icon.className='attachment-file-icon';icon.textContent='Файл';icon.setAttribute('aria-hidden','true');item.append(icon);
+      }
       const remove=document.createElement('button');remove.type='button';remove.className='attachment-remove';
       remove.textContent='×';remove.setAttribute('aria-label',`Убрать файл ${file.name}`);
       remove.disabled=attachmentsSending;remove.onclick=()=>{const currentIndex=attachmentQueue.indexOf(file);if(currentIndex>=0)attachmentQueue.splice(currentIndex,1);renderAttachmentQueue();};
-      item.append(name,size,remove);attachmentList.append(item);
-    });
-    sendAttachmentsButton.disabled=attachmentsSending||attachmentQueue.length===0||!currentRoom||!identity||Boolean(activeEdit());
+      item.append(info,remove);attachmentList.append(item);
+    }
+    sendAttachmentsButton.disabled=attachmentQueue.length===0||!canQueueAttachments();
     sendAttachmentsButton.textContent=attachmentsSending?'Отправка…':`Отправить файлы (${attachmentQueue.length})`;
   }
   let attachmentsSending=false;
+  // All entry points share one room-bound queue, size checks and explicit send.
+  function enqueueAttachments(files, imageOnly=false){
+    if(!canQueueAttachments()){
+      showActionToast('Откройте чат и завершите редактирование или отправку.');return;
+    }
+    let added=0,invalid=0;
+    for(const file of files){
+      if(!file.size||file.size>maxAttachmentBytes){invalid++;continue;}
+      if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified)){
+        attachmentQueue.push(file);added++;
+      }
+    }
+    renderAttachmentQueue();
+    showActionToast(added?(imageOnly?'Изображение добавлено.':'Вложения добавлены.')+
+      ' Нажмите «Отправить файлы».'+(invalid?' Часть файлов пропущена.':''):
+      invalid?'Пустой файл или размер превышает 200 МБ.':'Файл уже в очереди.');
+  }
   // A screenshot pasted into the composer is only a local attachment draft.
   // Ordinary text and mixed clipboard data keep the browser's normal behavior.
-  const pasteImageTypes=new Set(['image/png','image/jpeg','image/webp','image/gif','image/bmp']);
   composerInput.addEventListener('paste',event=>{
     const data=event.clipboardData;
     if(!data||data.getData('text/plain'))return;
@@ -3118,29 +3206,14 @@
     const files=items.length?items:Array.from(data.files||[]).filter(isImage);
     if(!files.length)return;
     event.preventDefault();
-    if(!currentRoom||!identity||activeEdit()||attachmentsSending){
-      showActionToast('Откройте чат и завершите редактирование или отправку.');return;
-    }
-    let added=0,invalid=0;
-    for(const file of files){
-      if(file.size<=0||file.size>200*1024*1024){invalid++;continue;}
-      if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified)){
-        attachmentQueue.push(file);added++;
-      }
-    }
-    renderAttachmentQueue();
-    showActionToast(added?'Изображение добавлено. Нажмите «Отправить файлы».'+(invalid?' Часть файлов пропущена.':''):
-      invalid?'Изображение пустое или превышает 200 МБ.':'Изображение уже в очереди.');
+    enqueueAttachments(files,true);
   });
   document.getElementById('file-input').onchange=e=>{
-    if(activeEdit()){e.target.value='';return;}
-    for(const file of e.target.files){
-      if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);
-    }
-    e.target.value='';renderAttachmentQueue();
+    const files=Array.from(e.target.files||[]);e.target.value='';
+    if(files.length)enqueueAttachments(files);
   };
   sendAttachmentsButton.onclick=async()=>{
-    if(attachmentsSending||!currentRoom||!identity||activeEdit())return;
+    if(!canQueueAttachments()||!attachmentQueue.length)return;
     const rid=currentRoom,queue=attachmentQueue;
     let quoted=reply;
     attachmentsSending=true;renderAttachmentQueue();
@@ -3153,10 +3226,10 @@
     }finally{attachmentsSending=false;renderAttachmentQueue();}
   };
   const dropTarget=document.getElementById('main');let dragDepth=0;
-  dropTarget.addEventListener('dragenter',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();dragDepth++;dropTarget.classList.add('chat-drop-active');});
-  dropTarget.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault();});
+  dropTarget.addEventListener('dragenter',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();if(!canQueueAttachments())return;dragDepth++;dropTarget.classList.add('chat-drop-active');});
+  dropTarget.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files')){e.preventDefault();e.dataTransfer.dropEffect=canQueueAttachments()?'copy':'none';}});
   dropTarget.addEventListener('dragleave',e=>{if(!e.dataTransfer?.types.includes('Files'))return;e.preventDefault();if(--dragDepth<=0){dragDepth=0;dropTarget.classList.remove('chat-drop-active');}});
-  dropTarget.addEventListener('drop',e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;dropTarget.classList.remove('chat-drop-active');if(activeEdit()){showActionToast('Сначала завершите редактирование.');return;}for(const file of e.dataTransfer.files)if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified))attachmentQueue.push(file);renderAttachmentQueue();});
+  dropTarget.addEventListener('drop',e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;dropTarget.classList.remove('chat-drop-active');enqueueAttachments(Array.from(e.dataTransfer.files));});
   window.setupBroadcast({api,send,refresh,ready:()=>Boolean(identity)});
   try {await initIdentity();} catch(e) {offerNewDeviceKey('Не удалось загрузить ключ: '+e.message+' Нажмите «Сгенерировать ключ», чтобы создать ключ на этом устройстве.');}
   await draftSync.start();

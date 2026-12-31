@@ -9,7 +9,7 @@
   <script defer src="{{ url_for('static', filename='js/theme-toggle.js', v='20261226') }}"></script>
   <meta name="csrf-token" content="{{ csrf_token() if csrf_token is defined else '' }}">
   <link rel="manifest" href="/static/chat/manifest.json">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=46) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chat/index.css', v=47) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/utilities.css') }}">
 </head>
 <body>
@@ -112,6 +112,7 @@
       <button id="attach-button" disabled onclick="document.getElementById('file-input').click()" title="Прикрепить файл" aria-label="Прикрепить файл">📎</button>
       <div id="attachment-queue" hidden aria-label="Выбранные вложения">
         <div id="attachment-list"></div>
+        <div class="attachment-queue-note">Файлы ещё не отправлены. Проверьте вложения перед отправкой.</div>
         <label id="image-display-choice" title="Как показывать выбранные изображения"><input type="checkbox" id="show-images-inline" checked> Показывать изображения в чате</label>
         <button type="button" id="send-attachments" disabled>Отправить файлы</button>
       </div>
@@ -151,6 +152,14 @@
     <div id="media-gallery-list" aria-live="polite"></div>
     <p id="media-gallery-status" role="status"></p>
     <button id="media-gallery-more" type="button">Показать более ранние</button>
+  </dialog>
+  <dialog id="attachment-preview" aria-labelledby="attachment-preview-title">
+    <div class="media-dialog-header"><strong id="attachment-preview-title">Предпросмотр вложения</strong><button type="button" id="attachment-preview-close" aria-label="Закрыть предпросмотр">×</button></div>
+    <div id="attachment-preview-content">
+      <img id="attachment-preview-image" alt="Предпросмотр выбранного изображения" hidden>
+      <p id="attachment-preview-status" role="status">Изображение ещё не отправлено.</p>
+    </div>
+    <small>Локальный предпросмотр. Отправка только по кнопке «Отправить файлы».</small>
   </dialog>
   <dialog id="media-viewer" aria-label="Просмотр медиа">
     <div class="media-dialog-header"><strong id="media-viewer-title"></strong><button type="button" id="media-viewer-close" aria-label="Закрыть">×</button></div>
@@ -203,6 +212,6 @@
   <script src="/static/chat/broadcast.js?v=3"></script>
   <script src="/static/chat/push.js?v=1"></script>
   <script src="/static/chat/drafts.js?v=1"></script>
-  <script src="/static/chat/chat.js?v=54"></script>
+  <script src="/static/chat/chat.js?v=55"></script>
 </body>
 </html>
