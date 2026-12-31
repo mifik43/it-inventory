@@ -61,7 +61,7 @@
                         <label class="form-label" for="site_id">Объект назначения</label>
                         <select class="form-select" name="site_id" id="site_id" required>
                             <option value="">Выберите объект</option>
-                            {% for site in destinations %}<option value="{{ site.id }}">{{ site.name }}</option>{% endfor %}
+                            {% for site in destinations %}<option value="{{ site.id }}"{% if site.id|string == request.form.get('site_id') %} selected{% endif %}>{{ site.name }}</option>{% endfor %}
                         </select>
                         <div class="form-text">Перемещение обновит привязку в паспорте. Сотрудник сохранится.</div>
                     </div>

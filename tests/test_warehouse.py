@@ -248,3 +248,41 @@ def test_printer_consumption_and_refill(app):
         assert [db.session.get(StockItem, i).quantity for i in (1, 2, 3)] == [4, 1, 5]
         assert PrinterEvent.query.count() == 4
         assert StockMovement.query.filter_by(action='consume').count() == 3
+
+
+def test_rejected_device_transfer_keeps_destination_for_retry(app):
+    client = login(app)
+    path = '/warehouse/devices/1'
+    assert move(client, path, 0, 'receive').status_code == 302
+
+    # A same-room transfer is rejected as a no-op, without recording movement.
+    rejected = move(client, path, 1, 'transfer', site_id=1, location='Shelf',
+                    note='Moving to the new room')
+    assert rejected.status_code == 400
+    assert '<option value="1" selected>Office A</option>' in rejected.text
+    assert 'name="location" value="Shelf"' in rejected.text
+    assert 'Moving to the new room' in rejected.text
+
+    # The destination remains selected when a different room name is too long.
+    rejected = move(client, path, 1, 'transfer', site_id=2, location='x' * 201,
+                    note='Moving to another office')
+    assert rejected.status_code == 400
+    assert '<option value="2" selected>Office B</option>' in rejected.text
+    assert 'Moving to another office' in rejected.text
+    assert 'Office C' not in rejected.text
+    assert 'value="4"' not in rejected.text.split('id="site_id"', 1)[1].split('</select>', 1)[0]
+    with app.app_context():
+        assert db.session.get(Device, 1).location == 'Shelf'
+        assert StockMovement.query.count() == 1
+
+    # A direct GET has no pending transfer selected. After a successful retry
+    # the usual redirect and stored location are unchanged.
+    fresh = client.get(path + '?action=transfer')
+    assert '<option value="1" selected>' not in fresh.text
+    assert '<option value="2" selected>' not in fresh.text
+    assert move(client, path, 1, 'transfer', site_id=2, location='Room 7',
+                note='Moving to another office').status_code == 302
+    with app.app_context():
+        assert db.session.get(Device, 1).location == 'Room 7'
+        assert StockMovement.query.filter_by(action='transfer').count() == 1
+        assert StockMovement.query.count() == 2
