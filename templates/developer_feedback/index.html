@@ -1,0 +1,30 @@
+{% extends 'base/base.html' %}
+{% block title %}Написать разработчику{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-12 col-lg-8">
+        <h1 class="h3 mb-2">Написать разработчику</h1>
+        <p class="text-muted">Предложите улучшение IT Inventory или опишите ошибку. Это не заявка в HelpDesk.</p>
+        <section class="card p-3 p-md-4">
+            {% if error %}<p role="alert" class="alert alert-warning">{{ error }}</p>{% endif %}
+            {% if not configured %}
+            <p role="status" class="alert alert-info mb-0">Почтовый канал разработчика пока не настроен. Отправка недоступна.</p>
+            {% else %}
+            <form method="post" action="{{ url_for('developer_feedback.index') }}">
+                {% include 'base/browser_csrf_input.html' %}
+                <div class="mb-3">
+                    <label class="form-label" for="feedback-subject">Тема</label>
+                    <input class="form-control" id="feedback-subject" name="subject" required maxlength="{{ max_subject }}" value="{{ subject }}">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="feedback-message">Сообщение</label>
+                    <textarea class="form-control" id="feedback-message" name="message" rows="7" required maxlength="{{ max_message }}" aria-describedby="feedback-note">{{ message }}</textarea>
+                    <div class="form-text" id="feedback-note">Отправляются только тема и текст по электронной почте. Не включайте пароли, токены и конфиденциальные данные. Если хотите получить ответ, добровольно укажите контакт в тексте.</div>
+                </div>
+                <button class="btn btn-primary" type="submit"><i class="bi bi-envelope" aria-hidden="true"></i> Отправить разработчику</button>
+            </form>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

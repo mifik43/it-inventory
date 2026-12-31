@@ -59,6 +59,7 @@
                     <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('helpdesk.index') }}">Мои заявки</a>
                     <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('helpdesk.chats') }}">Чаты {% if unread_tickets %}<span class="badge bg-primary">{{ unread_tickets }}</span>{% endif %}</a>
                     {% endif %}
+                    {% if developer_feedback_available %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('developer_feedback.index') }}">Написать разработчику</a>{% endif %}
                     <span class="ms-auto small text-muted">{{ current_user.display_name }}</span>
                     <button type="button" class="theme-toggle" id="themeToggle" title="Переключить тему"><i class="bi bi-moon-stars" id="themeIcon"></i></button>
                     <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('users.change_password') }}">Сменить пароль</a>

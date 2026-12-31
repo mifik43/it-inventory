@@ -16,6 +16,14 @@ def get_connection_string():
 class Config:
     SECRET_KEY = os.environ.get('SECRET_KEY')
     PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN')
+
+    DEVELOPER_FEEDBACK_TO = os.getenv('DEVELOPER_FEEDBACK_TO', '')
+    DEVELOPER_FEEDBACK_FROM = os.getenv('DEVELOPER_FEEDBACK_FROM', '')
+    DEVELOPER_FEEDBACK_SMTP_HOST = os.getenv('DEVELOPER_FEEDBACK_SMTP_HOST', '')
+    DEVELOPER_FEEDBACK_SMTP_PORT = os.getenv('DEVELOPER_FEEDBACK_SMTP_PORT', '')
+    DEVELOPER_FEEDBACK_SMTP_MODE = os.getenv('DEVELOPER_FEEDBACK_SMTP_MODE', 'ssl')
+    DEVELOPER_FEEDBACK_SMTP_USER = os.getenv('DEVELOPER_FEEDBACK_SMTP_USER', '')
+    DEVELOPER_FEEDBACK_SMTP_PASSWORD = os.getenv('DEVELOPER_FEEDBACK_SMTP_PASSWORD', '')
     MONITOR_WATCHDOG = os.getenv('MONITOR_WATCHDOG', 'true').lower() in ('true', '1', 'yes')
     RECURRING_TASKS_BACKGROUND = os.getenv('RECURRING_TASKS_BACKGROUND', 'false' if os.getenv('ALLOW_DESTRUCTIVE_TEST_DB') == '1' else 'true').lower() in ('true', '1', 'yes')
     BACKUP_STATUS_DIR = os.getenv('BACKUP_STATUS_DIR') or Path(__file__).resolve().parent / 'backup-status'

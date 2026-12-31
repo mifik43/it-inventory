@@ -1,6 +1,6 @@
 from .requirements import get_current_user, get_current_user_permissions
 from templates.roles.permissions import Permissions
-from flask import url_for
+from flask import current_app, url_for
 from .module_registry import is_module_enabled
 from templates.search.access import SEARCH_LINK_PERMISSIONS, searchable_modules
 
@@ -654,4 +654,7 @@ def create_main_menu():
         menu.add_item(create_global_search_link())
     menu.add_item(link("bi-question-circle", "Справка", "help.index",
                        ["help.index", "help.section"], [], "help"))
+    if "developer_feedback" in current_app.blueprints:
+        menu.add_item(link("bi-envelope", "Написать разработчику", "developer_feedback.index",
+                           ["developer_feedback.index"], []))
     return menu

@@ -176,6 +176,7 @@ jobs:
           python tests/browser_chat_backup.py
           python tests/chat_create_room_browser.py
           python tests/chat_unread_navigation_browser.py
+          python tests/developer_feedback_browser.py
           python tests/mfa_browser.py
           python tests/kkm_policy_browser.py
           python tests/kkm_registry_browser.py

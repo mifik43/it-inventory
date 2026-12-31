@@ -54,6 +54,13 @@ def enforce_browser_security():
         request.max_form_memory_size = min(request.max_form_memory_size or limit, limit)
         if request.content_length is not None and request.content_length > request.max_content_length:
             abort(413)
+    if request.endpoint == 'developer_feedback.index' and request.method == 'POST':
+        # Cap a regular URL-encoded feedback form before any CSRF form parsing.
+        limit = 48 * 1024
+        request.max_content_length = min(request.max_content_length or limit, limit)
+        request.max_form_memory_size = min(request.max_form_memory_size or limit, limit)
+        if request.content_length is not None and request.content_length > request.max_content_length:
+            abort(413)
     if request.endpoint == 'helpdesk.service_manage' and request.method == 'POST':
         limit = 16 * 1024
         request.max_content_length = min(request.max_content_length or limit, limit)

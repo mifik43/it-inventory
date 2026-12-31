@@ -13,6 +13,7 @@ ACCOUNT_ENDPOINTS = {
     'index', 'users.login', 'users.logout', 'users.change_password',
     'notifications.index', 'users.mfa_manage', 'users.mfa_start', 'users.mfa_confirm',
     'users.mfa_disable', 'users.mfa_regenerate',
+    'developer_feedback.index',
 }
 TICKET_ENDPOINTS = {
     'helpdesk.portal', 'helpdesk.index', 'helpdesk.create', 'helpdesk.detail',

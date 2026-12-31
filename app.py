@@ -65,6 +65,7 @@ from excel_utils import (
 )
 
 from templates.base.navigation import create_main_menu
+from templates.developer_feedback.routes import developer_feedback_bp
 
 
 from templates.help.help_routes import bluprint_help_routes
@@ -105,6 +106,7 @@ socketio = SocketIO(
 
 # ========== Регистрация blueprint'ов ==========
 app.register_blueprint(bluprint_user_routes)
+app.register_blueprint(developer_feedback_bp)
 app.register_blueprint(bluprint_roles_routes)
 app.register_blueprint(bluprint_provider_routes)
 app.register_blueprint(bluprint_devices_routes)
@@ -300,6 +302,7 @@ def inject_common_variables():
     from templates.roles.permissions import Permissions
     return {
         'menu': create_main_menu(),
+        'developer_feedback_available': True,
         'applicant_only': applicant_only(),
         'applicant_has_helpdesk': Permissions.helpdesk_submit in get_current_user_permissions(),
         'has_chat_access': Permissions.chat_access in get_current_user_permissions(),
