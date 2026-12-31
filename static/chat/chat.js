@@ -4,7 +4,7 @@
 
 (async function () {
   'use strict';
-  const CHAT_VERSION = 'v11';
+  const CHAT_VERSION = 'v12';
   console.log('[chat] version', CHAT_VERSION);
 
   // ---------- ждём sodium ----------
@@ -297,6 +297,8 @@
     }catch(_){}return null;
   }
   let beforeId = null;
+  let openingUnreadRoom = null;
+  let displayedRoom = null, displayedBeforeId = null, latestTransitionRoom = null;
   let refreshInFlight = false;
   let refreshPending = false;
   let roomListPromise = null;
@@ -305,6 +307,7 @@
   let roomListPending = false;
   let suppressScrollUpdates = false;
   let suppressScrollTimer = 0;
+  let bottomScrollEpoch = 0;
   const messagesBox = document.getElementById('messages');
   const readConfirmed = new Map(), readInFlight = new Set();
   let readTimer = 0;
@@ -314,8 +317,9 @@
   }
   async function syncVisibleReadCursor() {
     const rid=currentRoom;
-    if(!rid || document.hidden || beforeId || !identity || readInFlight.has(rid) ||
-       search.value.trim() || starredOnly.checked || !messagesBox.getClientRects().length ||
+    if(!rid || document.hidden || beforeId || displayedRoom!==rid || displayedBeforeId!==null ||
+       latestTransitionRoom===rid || !identity || readInFlight.has(rid) ||
+       historyCriteria().any || !messagesBox.getClientRects().length ||
        document.getElementById('media-gallery').open || document.getElementById('media-viewer').open) return;
     const message=[...currentMessages].reverse().find(item=>Number(item.id)>0 && !item.pending);
     if(!message || !(message.plaintext || tryDecrypt(message,legacy))) return;
@@ -334,19 +338,92 @@
       const cursor=Number(result.message_id)||0;
       readConfirmed.set(rid,Math.max(cursor,readConfirmed.get(rid)||0));
       const current=rooms.find(item=>item.id===rid);
-      if(current){
-        current.read_cursor_id=cursor;
-        if(cursor>=Number(current.last_message_id||0))current.unread_count=0;
+      // A newer cursor than the room-list snapshot can invalidate its count.
+      // Keep the snapshot intact until the list is reloaded, unless everything
+      // in that snapshot is confirmed read.
+      if(current && cursor>=Number(current.last_message_id||0)){
+        current.read_cursor_id=Math.max(Number(current.read_cursor_id||0),cursor);current.unread_count=0;
       }
+      updateLatestButton();
       ok=true;
       await loadRooms();
     } catch(error) {console.warn('[chat] read cursor sync failed',error.status || '');}
     finally {readInFlight.delete(rid);if(ok && currentRoom===rid)scheduleReadCursor();}
   }
-  function updateLatestButton() {
-    const awayFromBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight > 120;
-    document.getElementById('latest').hidden = currentRoom === null || (!beforeId && !awayFromBottom);
+  function unreadNavigationState() {
+    const empty={count:0, firstId:null, complete:false};
+    const room=rooms.find(item=>item.id===currentRoom);
+    if(!currentRoom || !room?.joined || room.is_saved || room.is_favorites || historyCriteria().any)
+      return empty;
+    const cursor=Number(room.read_cursor_id||0), count=Number(room.unread_count||0);
+    // Do not guess a count from local rows or use a stale room-list count
+    // after a newer read cursor was confirmed by the server.
+    if(!Number.isSafeInteger(cursor) || cursor<0 || !Number.isSafeInteger(count) || count<=0 ||
+       (readConfirmed.get(currentRoom)||0)>cursor) return empty;
+    const last=Number(room.last_message_id||0);
+    if(!Number.isSafeInteger(last) || last<=cursor)return empty;
+    if(displayedRoom!==currentRoom || displayedBeforeId!==beforeId || latestTransitionRoom===currentRoom)
+      return {...empty,count};
+    const incoming=currentMessages.filter(message=>message.room_id===currentRoom && !message.pending &&
+      message.sender_id!==ME && Number(message.id)>cursor && Number(message.id)<=last);
+    // A paginated page can contain only part of the unread history.
+    // Label that boundary honestly rather than claiming the global first unread.
+    return {count,firstId:incoming.length && incoming.length<=count ? incoming[0].id : null,
+      complete:incoming.length===count};
   }
+  function updateUnreadNavigation(preserveAnchor=true) {
+    const state=unreadNavigationState(), badge=document.getElementById('latest-unread-count');
+    const latest=document.getElementById('latest'), jump=document.getElementById('unread-jump');
+    const countText=state.count>99?'99+':String(state.count||'');
+    if(badge.textContent!==countText)badge.textContent=countText;
+    if(badge.hidden===Boolean(state.count))badge.hidden=!state.count;
+    const latestLabel='К последним сообщениям'+(state.count?'; непрочитанных: '+state.count:'');
+    if(latest.title!==latestLabel){latest.setAttribute('aria-label',latestLabel);latest.title=latestLabel;}
+    const row=state.firstId===null?null:document.getElementById('message-'+state.firstId);
+    let marker=document.getElementById('unread-divider');
+    if(jump.hidden===Boolean(row))jump.hidden=!row;
+    const label=state.complete?'Непрочитанные сообщения':'Непрочитанные на этой странице';
+    const jumpLabel=state.complete?'К началу непрочитанных':'К непрочитанным на этой странице';
+    if(jump.title!==jumpLabel){jump.setAttribute('aria-label',jumpLabel);jump.title=jumpLabel;}
+    // Keep an on-screen bubble in place if confirmation or a live update
+    // moves/removes the divider. Never rebuild message DOM or restart media.
+    if((!marker&&!row)||(marker && marker.nextElementSibling===row && row)){
+      if(marker && marker.textContent!==label){marker.textContent=label;marker.setAttribute('aria-label',label);}
+      return state;
+    }
+    const atBottom=keepMessagesAtBottom&&!beforeId;
+    const anchor=preserveAnchor&&!atBottom&&[...messagesBox.querySelectorAll('.msg[id]')].find(
+      item=>item.getBoundingClientRect().bottom>messagesBox.getBoundingClientRect().top);
+    const offset=anchor?anchor.getBoundingClientRect().top:0;
+    marker?.remove();
+    if(row){
+      marker=document.createElement('div');marker.id='unread-divider';marker.className='unread-divider';
+      marker.setAttribute('role','separator');marker.setAttribute('aria-label',label);marker.textContent=label;
+      row.before(marker);
+    }
+    if(anchor)messagesBox.scrollTop+=anchor.getBoundingClientRect().top-offset;
+    else if(preserveAnchor&&atBottom)messagesBox.scrollTop=messagesBox.scrollHeight;
+    return state;
+  }
+  function updateLatestButton() {
+    updateUnreadNavigation();
+    const awayFromBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight > 120;
+    document.getElementById('latest').hidden = currentRoom === null || (!beforeId && latestTransitionRoom!==currentRoom && !awayFromBottom);
+  }
+  function cancelBottomScroll() {
+    ++bottomScrollEpoch;clearTimeout(suppressScrollTimer);
+    suppressScrollUpdates=false;keepMessagesAtBottom=false;
+  }
+  function jumpToLoadedUnread() {
+    updateUnreadNavigation();
+    const marker=document.getElementById('unread-divider');
+    if(!marker)return false;
+    cancelBottomScroll();
+    messagesBox.scrollTop+=marker.getBoundingClientRect().top-messagesBox.getBoundingClientRect().top;
+    updateLatestButton();scheduleReadCursor();
+    return true;
+  }
+  document.getElementById('unread-jump').onclick=jumpToLoadedUnread;
   messagesBox?.addEventListener('scroll', () => {
     if (suppressScrollUpdates) return;
     keepMessagesAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
@@ -356,7 +433,7 @@
   function appendLiveMessage(message) {
     if (!message || message.room_id !== currentRoom || currentMessages.some(item => item.id === message.id)) return;
     // A paginated older page must not mix in messages from the newest page.
-    if (beforeId) { updateLatestButton(); return; }
+    if (beforeId || displayedRoom!==currentRoom || displayedBeforeId!==null) { updateLatestButton(); return; }
     const wasAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
     currentMessages.push({...message, plaintext:tryDecrypt(message, legacy)});
     keepMessagesAtBottom = wasAtBottom;
@@ -401,13 +478,17 @@
     keepMessagesAtBottom = true;
     suppressScrollUpdates = true;
     clearTimeout(suppressScrollTimer);
+    const epoch=++bottomScrollEpoch;
     box.scrollTop = box.scrollHeight;
     updateLatestButton();
     requestAnimationFrame(() => {
+      if(epoch!==bottomScrollEpoch)return;
       box.scrollTop = box.scrollHeight;
       requestAnimationFrame(() => {
+        if(epoch!==bottomScrollEpoch)return;
         box.scrollTop = box.scrollHeight;
         suppressScrollTimer = setTimeout(() => {
+          if(epoch!==bottomScrollEpoch)return;
           suppressScrollUpdates = false;
           scheduleReadCursor();
         }, 100);
@@ -422,10 +503,15 @@
     }, delay));
   }
   document.getElementById('older').onclick=()=>{
-    if(currentMessages.length){beforeId=currentMessages[0].id;refresh();}
+    if(currentMessages.length){cancelBottomScroll();latestTransitionRoom=null;beforeId=currentMessages[0].id;refresh();}
   };
-  document.getElementById('latest').onclick=async()=>{
-    if(beforeId){beforeId=null;await refresh();}
+  document.getElementById('latest').onclick=()=>{
+    if(beforeId || displayedBeforeId!==null || latestTransitionRoom===currentRoom){
+      // A periodic refresh may still be returning an older page. Do not mix
+      // or mark those rows read while the newest page is being fetched.
+      cancelBottomScroll();latestTransitionRoom=currentRoom;beforeId=null;
+      updateLatestButton();refresh();return;
+    }
     scrollMessagesToBottom();
   };
   async function refresh(){
@@ -435,9 +521,9 @@
     try{
       await loadRooms(); if(rid === null || sequence!==seq)return;
       if(!rooms.some(r=>r.id===rid)){showRoom(null);return;}
-      const hadCursor = Boolean(beforeId);
+      const requestBefore=beforeId, hadCursor=Boolean(requestBefore);
       const requestRoomId = rid === 0 ? 0 : rid;
-      const list=await api(`/api/rooms/${requestRoomId}/messages?limit=40${beforeId ? `&before_id=${beforeId}` : ''}`);
+      const list=await api(`/api/rooms/${requestRoomId}/messages?limit=40${requestBefore ? `&before_id=${requestBefore}` : ''}`);
       const old=rid!==0 && list.some(m=>m.key_version!==-1)?await api(`/api/rooms/${rid}/legacy-keys`):[];
       const previousById = new Map(currentMessages.map(message => [message.id, message]));
       const wasAtBottom = !beforeId && messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
@@ -452,17 +538,24 @@
         if (previous) message._previousPosition = previous._previousPosition;
         else message._previousPosition = messagesBox.scrollHeight;
       }
-      if(currentRoom!==rid||sequence!==seq)return;
+      if(currentRoom!==rid||sequence!==seq||requestBefore!==beforeId)return;
       const signature = messages => messages.map(message => `${message.id}:${message.ciphertext}:${message.pending ? 1 : 0}:${message.edited_at || ''}:${JSON.stringify(message.reactions || [])}:${JSON.stringify(message.read_receipts || null)}`).join('|');
       const changed = signature(list) !== signature(currentMessages) || list.some(message=>{
         const previous=previousById.get(message.id);
         return JSON.stringify(message.poll_votes||null)!==JSON.stringify(previous?.poll_votes||null);
       });
-      currentMessages=list;legacy=old;
+      currentMessages=list;legacy=old;displayedRoom=rid;displayedBeforeId=requestBefore;
+      const explicitLatest=latestTransitionRoom===rid&&!hadCursor;
+      if(explicitLatest){latestTransitionRoom=null;openingUnreadRoom=null;}
+      const opening=openingUnreadRoom===rid&&!hadCursor;
+      if(opening)openingUnreadRoom=null;
+      const startAtUnread=opening&&unreadNavigationState().firstId!==null;
       if (changed) {
-        keepMessagesAtBottom = wasAtBottom && !hadCursor;
+        keepMessagesAtBottom = explicitLatest || (wasAtBottom && !hadCursor && !startAtUnread);
         renderMessages();
       }
+      if(explicitLatest&&!changed)scrollMessagesToBottom();
+      else if(startAtUnread)jumpToLoadedUnread();
       scheduleReadCursor();
       document.getElementById('older').hidden=list.length<40;
       updateLatestButton();
@@ -586,7 +679,8 @@
         const old = page.some(message => message.key_version !== -1) ? await api(`/api/rooms/${roomId}/legacy-keys`) : [];
         for (const message of page) message.plaintext = tryDecrypt(message, old || []);
         if (currentRoom !== roomId) return;
-        legacy = old || []; beforeId = cursor; currentMessages = page; keepMessagesAtBottom = false; renderMessages();
+        cancelBottomScroll();latestTransitionRoom=null;
+        legacy = old || []; beforeId = cursor; displayedRoom=roomId;displayedBeforeId=cursor;currentMessages = page; renderMessages();
       }
       activePinnedMessageId = id;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -1067,7 +1161,8 @@
     if(!list.some(message=>message.id===messageId)){showActionToast('Сообщение больше недоступно');return;}
     const old=list.some(message=>message.key_version>=0)?await api(`/api/rooms/${roomId}/legacy-keys`):[];
     if(currentRoom!==roomId)return;
-    beforeId=messageId+1;currentMessages=list;legacy=old;
+    cancelBottomScroll();latestTransitionRoom=null;
+    beforeId=messageId+1;displayedRoom=roomId;displayedBeforeId=beforeId;currentMessages=list;legacy=old;
     for(const message of list)message.plaintext=tryDecrypt(message,old);
     renderMessages();document.getElementById(`message-${messageId}`)?.scrollIntoView({block:'center',behavior:'smooth'});
   }
@@ -1911,6 +2006,7 @@
     }
     for(const player of players.values())player.pause();
     if(openMenuId&&!selecting){const menu=document.getElementById(openMenuId)?.querySelector('.message-menu');if(menu)menu.open=true;}
+    updateUnreadNavigation(false);
     if (keepMessagesAtBottom && !beforeId) {
       scrollMessagesToBottom();
     } else if (anchorId) {
@@ -1960,6 +2056,9 @@
       let communities = [];
       try {
         rooms = await api('/api/rooms');
+        // Update the boundary and badge even when message ciphertext did not
+        // change (e.g. another device confirmed read or an older page is open).
+        updateLatestButton();
       } catch (e) { if(e.status===401 || e.status===403){location.reload();return;} status('Список чатов: '+e.message);return; }
       try { communities = await api('/api/communities'); communitiesCache = communities; } catch (_) { communities = []; }
       try {
@@ -2089,6 +2188,7 @@
     try {
       const result=await api(`/api/rooms/${roomId}/read-cursor`, {method:'PUT', body:JSON.stringify({message_id:room.last_message_id})});
       readConfirmed.set(roomId,Math.max(Number(result.message_id)||0,readConfirmed.get(roomId)||0));
+      updateLatestButton();
       await loadRooms();
     } catch (error) { status('Не удалось отметить чат прочитанным: '+error.message); }
   };
@@ -2343,6 +2443,7 @@
     updateComposerTextState();renderDraftStatus();
   }
   function switchComposer(nextRoom){
+    cancelBottomScroll();openingUnreadRoom=null;latestTransitionRoom=null;displayedRoom=null;displayedBeforeId=null;
     document.body.classList.remove('global-search-open');
     if(selecting)resetSelection();
     if(nextRoom!==currentRoom){stopVoiceForSwitch();clearMediaCache();switchAttachmentQueue(nextRoom);}
@@ -2378,6 +2479,7 @@
     }
     sessionStorage.setItem('chat.room.'+ME, String(roomId));
     switchComposer(roomId); beforeId=null; currentRoom = roomId;
+    openingUnreadRoom=roomId;
     activePinnedMessageId = null;
     keepMessagesAtBottom = true;
     updateComposer();
@@ -2397,7 +2499,7 @@
   };
   function showRoom(id) {
     if(!id) sessionStorage.removeItem('chat.room.'+ME);
-    switchComposer(id); currentRoom = id; ++sequence; currentMessages = []; legacy = []; document.body.classList.remove('in-room');
+    switchComposer(id); beforeId=null; currentRoom = id; ++sequence; currentMessages = []; legacy = []; document.body.classList.remove('in-room');
     activePinnedMessageId = null;
     document.getElementById('pinned-banner').hidden = true;
     updateComposer();

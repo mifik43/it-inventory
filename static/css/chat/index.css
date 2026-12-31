@@ -648,7 +648,18 @@ body.chat-direct .msg .msg-head {justify-content:flex-end;}
 .history-bottom-action {height:0;position:relative;flex:none;z-index:10;}
 .history-bottom-action #latest {position:absolute;right:20px;bottom:10px;width:42px;height:42px;margin:0;padding:0;display:grid;place-items:center;box-shadow:0 3px 16px rgba(0,0,0,.15);border-radius:50%;font-size:23px;background:var(--panel);color:var(--accent);border:1px solid var(--border);}
 .history-bottom-action #latest[hidden] {display:none;}
-@media(max-width:640px) {.history-bottom-action #latest {right:12px;bottom:8px;}}
+.history-bottom-action .latest-unread-badge {position:absolute;top:-7px;right:-5px;min-width:21px;height:21px;padding:0 4px;box-sizing:border-box;display:grid;place-items:center;border:2px solid var(--panel);border-radius:999px;background:var(--accent);color:white;font-size:10px;font-weight:700;line-height:1;}
+.history-bottom-action .latest-unread-badge[hidden] {display:none;}
+.history-bottom-action #unread-jump {position:absolute;right:72px;bottom:10px;min-height:42px;padding:0 12px;border:1px solid var(--border);border-radius:999px;background:var(--panel);color:var(--accent);font:inherit;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 3px 16px rgba(0,0,0,.15);}
+.history-bottom-action:has(#latest[hidden]) #unread-jump {right:20px;}
+.history-bottom-action #unread-jump[hidden],body.message-selecting #unread-jump {display:none;}
+.history-bottom-action #unread-jump:focus-visible,.history-bottom-action #latest:focus-visible {outline:2px solid var(--accent);outline-offset:3px;}
+.unread-divider {display:flex;align-items:center;gap:8px;align-self:stretch;flex:none;margin:8px 0 3px;color:var(--accent);font-size:12px;font-weight:650;text-align:center;}
+.unread-divider::before,.unread-divider::after {content:"";flex:1;min-width:8px;height:1px;background:color-mix(in srgb,var(--accent) 50%,transparent);}
+.unread-divider + .msg.grouped {margin-top:0;}
+body:not(.chat-direct) .unread-divider + .msg.grouped .avatar,body:not(.chat-direct) .unread-divider + .msg.grouped .avatar-wrap {visibility:visible;}
+body:not(.chat-direct) .unread-divider + .msg.grouped .msg-head b {display:inline;}
+@media(max-width:640px) {.history-bottom-action #latest {right:12px;bottom:8px;}.history-bottom-action #unread-jump {right:64px;bottom:8px;}.history-bottom-action:has(#latest[hidden]) #unread-jump {right:12px;}}
 /* Personal conversation organization and real read status. */
 .room-pin {font-size:11px;color:var(--accent);}
 .room-item[data-preference="pinned"] .room-name {font-weight:700;}
