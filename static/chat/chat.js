@@ -3107,6 +3107,31 @@
     sendAttachmentsButton.textContent=attachmentsSending?'Отправка…':`Отправить файлы (${attachmentQueue.length})`;
   }
   let attachmentsSending=false;
+  // A screenshot pasted into the composer is only a local attachment draft.
+  // Ordinary text and mixed clipboard data keep the browser's normal behavior.
+  const pasteImageTypes=new Set(['image/png','image/jpeg','image/webp','image/gif','image/bmp']);
+  composerInput.addEventListener('paste',event=>{
+    const data=event.clipboardData;
+    if(!data||data.getData('text/plain'))return;
+    const isImage=file=>file&&pasteImageTypes.has(file.type);
+    const items=Array.from(data.items||[]).filter(item=>item.kind==='file'&&pasteImageTypes.has(item.type)).map(item=>item.getAsFile()).filter(isImage);
+    const files=items.length?items:Array.from(data.files||[]).filter(isImage);
+    if(!files.length)return;
+    event.preventDefault();
+    if(!currentRoom||!identity||activeEdit()||attachmentsSending){
+      showActionToast('Откройте чат и завершите редактирование или отправку.');return;
+    }
+    let added=0,invalid=0;
+    for(const file of files){
+      if(file.size<=0||file.size>200*1024*1024){invalid++;continue;}
+      if(!attachmentQueue.some(item=>item.name===file.name&&item.size===file.size&&item.lastModified===file.lastModified)){
+        attachmentQueue.push(file);added++;
+      }
+    }
+    renderAttachmentQueue();
+    showActionToast(added?'Изображение добавлено. Нажмите «Отправить файлы».'+(invalid?' Часть файлов пропущена.':''):
+      invalid?'Изображение пустое или превышает 200 МБ.':'Изображение уже в очереди.');
+  });
   document.getElementById('file-input').onchange=e=>{
     if(activeEdit()){e.target.value='';return;}
     for(const file of e.target.files){
